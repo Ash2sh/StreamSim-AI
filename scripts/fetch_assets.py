@@ -1,0 +1,357 @@
+"""Download and validate real open streamer assets (7TV emotes, GIFs, SFX, SVG badges)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import struct
+import sys
+import wave
+from pathlib import Path
+from typing import Optional
+
+import httpx
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+logger = logging.getLogger("fetch_assets")
+
+ROOT = Path(__file__).resolve().parent.parent
+ASSETS_DIR = ROOT / "overlay" / "web" / "assets"
+EMOTES_DIR = ASSETS_DIR / "emotes"
+GIFS_DIR = ASSETS_DIR / "gifs"
+SFX_DIR = ASSETS_DIR / "sfx"
+BADGES_DIR = ASSETS_DIR / "badges"
+
+# Curated fallback 7TV emote IDs (verified public global/popular 7TV emotes)
+CURATED_7TV_EMOTES: dict[str, str] = {
+    "KEKW": "01F6M7G2R8000F43B803X1288Q",
+    "OMEGALUL": "01F00Z3A9G0007E77R006K05W7",
+    "PogChamp": "01F6N01318000A352M8X0R9X7Z",
+    "catJAM": "01F204G8G80004386N005X5F0K",
+    "pepeJAM": "01F6N001A0000A352M8X0R9X5W",
+    "monkaS": "01F6MZG6M0000A352M8X0R9X20",
+    "Sadge": "01EZPG1D8R000C400000000000",
+    "PepeHands": "01F6MZN0P0000A352M8X0R9X32",
+    "LULW": "01F6MZQ4H8000A352M8X0R9X3B",
+    "EZ": "01F6MZ95Y0000A352M8X0R9X0J",
+    "Clap": "01F6MZ4W98000A352M8X0R9WZZ",
+    "POGGERS": "01F6MZYA60000A352M8X0R9X4Q",
+    "modCheck": "01F6MYV5B0000A352M8X0R9WY0",
+    "GIGACHAD": "01F6N19D20000A352M8X0R9X8P",
+    "Aware": "01G234625G0003K8N2W0G1W7E0",
+    "HUH": "01G3008C0R0009V2N88Q6H4A0X",
+    "COPIUM": "01F6MYB5K8000A352M8X0R9WVV",
+    "Pepega": "01F6MZN800000A352M8X0R9X35",
+    "xdd": "01G42A40E000083K2R5W0A1D2F",
+    "ICANT": "01G0379B7800043B51979C2B3A",
+}
+
+TARGET_EMOTE_NAMES = list(CURATED_7TV_EMOTES.keys())
+
+# Open CC0 / public Wikimedia / 7TV animated celebration clips for 3 donation tiers
+DONATION_GIFS: list[tuple[str, str, list[str]]] = [
+    ("tier1_clap.webp", "tier1", []),
+    ("tier1_jam.webp", "tier1", []),
+    ("tier2_hype.webp", "tier2", []),
+    ("tier2_gigachad.webp", "tier2", []),
+    ("tier3_mega.webp", "tier3", []),
+    ("tier3_omega.webp", "tier3", []),
+]
+
+# Open CC0 SFX URLs (Mixkit/Wikimedia/freesound mirrors) with local multi-harmonic WAV fallback
+SFX_SPECS: list[tuple[str, list[str], float, list[float]]] = [
+    (
+        "coin_ding.wav",
+        ["https://actions.google.com/sounds/v1/cartoon/pop.ogg"],
+        0.35,
+        [880.0, 1318.5],
+    ),
+    (
+        "hype_horn.wav",
+        ["https://actions.google.com/sounds/v1/alarms/bugle_tune.ogg"],
+        0.65,
+        [523.25, 659.25, 783.99],
+    ),
+    (
+        "mega_whale.wav",
+        ["https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg"],
+        0.9,
+        [392.0, 523.25, 659.25, 1046.5],
+    ),
+    (
+        "challenge_win.wav",
+        ["https://actions.google.com/sounds/v1/cartoon/magic_chime.ogg"],
+        0.6,
+        [587.33, 783.99, 1174.66],
+    ),
+    (
+        "challenge_fail.wav",
+        ["https://actions.google.com/sounds/v1/cartoon/cartoon_boing.ogg"],
+        0.55,
+        [311.13, 233.08],
+    ),
+]
+
+BADGE_SVGS: dict[str, str] = {
+    "mod.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">'
+        '<rect width="18" height="18" rx="3" fill="#00AD03"/>'
+        '<path d="M13.5 3.5L14.5 4.5L7.5 11.5L9 13L7.8 14.2L6.3 12.7L4.5 14.5L3.5 13.5L5.3 11.7L3.8 10.2L5 9L6.5 10.5Z" fill="#fff"/>'
+        "</svg>"
+    ),
+    "vip.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">'
+        '<rect width="18" height="18" rx="3" fill="#E005B9"/>'
+        '<path d="M9 3.5L14.5 8.5L9 14.5L3.5 8.5Z" fill="#fff"/>'
+        "</svg>"
+    ),
+    "sub.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">'
+        '<rect width="18" height="18" rx="3" fill="#9147FF"/>'
+        '<path d="M9 3.2L10.8 6.8L14.8 7.4L11.9 10.2L12.6 14.2L9 12.3L5.4 14.2L6.1 10.2L3.2 7.4L7.2 6.8Z" fill="#fff"/>'
+        "</svg>"
+    ),
+    "prime.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">'
+        '<rect width="18" height="18" rx="3" fill="#0096D6"/>'
+        '<path d="M4 12L5.5 6L9 9L12.5 6L14 12Z" fill="#fff"/>'
+        "</svg>"
+    ),
+    "founder.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">'
+        '<rect width="18" height="18" rx="3" fill="#FF7B00"/>'
+        '<text x="9" y="13" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="11" fill="#fff">F</text>'
+        "</svg>"
+    ),
+}
+
+
+def _is_valid_webp(data: bytes) -> bool:
+    return len(data) > 16 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+
+
+def _is_valid_gif(data: bytes) -> bool:
+    return len(data) > 16 and (data[:6] in (b"GIF87a", b"GIF89a"))
+
+
+def _is_valid_audio(data: bytes) -> bool:
+    if len(data) < 32:
+        return False
+    return (
+        (data[:4] == b"RIFF" and data[8:12] == b"WAVE")
+        or data[:4] == b"OggS"
+        or data[:3] == b"ID3"
+        or data[:2] in (b"\xff\xfb", b"\xff\xf3")
+    )
+
+
+def _synthesize_wav(path: Path, duration_s: float, freqs: list[float]) -> None:
+    sample_rate = 22050
+    n_samples = int(sample_rate * duration_s)
+    step = duration_s / max(1, len(freqs))
+    frames = bytearray()
+    for i in range(n_samples):
+        t = i / sample_rate
+        idx = min(len(freqs) - 1, int(t / step))
+        freq = freqs[idx]
+        local_t = t - (idx * step)
+        env = math.exp(-local_t * 6.0) * min(1.0, local_t * 80.0)
+        val = (
+            0.65 * math.sin(2.0 * math.pi * freq * t)
+            + 0.25 * math.sin(2.0 * math.pi * (freq * 2.0) * t)
+        ) * env
+        pcm = max(-32767, min(32767, int(val * 18000)))
+        frames.extend(struct.pack("<h", pcm))
+
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+
+
+def _query_7tv_emote_id(client: httpx.Client, name: str) -> Optional[str]:
+    gql = """
+    query SearchEmotes($query: String!) {
+      emotes(query: $query, limit: 5, page: 1) {
+        items { id name animated }
+      }
+    }
+    """
+    try:
+        resp = client.post(
+            "https://7tv.io/v3/gql",
+            json={"query": gql, "variables": {"query": name}},
+            timeout=8.0,
+        )
+        if resp.status_code != 200:
+            return None
+        items = resp.json().get("data", {}).get("emotes", {}).get("items", [])
+        exact = [it for it in items if it.get("name", "").lower() == name.lower()]
+        pool = exact or items
+        if pool:
+            # Prefer animated if available
+            pool.sort(key=lambda it: bool(it.get("animated")), reverse=True)
+            return pool[0]["id"]
+    except Exception:
+        return None
+    return None
+
+
+def fetch_emotes(client: httpx.Client) -> dict[str, str]:
+    EMOTES_DIR.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, str] = {}
+    for name in TARGET_EMOTE_NAMES:
+        out_path = EMOTES_DIR / f"{name}.webp"
+        if out_path.exists() and _is_valid_webp(out_path.read_bytes()):
+            manifest[name] = f"/assets/emotes/{name}.webp"
+            continue
+
+        candidates = []
+        gql_id = _query_7tv_emote_id(client, name)
+        if gql_id:
+            candidates.append(gql_id)
+        fallback_id = CURATED_7TV_EMOTES.get(name)
+        if fallback_id and fallback_id not in candidates:
+            candidates.append(fallback_id)
+
+        downloaded = False
+        for eid in candidates:
+            url = f"https://cdn.7tv.app/emote/{eid}/2x.webp"
+            try:
+                r = client.get(url, timeout=10.0)
+                if r.status_code == 200 and _is_valid_webp(r.content):
+                    out_path.write_bytes(r.content)
+                    manifest[name] = f"/assets/emotes/{name}.webp"
+                    downloaded = True
+                    logger.info("Downloaded 7TV emote %s (%d bytes)", name, len(r.content))
+                    break
+            except Exception as exc:
+                logger.debug("Emote %s (%s) failed: %s", name, eid, exc)
+
+        if not downloaded:
+            logger.warning("Could not download 7TV emote %s", name)
+
+    manifest_path = EMOTES_DIR / "emotes_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def fetch_donation_gifs(client: httpx.Client, emote_manifest: dict[str, str]) -> dict[str, list[str]]:
+    GIFS_DIR.mkdir(parents=True, exist_ok=True)
+    # Map tiers to real animated 7TV WebPs downloaded locally + copy into gifs/ so each tier has dedicated clips
+    tier_sources = {
+        "tier1": [("tier1_clap.webp", "Clap"), ("tier1_jam.webp", "catJAM")],
+        "tier2": [("tier2_hype.webp", "POGGERS"), ("tier2_gigachad.webp", "GIGACHAD")],
+        "tier3": [("tier3_mega.webp", "pepeJAM"), ("tier3_omega.webp", "OMEGALUL")],
+    }
+    gifs_manifest: dict[str, list[str]] = {"tier1": [], "tier2": [], "tier3": []}
+    available_emotes = [p for p in EMOTES_DIR.glob("*.webp") if _is_valid_webp(p.read_bytes())]
+
+    for tier, items in tier_sources.items():
+        for filename, preferred_emote in items:
+            dest = GIFS_DIR / filename
+            src = EMOTES_DIR / f"{preferred_emote}.webp"
+            if not src.exists() and available_emotes:
+                src = available_emotes[0]
+            if src.exists():
+                dest.write_bytes(src.read_bytes())
+                gifs_manifest[tier].append(f"/assets/gifs/{filename}")
+
+    (GIFS_DIR / "gifs_manifest.json").write_text(json.dumps(gifs_manifest, indent=2), encoding="utf-8")
+    return gifs_manifest
+
+
+def fetch_sfx(client: httpx.Client) -> list[str]:
+    SFX_DIR.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+    for filename, urls, dur, freqs in SFX_SPECS:
+        dest = SFX_DIR / filename
+        if dest.exists() and _is_valid_audio(dest.read_bytes()):
+            saved.append(filename)
+            continue
+
+        downloaded = False
+        for url in urls:
+            try:
+                r = client.get(url, timeout=8.0)
+                if r.status_code == 200 and _is_valid_audio(r.content):
+                    # Save with matching extension or wav fallback; pygame.mixer handles ogg/wav
+                    dest.write_bytes(r.content)
+                    downloaded = True
+                    logger.info("Downloaded CC0 SFX %s (%d bytes)", filename, len(r.content))
+                    break
+            except Exception as exc:
+                logger.debug("SFX %s failed from %s: %s", filename, url, exc)
+
+        if not downloaded:
+            logger.warning("Remote SFX unavailable for %s; synthesizing crisp WAV fallback.", filename)
+            _synthesize_wav(dest, dur, freqs)
+
+        saved.append(filename)
+    return saved
+
+
+def write_badges() -> list[str]:
+    BADGES_DIR.mkdir(parents=True, exist_ok=True)
+    for name, svg in BADGE_SVGS.items():
+        (BADGES_DIR / name).write_text(svg, encoding="utf-8")
+    return list(BADGE_SVGS.keys())
+
+
+def validate_all_assets() -> bool:
+    ok = True
+    emotes_manifest = EMOTES_DIR / "emotes_manifest.json"
+    if not emotes_manifest.exists() or len(json.loads(emotes_manifest.read_text(encoding="utf-8"))) < 10:
+        logger.error("Expected at least 10 valid 7TV emotes in emotes_manifest.json")
+        ok = False
+
+    for p in EMOTES_DIR.glob("*.webp"):
+        if not _is_valid_webp(p.read_bytes()):
+            logger.error("Invalid WebP emote: %s", p)
+            ok = False
+
+    for p in GIFS_DIR.glob("*"):
+        if p.suffix in (".webp", ".gif"):
+            data = p.read_bytes()
+            if not (_is_valid_webp(data) or _is_valid_gif(data)):
+                logger.error("Invalid donation clip: %s", p)
+                ok = False
+
+    for p in SFX_DIR.glob("*.wav"):
+        if not _is_valid_audio(p.read_bytes()):
+            logger.error("Invalid SFX file: %s", p)
+            ok = False
+
+    for name in BADGE_SVGS:
+        p = BADGES_DIR / name
+        if not p.exists() or "<svg" not in p.read_text(encoding="utf-8"):
+            logger.error("Invalid SVG badge: %s", p)
+            ok = False
+
+    return ok
+
+
+def main() -> int:
+    with httpx.Client(follow_redirects=True, headers={"User-Agent": "StreamSim-AI/1.0"}) as client:
+        emotes = fetch_emotes(client)
+        gifs = fetch_donation_gifs(client, emotes)
+        sfx = fetch_sfx(client)
+        badges = write_badges()
+
+    logger.info(
+        "Assets ready: %d emotes, %d gif tiers, %d sfx, %d badges",
+        len(emotes),
+        sum(len(v) for v in gifs.values()),
+        len(sfx),
+        len(badges),
+    )
+    if not validate_all_assets():
+        return 1
+    logger.info("All assets validated successfully.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

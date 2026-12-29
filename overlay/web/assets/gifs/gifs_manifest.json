@@ -1,0 +1,14 @@
+{
+  "tier1": [
+    "/assets/gifs/tier1_clap.webp",
+    "/assets/gifs/tier1_jam.webp"
+  ],
+  "tier2": [
+    "/assets/gifs/tier2_hype.webp",
+    "/assets/gifs/tier2_gigachad.webp"
+  ],
+  "tier3": [
+    "/assets/gifs/tier3_mega.webp",
+    "/assets/gifs/tier3_omega.webp"
+  ]
+}

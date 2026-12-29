@@ -1,0 +1,29 @@
+# Runtime & User Data
+config.json
+viewers.json
+stream_memory.json
+.env
+.env.*
+
+# Virtual Environments
+.venv/
+venv/
+env/
+
+# Build & Packaging
+dist/
+build/
+*.spec
+
+# Python Caches & Testing
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log

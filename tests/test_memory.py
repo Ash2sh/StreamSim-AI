@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from core.memory import StreamMemory
+
+
+def test_memory_save_load_and_bm25_retrieval(tmp_data_dir: Path) -> None:
+    mem = StreamMemory()
+    mem.add_memory(
+        summary="Streamer died to the first Goomba after bragging",
+        tags=["mario", "goomba", "jinx"],
+        importance=5,
+    )
+    mem.add_memory(
+        summary="Beat Sans on the first try",
+        tags=["undertale", "boss", "clutch"],
+        importance=4,
+    )
+    mem.save()
+
+    reloaded = StreamMemory()
+    hits = reloaded.retrieve("mario goomba fail", top_k=2)
+    assert len(hits) >= 1
+    assert "Goomba" in hits[0]["summary"]
+
+
+def test_memory_numpy_cosine_retrieval(tmp_data_dir: Path) -> None:
+    mem = StreamMemory()
+    mem.add_memory(
+        summary="Spicy ramen challenge stream",
+        tags=["food", "ramen"],
+        importance=3,
+        embedding=[1.0, 0.0, 0.0],
+    )
+    mem.add_memory(
+        summary="Elden Ring Malenia victory",
+        tags=["elden", "boss"],
+        importance=3,
+        embedding=[0.0, 1.0, 0.0],
+    )
+
+    hits = mem.retrieve("boss fight", query_embedding=[0.05, 0.99, 0.0], top_k=1)
+    assert len(hits) == 1
+    assert "Malenia" in hits[0]["summary"]
+
+
+def test_memory_prunes_above_150_keeping_high_importance(tmp_data_dir: Path) -> None:
+    mem = StreamMemory()
+    mem.add_memory(summary="Core inside joke", tags=["lore"], importance=5)
+    for i in range(160):
+        mem.add_memory(summary=f"Minor event {i}", tags=["misc"], importance=1)
+
+    assert len(mem.entries) <= 150
+    summaries = {e.summary for e in mem.entries}
+    assert "Core inside joke" in summaries

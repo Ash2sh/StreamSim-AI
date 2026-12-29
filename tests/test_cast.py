@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ai.schemas import Archetype, ViewerTier
+from core.cast import CastManager
+from core.event_bus import EventBus
+
+
+def test_cast_seeds_initial_regulars_and_mod(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    assert len(cast.viewers) >= 5
+    tiers = [v.tier for v in cast.viewers.values()]
+    assert ViewerTier.MOD in tiers
+    assert tiers.count(ViewerTier.REGULAR) >= 4
+
+
+def test_cast_promotions_newcomer_to_familiar_to_regular(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    # Upsert newcomer 3 times -> familiar
+    for _ in range(3):
+        v = cast.upsert_from_message("fresh_fox", archetype=Archetype.CURIOUS, color="#DAA520")
+    assert v.tier == ViewerTier.FAMILIAR
+    assert "sub" in v.badges
+
+    # Add loyalty/replies -> regular
+    cast.record_interaction("fresh_fox", viewer_note="Plays guitar", loyalty_boost=5)
+    v = cast.viewers["fresh_fox"]
+    assert v.tier == ViewerTier.REGULAR
+    assert "Plays guitar" in v.personal_notes
+
+
+def test_cast_personal_notes_capped_at_5_and_traits_persist(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    cast.upsert_from_message("note_user", archetype=Archetype.WHOLESOME, color="#00FF7F")
+    for i in range(7):
+        cast.record_interaction("note_user", viewer_note=f"note-{i}", loyalty_boost=1)
+    cast.viewers["note_user"].traits["timezone"] = "CET"
+    cast.save()
+
+    reloaded = CastManager()
+    v = reloaded.viewers["note_user"]
+    assert len(v.personal_notes) == 5
+    assert v.personal_notes == ["note-2", "note-3", "note-4", "note-5", "note-6"]
+    assert v.traits["timezone"] == "CET"
+
+
+def test_cast_prunes_newcomers_over_250_never_regulars(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    for i in range(265):
+        cast.upsert_from_message(f"newbie_{i}", archetype=Archetype.HYPE, color="#1E90FF")
+
+    newcomers = [v for v in cast.viewers.values() if v.tier == ViewerTier.NEWCOMER]
+    assert len(newcomers) <= 250
+    # Seed regulars & mod untouched
+    regulars_and_mods = [
+        v for v in cast.viewers.values() if v.tier in (ViewerTier.REGULAR, ViewerTier.MOD)
+    ]
+    assert len(regulars_and_mods) >= 5
+
+
+def test_cast_o1_prompt_sampling(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    for i in range(5):
+        for _ in range(3):
+            cast.upsert_from_message(f"fam_{i}", archetype=Archetype.CURIOUS, color="#DAA520")
+
+    sampled = cast.sample_known_viewers()
+    regs = [v for v in sampled if v["tier"] in ("regular", "mod")]
+    fams = [v for v in sampled if v["tier"] == "familiar"]
+    assert 3 <= len(regs) <= 4
+    assert len(fams) <= 2
+
+
+async def test_cast_donation_event_updates_loyalty_and_promotes(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    cast = CastManager(bus=bus)
+    cast.upsert_from_message("donor_kid", archetype=Archetype.HYPE, color="#1E90FF")
+    assert cast.viewers["donor_kid"].tier == ViewerTier.NEWCOMER
+
+    await bus.publish("donation.accepted", {"user": "donor_kid", "amount": 10.0})
+    v = cast.viewers["donor_kid"]
+    assert v.total_donated == 10.0
+    assert v.tier == ViewerTier.REGULAR

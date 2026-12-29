@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ai.schemas import (
+    Archetype,
+    ChallengeAction,
+    LLMResponse,
+    StreamContext,
+    ViewerTier,
+    WSMessage,
+)
+from config import AppConfig, OverlayGeometry, load_config, save_config
+
+
+def test_config_defaults_and_debug_false(tmp_data_dir: Path) -> None:
+    cfg = load_config()
+    assert cfg.schema_version == 1
+    assert cfg.debug_mode is False
+    assert cfg.api_cooldown_sec >= 4.0
+    assert isinstance(cfg.overlay_geometry, OverlayGeometry)
+
+
+def test_config_roundtrip_and_extra_ignore(tmp_data_dir: Path) -> None:
+    cfg = AppConfig(
+        omniroute_base_url="http://localhost:9999/v1",
+        model="gpt-4o-mini",
+        debug_mode=True,
+        hype_sensitivity=1.25,
+    )
+    save_config(cfg)
+
+    raw_path = tmp_data_dir / "config.json"
+    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    raw["future_unknown_field"] = {"nested": 123}
+    raw_path.write_text(json.dumps(raw), encoding="utf-8")
+
+    loaded = load_config()
+    assert loaded.omniroute_base_url == "http://localhost:9999/v1"
+    assert loaded.debug_mode is True
+    assert loaded.hype_sensitivity == 1.25
+
+
+def test_config_corrupt_file_falls_back_safely(tmp_data_dir: Path) -> None:
+    (tmp_data_dir / "config.json").write_text("{broken json!!", encoding="utf-8")
+    cfg = load_config()
+    assert cfg.schema_version == 1
+    assert cfg.debug_mode is False
+
+
+def test_llm_response_schema_and_unknown_events() -> None:
+    payload = {
+        "scene_summary": "Player died to Goomba #1",
+        "hype_delta": 18,
+        "stream_context_update": {
+            "should_update": True,
+            "category": "Super Mario Bros",
+            "topic": "World 1 deathless",
+            "vibe": "funny",
+        },
+        "interaction_updates": [
+            {
+                "user": "berlin_pixel",
+                "viewer_note": "Just finished exams",
+                "loyalty_boost": 3,
+                "also_save_global_memory": False,
+            }
+        ],
+        "memorable_moment": {
+            "should_save": True,
+            "summary": "Jinxed himself on Goomba #1",
+            "tags": ["mario", "goomba"],
+            "importance": 4,
+        },
+        "messages": [
+            {
+                "user": "GigaWhale42",
+                "tier": "regular",
+                "archetype": "troll",
+                "badges": ["founder", "sub"],
+                "color": "#FF4500",
+                "text": "KEKW",
+                "opens_thread": False,
+            },
+            {
+                "user": "newbie99",
+                "tier": "unknown_tier",
+                "archetype": "unknown_arch",
+                "text": "hi!",
+                "opens_thread": True,
+            },
+        ],
+        "events": [
+            {"type": "echo_burst", "tokens": ["KEKW"], "count": 5},
+            {"type": "future_poll_event", "question": "A or B?"},
+        ],
+        "extra_llm_field": "ignored",
+    }
+
+    resp = LLMResponse.model_validate(payload)
+    assert resp.hype_delta == 18
+    assert resp.messages[0].tier == ViewerTier.REGULAR
+    assert resp.messages[0].archetype == Archetype.TROLL
+    # Unknown enum values coerce safely to defaults
+    assert resp.messages[1].tier == ViewerTier.NEWCOMER
+    assert resp.messages[1].archetype == Archetype.HYPE
+    assert len(resp.events) == 2
+    assert resp.events[1]["type"] == "future_poll_event"
+
+
+def test_ws_message_and_stream_context() -> None:
+    ctx = StreamContext(category="Elden Ring", topic="Malenia", vibe="tryhard")
+    msg = WSMessage(type="state_update", payload={"stream_context": ctx.model_dump()})
+    assert msg.type == "state_update"
+    assert ChallengeAction.PROPOSE.value == "propose"

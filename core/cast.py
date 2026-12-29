@@ -1,0 +1,301 @@
+from __future__ import annotations
+
+import json
+import logging
+import random
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ai.schemas import Archetype, ViewerTier
+from config import user_data_path
+from core.event_bus import EventBus
+
+logger = logging.getLogger(__name__)
+
+MAX_NEWCOMERS = 250
+MAX_PERSONAL_NOTES = 5
+
+
+class ViewerProfile(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    username: str
+    tier: ViewerTier = ViewerTier.NEWCOMER
+    archetype: Archetype = Archetype.HYPE
+    color: str = "#9147FF"
+    badges: list[str] = Field(default_factory=list)
+    voice_style: str = "male_energetic"
+    loyalty: int = 0
+    messages_seen: int = 0
+    streamer_replies: int = 0
+    total_donated: float = 0.0
+    personal_notes: list[str] = Field(default_factory=list)
+    traits: dict[str, Any] = Field(default_factory=dict)
+    first_seen: float = Field(default_factory=time.time)
+    last_seen: float = Field(default_factory=time.time)
+
+
+class ViewersStore(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: int = 1
+    viewers: dict[str, ViewerProfile] = Field(default_factory=dict)
+
+
+def _seed_regulars() -> dict[str, ViewerProfile]:
+    now = time.time()
+    seeds = [
+        ViewerProfile(
+            username="ModBot_Kai",
+            tier=ViewerTier.MOD,
+            archetype=Archetype.MOD,
+            color="#00AD03",
+            badges=["mod", "founder"],
+            voice_style="male_calm",
+            loyalty=25,
+            messages_seen=40,
+            streamer_replies=10,
+            personal_notes=["Longtime channel mod who keeps chat in check"],
+            last_seen=now,
+        ),
+        ViewerProfile(
+            username="GigaWhale42",
+            tier=ViewerTier.REGULAR,
+            archetype=Archetype.TROLL,
+            color="#FF4500",
+            badges=["founder", "sub"],
+            voice_style="male_energetic",
+            loyalty=20,
+            messages_seen=30,
+            streamer_replies=6,
+            total_donated=65.0,
+            personal_notes=["Loves roasting obvious gameplay fails with big donos"],
+            last_seen=now,
+        ),
+        ViewerProfile(
+            username="pixel_aria",
+            tier=ViewerTier.REGULAR,
+            archetype=Archetype.WHOLESOME,
+            color="#FF69B4",
+            badges=["vip", "sub"],
+            voice_style="female_warm",
+            loyalty=16,
+            messages_seen=24,
+            streamer_replies=5,
+            personal_notes=["Always asks how the streamer's day is going"],
+            last_seen=now,
+        ),
+        ViewerProfile(
+            username="frame_perfect",
+            tier=ViewerTier.REGULAR,
+            archetype=Archetype.BACKSEATER,
+            color="#1E90FF",
+            badges=["sub"],
+            voice_style="male_deep",
+            loyalty=12,
+            messages_seen=18,
+            streamer_replies=4,
+            personal_notes=["Obsessed with optimal strats and frame data"],
+            last_seen=now,
+        ),
+        ViewerProfile(
+            username="snack_gremlin",
+            tier=ViewerTier.REGULAR,
+            archetype=Archetype.HYPE,
+            color="#DAA520",
+            badges=["prime", "sub"],
+            voice_style="female_hype",
+            loyalty=11,
+            messages_seen=15,
+            streamer_replies=3,
+            personal_notes=["Shows up late-night with iced coffee"],
+            last_seen=now,
+        ),
+    ]
+    return {v.username: v for v in seeds}
+
+
+class CastManager:
+    """Manages persistent dynamic viewer profiles, promotions, and O(1) prompt sampling."""
+
+    def __init__(self, path: Optional[Path] = None, bus: Optional[EventBus] = None) -> None:
+        self.path = path or user_data_path("viewers.json")
+        self.viewers: dict[str, ViewerProfile] = {}
+        self.promoted_recent: list[str] = []
+        self.load()
+        if bus is not None:
+            bus.subscribe("donation.accepted", self._on_donation_accepted)
+
+    def load(self) -> None:
+        if not self.path.exists():
+            self.viewers = _seed_regulars()
+            self.save()
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            store = ViewersStore.model_validate(raw)
+            self.viewers = store.viewers or _seed_regulars()
+        except Exception as exc:
+            logger.warning("Failed to load viewers from %s (%s); seeding defaults.", self.path, exc)
+            self.viewers = _seed_regulars()
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        store = ViewersStore(schema_version=1, viewers=self.viewers)
+        self.path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
+
+    def _find_key(self, username: str) -> Optional[str]:
+        if username in self.viewers:
+            return username
+        low = username.lower()
+        for k in self.viewers:
+            if k.lower() == low:
+                return k
+        return None
+
+    def _evaluate_promotion(self, v: ViewerProfile) -> None:
+        if v.tier == ViewerTier.MOD:
+            if "mod" not in v.badges:
+                v.badges.append("mod")
+            return
+
+        old_tier = v.tier
+        if v.loyalty >= 7 or (v.streamer_replies >= 2 and v.messages_seen >= 5) or v.total_donated > 0:
+            v.tier = ViewerTier.REGULAR
+            if "sub" not in v.badges:
+                v.badges.append("sub")
+            if v.total_donated >= 50.0 and "vip" not in v.badges:
+                v.badges.append("vip")
+        elif v.messages_seen >= 3 or v.streamer_replies >= 1 or v.loyalty >= 3:
+            if v.tier == ViewerTier.NEWCOMER:
+                v.tier = ViewerTier.FAMILIAR
+            if "sub" not in v.badges:
+                v.badges.append("sub")
+
+        if v.tier != old_tier:
+            self.promoted_recent.append(f"{v.username}:{old_tier.value}->{v.tier.value}")
+            if len(self.promoted_recent) > 20:
+                self.promoted_recent = self.promoted_recent[-20:]
+
+    def _prune_newcomers(self) -> None:
+        newcomers = [v for v in self.viewers.values() if v.tier == ViewerTier.NEWCOMER]
+        if len(newcomers) <= MAX_NEWCOMERS:
+            return
+        candidates = [v for v in newcomers if v.streamer_replies == 0 and v.total_donated == 0]
+        candidates.sort(key=lambda v: v.last_seen)
+        to_remove = len(newcomers) - MAX_NEWCOMERS
+        for v in candidates[:to_remove]:
+            self.viewers.pop(v.username, None)
+
+    def upsert_from_message(
+        self,
+        username: str,
+        archetype: Archetype = Archetype.HYPE,
+        color: str = "#9147FF",
+        badges: Optional[list[str]] = None,
+        voice_style: str = "male_energetic",
+    ) -> ViewerProfile:
+        key = self._find_key(username)
+        now = time.time()
+        if key is None:
+            v = ViewerProfile(
+                username=username,
+                tier=ViewerTier.NEWCOMER,
+                archetype=archetype,
+                color=color or "#9147FF",
+                badges=list(badges or []),
+                voice_style=voice_style,
+                loyalty=1,
+                messages_seen=1,
+                first_seen=now,
+                last_seen=now,
+            )
+            self.viewers[username] = v
+        else:
+            v = self.viewers[key]
+            v.messages_seen += 1
+            v.loyalty += 1
+            v.last_seen = now
+            v.archetype = archetype
+            if color:
+                v.color = color
+
+        self._evaluate_promotion(v)
+        self._prune_newcomers()
+        return v
+
+    def record_interaction(
+        self,
+        username: str,
+        viewer_note: str = "",
+        loyalty_boost: int = 2,
+    ) -> ViewerProfile:
+        key = self._find_key(username)
+        if key is None:
+            v = self.upsert_from_message(username)
+        else:
+            v = self.viewers[key]
+        v.streamer_replies += 1
+        v.loyalty += max(0, loyalty_boost)
+        v.last_seen = time.time()
+        if viewer_note:
+            note = viewer_note.strip()
+            if note and note not in v.personal_notes:
+                v.personal_notes.append(note)
+                if len(v.personal_notes) > MAX_PERSONAL_NOTES:
+                    v.personal_notes = v.personal_notes[-MAX_PERSONAL_NOTES:]
+        self._evaluate_promotion(v)
+        return v
+
+    async def _on_donation_accepted(self, payload: dict[str, Any]) -> None:
+        user = str(payload.get("user", "")).strip()
+        amount = float(payload.get("amount", 0.0))
+        if not user or amount <= 0:
+            return
+        key = self._find_key(user)
+        v = self.viewers[key] if key else self.upsert_from_message(user)
+        v.total_donated += amount
+        v.loyalty += 4
+        v.last_seen = time.time()
+        self._evaluate_promotion(v)
+        self.save()
+
+    def sample_known_viewers(
+        self,
+        regular_count: int = 4,
+        familiar_count: int = 2,
+    ) -> list[dict[str, Any]]:
+        regulars = [
+            v for v in self.viewers.values() if v.tier in (ViewerTier.REGULAR, ViewerTier.MOD)
+        ]
+        familiars = [v for v in self.viewers.values() if v.tier == ViewerTier.FAMILIAR]
+
+        picked_regs = (
+            random.sample(regulars, k=min(regular_count, len(regulars))) if regulars else []
+        )
+        picked_fams = (
+            random.sample(familiars, k=min(familiar_count, len(familiars))) if familiars else []
+        )
+
+        out: list[dict[str, Any]] = []
+        for v in picked_regs + picked_fams:
+            out.append(
+                {
+                    "user": v.username,
+                    "tier": v.tier.value,
+                    "archetype": v.archetype.value,
+                    "badges": v.badges,
+                    "color": v.color,
+                    "personal_notes": v.personal_notes,
+                }
+            )
+        return out
+
+    def tier_counts(self) -> dict[str, int]:
+        counts = {"newcomer": 0, "familiar": 0, "regular": 0, "mod": 0}
+        for v in self.viewers.values():
+            counts[v.tier.value] = counts.get(v.tier.value, 0) + 1
+        return counts

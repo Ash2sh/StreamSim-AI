@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
+
+
+def resource_path(rel_path: str) -> Path:
+    """Resolve bundled read-only resource paths (PyInstaller _MEIPASS or repo root)."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / rel_path
+
+
+def user_data_path(filename: str = "") -> Path:
+    """Resolve writable user data directory next to the executable (or STREAMSIM_DATA_DIR)."""
+    override = os.environ.get("STREAMSIM_DATA_DIR")
+    if override:
+        base = Path(override)
+    elif getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = Path(__file__).resolve().parent
+    base.mkdir(parents=True, exist_ok=True)
+    return base / filename if filename else base
+
+
+class OverlayGeometry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    x: int = 40
+    y: int = 80
+    width: int = 440
+    height: int = 680
+    scale: float = Field(default=1.0, ge=0.5, le=2.0)
+    opacity: float = Field(default=0.95, ge=0.2, le=1.0)
+
+
+class AppConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: int = 1
+    debug_mode: bool = False
+    demo_mode: bool = False
+
+    # OmniRoute / OpenAI-compatible settings
+    omniroute_base_url: str = "http://127.0.0.1:20128/v1"
+    api_key: str = ""
+    model: str = "gpt-4o-mini"
+    stt_model: str = "whisper-1"
+    embedding_model: str = ""
+    api_cooldown_sec: float = Field(default=4.5, ge=4.0, le=30.0)
+
+    # Capture & VAD
+    monitor_index: int = 1
+    mic_device: Optional[int] = None
+    vad_threshold: float = Field(default=0.015, ge=0.001, le=0.5)
+    vad_silence_sec: float = Field(default=0.8, ge=0.2, le=3.0)
+    frame_diff_threshold: float = Field(default=0.018, ge=0.001, le=0.5)
+
+    # Audio & Stream Realism
+    sfx_volume: float = Field(default=0.75, ge=0.0, le=1.0)
+    tts_volume: float = Field(default=0.85, ge=0.0, le=1.0)
+    chat_chaos: float = Field(default=0.6, ge=0.1, le=1.0)
+    hype_sensitivity: float = Field(default=1.0, ge=0.2, le=2.5)
+    headphones_tip_dismissed: bool = False
+
+    # Overlay Window
+    overlay_geometry: OverlayGeometry = Field(default_factory=OverlayGeometry)
+
+
+def load_config(path: Optional[Path] = None) -> AppConfig:
+    cfg_path = path or user_data_path("config.json")
+    if not cfg_path.exists():
+        return AppConfig()
+    try:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return AppConfig.model_validate(raw)
+    except Exception as exc:
+        logger.warning("Failed to load config from %s (%s); using defaults.", cfg_path, exc)
+        return AppConfig()
+
+
+def save_config(cfg: AppConfig, path: Optional[Path] = None) -> Path:
+    cfg_path = path or user_data_path("config.json")
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
+    return cfg_path
