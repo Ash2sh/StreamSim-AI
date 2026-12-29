@@ -127,11 +127,13 @@ class CastManager:
         self.path = path or user_data_path("viewers.json")
         self.viewers: dict[str, ViewerProfile] = {}
         self.promoted_recent: list[str] = []
+        self._pending_promotions: list[tuple[str, str, str]] = []
         self.load()
         if bus is not None:
             bus.subscribe("donation.accepted", self._on_donation_accepted)
 
     def load(self) -> None:
+        self._pending_promotions.clear()
         if not self.path.exists():
             self.viewers = _seed_regulars()
             self.save()
@@ -190,6 +192,13 @@ class CastManager:
             self.promoted_recent.append(f"{v.username}:{old_tier.value}->{v.tier.value}")
             if len(self.promoted_recent) > 20:
                 self.promoted_recent = self.promoted_recent[-20:]
+            self._pending_promotions.append((v.username, old_tier.value, v.tier.value))
+
+    def drain_promotions(self) -> list[tuple[str, str, str]]:
+        """Return and clear promotions recorded since the last drain."""
+        pending = list(self._pending_promotions)
+        self._pending_promotions.clear()
+        return pending
 
     def _prune_newcomers(self) -> None:
         newcomers = [v for v in self.viewers.values() if v.tier == ViewerTier.NEWCOMER]

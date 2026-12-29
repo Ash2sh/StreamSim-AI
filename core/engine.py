@@ -142,7 +142,7 @@ class StreamEngine:
         self.state.session_started_at = time.time()
         self.state.peak_viewers = self.state.viewers
         if self.progression is not None:
-            self.progression.on_stream_start()
+            self.progression.on_stream_start(starting_viewers=self.state.viewers)
             await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
         if not self.config.demo_mode and self.audio is not None:
@@ -334,7 +334,6 @@ class StreamEngine:
             self.memory.add_memory(summary=mm.summary, tags=mm.tags, importance=mm.importance, embedding=emb)
 
         queued_msgs: list[dict[str, Any]] = []
-        prev_promo_len = len(self.cast.promoted_recent)
         for m in resp.messages:
             if self.state.is_duplicate_message(m.user, m.text):
                 continue
@@ -357,6 +356,9 @@ class StreamEngine:
             self.state.add_message(msg_dict)
             queued_msgs.append(msg_dict)
 
+        # Flush promotions from both interaction_updates and messages before rank/drift
+        self._flush_cast_promotions()
+
         # Organic viewer count drift scaled by hype & channel rank perks
         ceiling = 250
         growth_bonus = 0
@@ -365,10 +367,6 @@ class StreamEngine:
             ceiling = int(rank.get("viewer_ceiling", 250))
             growth_bonus = int(rank.get("growth_bonus", 0))
             self.progression.record_hype(self.state.hype)
-            for promo in self.cast.promoted_recent[prev_promo_len:]:
-                uname, _, tiers = promo.partition(":")
-                _, _, new_tier = tiers.partition("->")
-                self.progression.record_promotion(new_tier, username=uname)
 
         top_drift = (4 if self.state.hype > 60 else 2) + growth_bonus
         self.state.viewers = max(25, min(ceiling, self.state.viewers + random.randint(-2, top_drift)))
@@ -381,6 +379,8 @@ class StreamEngine:
             await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})
 
         dispatched = await self.registry.dispatch(resp.events, self.state, self.bus)
+        # Flush any promotions triggered during feature dispatch (e.g. donations)
+        self._flush_cast_promotions()
         await asyncio.to_thread(self.cast.save)
         if resp.memorable_moment.should_save or any(u.also_save_global_memory for u in resp.interaction_updates):
             await asyncio.to_thread(self.memory.save)
@@ -403,3 +403,10 @@ class StreamEngine:
                     },
                 },
             )
+
+    def _flush_cast_promotions(self) -> None:
+        promotions = self.cast.drain_promotions()
+        if self.progression is None:
+            return
+        for uname, _old_tier, new_tier in promotions:
+            self.progression.record_promotion(new_tier, username=uname)

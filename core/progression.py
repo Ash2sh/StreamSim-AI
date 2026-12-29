@@ -176,11 +176,13 @@ class ProgressionManager:
         if self.store.xp >= 500:
             self.unlock_achievement("affiliate_rank")
 
-    def on_stream_start(self) -> None:
+    def on_stream_start(self, starting_viewers: int = 128) -> None:
         self.store.total_streams += 1
         self.last_recap = None
         self._session_xp = 0
-        self._session_peak_viewers = 128
+        self._session_peak_viewers = max(0, int(starting_viewers))
+        if self._session_peak_viewers > self.store.peak_viewers_all_time:
+            self.store.peak_viewers_all_time = self._session_peak_viewers
         self._session_donations = 0.0
         self._session_donors = {}
         self._session_wins = 0

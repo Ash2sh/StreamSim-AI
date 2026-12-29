@@ -269,6 +269,7 @@ def create_app(
         if body.get("reset_viewers"):
             cast.viewers = _seed_regulars()
             cast.promoted_recent.clear()
+            cast.drain_promotions()
             cast.save()
             wiped.append("viewers")
         if body.get("reset_progression") and progression is not None:
