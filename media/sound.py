@@ -59,9 +59,14 @@ class MediaQueue:
         bus: EventBus,
         sfx_volume: float = 0.75,
         tts_volume: float = 0.85,
+        sfx_enabled: bool = True,
+        tts_enabled: bool = True,
+        tts_voice: str = "auto",
+        tts_rate: str = "+0%",
+        tts_pitch: str = "+0Hz",
         mixer_init: Optional[Callable[[], Any]] = None,
         sfx_player: Optional[Callable[[Path, float], Awaitable[None]]] = None,
-        tts_synth: Optional[Callable[[str, str], Awaitable[Optional[Path]]]] = None,
+        tts_synth: Optional[Callable[..., Awaitable[Optional[Path]]]] = None,
         tts_player: Optional[Callable[[Path, float], Awaitable[None]]] = None,
         post_sfx_pause: float = 0.5,
         post_tts_hold: float = 1.5,
@@ -69,6 +74,11 @@ class MediaQueue:
         self.bus = bus
         self.sfx_volume = sfx_volume
         self.tts_volume = tts_volume
+        self.sfx_enabled = sfx_enabled
+        self.tts_enabled = tts_enabled
+        self.tts_voice = tts_voice
+        self.tts_rate = tts_rate
+        self.tts_pitch = tts_pitch
         self._post_sfx_pause = post_sfx_pause
         self._post_tts_hold = post_tts_hold
 
@@ -109,6 +119,8 @@ class MediaQueue:
         await self._queue.put(item)
 
     async def _on_sfx_play(self, payload: dict[str, Any]) -> None:
+        if not self.sfx_enabled:
+            return
         name = str(payload.get("file", "")).strip()
         if not name:
             return
@@ -117,6 +129,30 @@ class MediaQueue:
             await self._sfx_player(sfx_path, self.sfx_volume)
         except Exception as exc:
             logger.debug("SFX playback failed for %s: %s", name, exc)
+
+    async def test_tts(self, text: str = "Testing StreamSim text to speech audio.") -> bool:
+        tts_path: Optional[Path] = None
+        try:
+            tts_path = await self._tts.synthesize(
+                text,
+                voice_style="male_energetic",
+                rate=self.tts_rate,
+                pitch=self.tts_pitch,
+                voice_override=self.tts_voice,
+            )
+            if tts_path is None:
+                return False
+            await self._tts_player(tts_path, self.tts_volume)
+            return True
+        except Exception as exc:
+            logger.debug("Test TTS failed: %s", exc)
+            return False
+        finally:
+            if tts_path is not None and tts_path.exists():
+                try:
+                    tts_path.unlink()
+                except OSError:
+                    pass
 
     @staticmethod
     def _sfx_for_tier(tier: str) -> Path:
@@ -152,30 +188,41 @@ class MediaQueue:
         await self.bus.publish("ws.broadcast", {"type": "donation_show", "payload": show_payload})
 
         # 1. Play tier alert SFX
-        try:
-            await self._sfx_player(self._sfx_for_tier(tier), self.sfx_volume)
-        except Exception as exc:
-            logger.debug("Donation SFX error: %s", exc)
+        if self.sfx_enabled:
+            try:
+                await self._sfx_player(self._sfx_for_tier(tier), self.sfx_volume)
+            except Exception as exc:
+                logger.debug("Donation SFX error: %s", exc)
 
         await asyncio.sleep(self._post_sfx_pause)
 
         # 2. Synthesize & play edge-tts (with 6s timeout + immediate temp cleanup)
-        tts_path: Optional[Path] = None
-        try:
-            tts_path = await self._tts_synth(
-                str(item.get("text", "")),
-                str(item.get("voice_style", "male_energetic")),
-            )
-            if tts_path is not None:
-                await self._tts_player(tts_path, self.tts_volume)
-        except Exception as exc:
-            logger.debug("Donation TTS playback error: %s", exc)
-        finally:
-            if tts_path is not None and tts_path.exists():
-                try:
-                    tts_path.unlink()
-                except OSError:
-                    pass
+        if self.tts_enabled:
+            tts_path: Optional[Path] = None
+            try:
+                if self._tts_synth == self._tts.synthesize:
+                    tts_path = await self._tts.synthesize(
+                        str(item.get("text", "")),
+                        str(item.get("voice_style", "male_energetic")),
+                        rate=self.tts_rate,
+                        pitch=self.tts_pitch,
+                        voice_override=self.tts_voice,
+                    )
+                else:
+                    tts_path = await self._tts_synth(
+                        str(item.get("text", "")),
+                        str(item.get("voice_style", "male_energetic")),
+                    )
+                if tts_path is not None:
+                    await self._tts_player(tts_path, self.tts_volume)
+            except Exception as exc:
+                logger.debug("Donation TTS playback error: %s", exc)
+            finally:
+                if tts_path is not None and tts_path.exists():
+                    try:
+                        tts_path.unlink()
+                    except OSError:
+                        pass
 
         await asyncio.sleep(self._post_tts_hold)
         await self.bus.publish("ws.broadcast", {"type": "donation_hide", "payload": {"id": dono_id}})

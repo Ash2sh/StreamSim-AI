@@ -208,10 +208,16 @@ async def test_engine_apply_config_and_hybrid_embeddings(tmp_data_dir: Path) -> 
     mock_client.last_raw_json = ""
     engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=mock_client)
 
-    new_cfg = AppConfig(api_key="new-key", model="gpt-4o", omniroute_base_url="http://127.0.0.1:9999/v1")
+    new_cfg = AppConfig(
+        api_key="new-key",
+        model="gpt-4o",
+        api_base_url="http://127.0.0.1:9999/v1",
+        custom_instructions="Speak like a cozy speedrunner community.",
+    )
     engine.apply_config(new_cfg)
     assert engine.client.api_key == "new-key"
     assert engine.client.model == "gpt-4o"
+    assert "cozy speedrunner community" in engine.system_prompt
 
     # Challenge completion emits reward donation.accepted and auto-clears banner
     dono_events: list[dict] = []

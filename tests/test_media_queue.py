@@ -103,3 +103,38 @@ async def test_media_queue_continues_when_tts_fails_or_times_out(tmp_path: Path)
     await mq.stop()
 
     assert [t for t, _ in ws_events] == ["donation_show", "donation_hide"]
+
+
+async def test_tts_rate_pitch_override_and_disabled_flags(tmp_path: Path) -> None:
+    captured_calls: list[tuple[str, str, str, str]] = []
+
+    async def fake_saver(text: str, voice: str, out: Path, rate: str = "+0%", pitch: str = "+0Hz") -> None:
+        captured_calls.append((text, voice, rate, pitch))
+        out.write_bytes(b"ID3ok")
+
+    gen = TTSGenerator(saver=fake_saver, temp_dir=tmp_path)
+    p = await gen.synthesize("hi", voice_style="male_energetic", rate="+15%", pitch="-5Hz", voice_override="en-US-AriaNeural")
+    assert p is not None and p.exists()
+    p.unlink()
+    assert captured_calls == [("hi", "en-US-AriaNeural", "+15%", "-5Hz")]
+
+    bus = EventBus()
+    sfx_mock = AsyncMock()
+    tts_mock = AsyncMock()
+    mq = MediaQueue(
+        bus=bus,
+        mixer_init=MagicMock(),
+        sfx_player=sfx_mock,
+        tts_synth=tts_mock,
+        tts_player=AsyncMock(),
+        sfx_enabled=False,
+        tts_enabled=False,
+        post_sfx_pause=0.01,
+        post_tts_hold=0.01,
+    )
+    await mq.start()
+    await mq.enqueue({"id": "d_muted", "user": "Bob", "amount": 5.0, "tier": "tier1", "text": "muted"})
+    await mq.join()
+    await mq.stop()
+    sfx_mock.assert_not_called()
+    tts_mock.assert_not_called()

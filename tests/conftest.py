@@ -22,7 +22,7 @@ def event_bus():
 
 
 @pytest.fixture
-def mock_omni_client():
+def mock_llm_client():
     client = MagicMock()
     client.analyze = AsyncMock()
     client.embed = AsyncMock(return_value=None)

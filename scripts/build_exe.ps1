@@ -29,6 +29,10 @@ Write-Host "Building StreamSim-AI (--onedir)..."
     --hidden-import pynput.keyboard._win32 `
     --hidden-import edge_tts `
     --hidden-import sounddevice `
+    --hidden-import faster_whisper `
+    --collect-data faster_whisper `
+    --collect-binaries ctranslate2 `
+    --collect-binaries onnxruntime `
     --exclude-module pytest `
     --exclude-module _pytest `
     --exclude-module tests `

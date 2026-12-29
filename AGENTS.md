@@ -6,7 +6,7 @@ Every function, class method, feature handler, and API endpoint follows **Red ->
 2. Run `.venv\Scripts\pytest.exe -q` and confirm **Red**.
 3. Write minimal, clean production code until `.venv\Scripts\pytest.exe -q` is **100% Green** (0 failures, 0 errors).
 4. Refactor safely while keeping `pytest -q` green.
-5. Unit tests MUST run offline, deterministically, and fast (< 3s total) — mock OmniRoute API, `edge-tts`, `sounddevice`, `mss`, and `pygame.mixer`.
+5. Unit tests MUST run offline, deterministically, and fast (< 3s total) — mock LLM API, `edge-tts`, `sounddevice`, `mss`, and `pygame.mixer`.
 
 ## 2. Hard Performance & Optimization Bans
 - **ZERO `torch`, `sentence-transformers`, or local embedding weights.** Memory retrieval uses pure-Python BM25/tag scoring or cached NumPy float32 cosine similarity (< 1ms).

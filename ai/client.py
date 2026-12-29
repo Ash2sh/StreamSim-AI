@@ -45,8 +45,8 @@ def parse_llm_response(raw_text: str) -> LLMResponse:
         return LLMResponse()
 
 
-class OmniRouteClient:
-    """AsyncOpenAI wrapper for OmniRoute Vision + Chat + Optional Embeddings."""
+class LLMClient:
+    """AsyncOpenAI wrapper for any OpenAI-compatible Vision + Chat + Audio + Embeddings API."""
 
     def __init__(
         self,
@@ -55,15 +55,19 @@ class OmniRouteClient:
         model: str,
         embedding_model: str = "",
         cooldown_sec: float = 4.5,
-        timeout_sec: float = 10.0,
+        timeout_sec: float = 12.0,
+        temperature: float = 0.85,
+        max_tokens: int = 900,
         sdk_client: Optional[Any] = None,
     ) -> None:
         self.base_url = base_url
-        self.api_key = api_key or "omniroute"
+        self.api_key = api_key or "local-api"
         self.model = model
         self.embedding_model = embedding_model.strip()
         self.cooldown_sec = max(4.0, float(cooldown_sec))
         self.timeout_sec = timeout_sec
+        self.temperature = temperature
+        self.max_tokens = max_tokens
         self._client = sdk_client or AsyncOpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
@@ -81,6 +85,7 @@ class OmniRouteClient:
         system_prompt: str,
         user_context: dict[str, Any],
         jpeg_bytes: Optional[bytes] = None,
+        wav_bytes: Optional[bytes] = None,
     ) -> LLMResponse:
         self._last_call_at = time.monotonic()
         content_parts: list[dict[str, Any]] = [
@@ -94,6 +99,14 @@ class OmniRouteClient:
                     "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"},
                 }
             )
+        if wav_bytes:
+            b64_wav = base64.b64encode(wav_bytes).decode("ascii")
+            content_parts.append(
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": b64_wav, "format": "wav"},
+                }
+            )
 
         t0 = time.perf_counter()
         try:
@@ -104,8 +117,8 @@ class OmniRouteClient:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": content_parts},
                     ],
-                    temperature=0.85,
-                    max_tokens=900,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
                 ),
                 timeout=self.timeout_sec,
             )
@@ -115,8 +128,26 @@ class OmniRouteClient:
             self.last_raw_json = raw
             return parse_llm_response(raw)
         except Exception as exc:
-            logger.warning("OmniRoute analyze failed (%s); returning empty response.", exc)
+            logger.warning("LLM analyze failed (%s); returning empty response.", exc)
             return LLMResponse()
+
+    async def test_connection(self) -> tuple[bool, str]:
+        try:
+            t0 = time.perf_counter()
+            resp = await asyncio.wait_for(
+                self._client.chat.completions.create(
+                    model=self.model,
+                    messages=[{"role": "user", "content": "Reply with OK"}],
+                    max_tokens=10,
+                    temperature=0.0,
+                ),
+                timeout=8.0,
+            )
+            ms = int((time.perf_counter() - t0) * 1000)
+            reply = (resp.choices[0].message.content or "").strip()
+            return True, f"Connected ({ms}ms): {reply[:40]}"
+        except Exception as exc:
+            return False, str(exc)
 
     async def embed(self, text: str) -> Optional[list[float]]:
         if not self.embedding_model or not text.strip():

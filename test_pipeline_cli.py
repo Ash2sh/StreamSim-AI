@@ -1,10 +1,10 @@
-"""Manual CLI to verify ScreenCapturer, AudioCapturer, and OmniRoute JSON output."""
+"""Manual CLI to verify ScreenCapturer, AudioCapturer, and LLM JSON output."""
 
 from __future__ import annotations
 
 import asyncio
 
-from ai.client import OmniRouteClient
+from ai.client import LLMClient
 from ai.prompts import build_system_prompt, build_user_context
 from capture.screen import ScreenCapturer
 from config import load_config
@@ -25,10 +25,10 @@ async def main() -> None:
     sys_prompt = build_system_prompt(reg)
     ctx = build_user_context(StreamState(), CastManager(), StreamMemory(), reg)
     if not cfg.api_key:
-        print("No API key configured; skipping live OmniRoute call.")
+        print("No API key configured; skipping live LLM call.")
         return
 
-    client = OmniRouteClient(cfg.omniroute_base_url, cfg.api_key, cfg.model)
+    client = LLMClient(cfg.api_base_url, cfg.api_key, cfg.model)
     resp = await client.analyze(sys_prompt, ctx, jpeg_bytes=jpeg)
     print("Scene:", resp.scene_summary)
     print("Messages:", len(resp.messages))

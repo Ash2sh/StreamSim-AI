@@ -8,24 +8,31 @@
     :root { --bg: #0e0e10; --card: #18181b; --border: #2c2c34; --accent: #9147ff; --text: #efeff1; --muted: #adadb8; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
-    .wrap { max-width: 940px; margin: 0 auto; display: grid; gap: 16px; }
+    .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .card h3 { margin: 0 0 12px 0; font-size: 15px; color: #fff; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-    input, select { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: #111114; color: var(--text); }
-    button { padding: 9px 14px; border-radius: 6px; border: 0; font-weight: 600; cursor: pointer; background: var(--accent); color: #fff; }
+    input, select, textarea { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: #111114; color: var(--text); font-family: inherit; }
+    textarea { resize: vertical; min-height: 54px; }
+    button { padding: 8px 14px; border-radius: 6px; border: 0; font-weight: 600; cursor: pointer; background: var(--accent); color: #fff; }
     button.secondary { background: #2f2f37; }
     button.danger { background: #c53030; }
     .banner { background: rgba(145, 71, 255, 0.14); border: 1px solid var(--accent); border-radius: 8px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .pill { display: inline-flex; align-items: center; gap: 8px; background: #24242b; padding: 6px 12px; border-radius: 99px; font-size: 13px; }
     .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #71717a; display: inline-block; }
     .status-dot.live { background: #eb0400; }
-    .hotkeys { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; font-size: 12.5px; }
     .hk { background: #1f1f25; padding: 8px; border-radius: 6px; border: 1px solid var(--border); }
     .hidden { display: none !important; }
-    pre { background: #111114; padding: 10px; border-radius: 6px; overflow: auto; max-height: 200px; font-size: 11.5px; }
+    pre { background: #111114; padding: 10px; border-radius: 6px; overflow: auto; max-height: 220px; font-size: 11.5px; margin: 0; }
     #save-toast { color: #00f593; font-size: 12.5px; font-weight: 600; opacity: 0; transition: opacity 0.2s; }
+    .mic-meter { width: 140px; height: 8px; background: #111114; border-radius: 99px; overflow: hidden; border: 1px solid var(--border); }
+    .mic-fill { height: 100%; width: 0%; background: #00f593; transition: width 0.12s; }
+    .tab-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .tab-btn.active { background: var(--accent); }
+    .mem-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px; background: #111114; border-radius: 6px; margin-bottom: 6px; font-size: 12.5px; }
   </style>
 </head>
 <body>
@@ -59,34 +66,156 @@
       </div>
       <div class="row">
         <span id="save-toast">Saved!</span>
-        <button class="secondary" onclick="saveSettings()">Save Settings</button>
+        <button onclick="saveSettings()">Save Settings</button>
       </div>
     </div>
 
-    <div class="card grid2">
-      <div><label>OmniRoute Base URL</label><input id="omniroute_base_url" /></div>
-      <div><label>API Key</label><input id="api_key" type="password" placeholder="sk-..." /></div>
-      <div><label>Vision/Chat Model</label><input id="model" /></div>
-      <div><label>Optional Embedding Model</label><input id="embedding_model" placeholder="leave blank for zero-cost BM25" /></div>
-      <div><label>Monitor</label><select id="monitor_index"></select></div>
-      <div><label>Microphone</label><select id="mic_device"></select></div>
-    </div>
-
-    <div class="card grid2">
-      <div><label>SFX Volume (<span id="lbl-sfx">75%</span>)</label><input id="sfx_volume" type="range" min="0" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
-      <div><label>TTS Volume (<span id="lbl-tts">85%</span>)</label><input id="tts_volume" type="range" min="0" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
-      <div><label>Chat Chaos (<span id="lbl-chaos">60%</span>)</label><input id="chat_chaos" type="range" min="0.1" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
-      <div><label>Hype Sensitivity (<span id="lbl-hype">1.0x</span>)</label><input id="hype_sensitivity" type="range" min="0.2" max="2.5" step="0.1" oninput="updateRangeLabels()" /></div>
-    </div>
-
+    <!-- AI Provider Settings (Vendor-Neutral OpenAI-Compatible) -->
     <div class="card">
-      <div style="font-weight:700;margin-bottom:8px;">Global Hotkeys (Conflict-Free Defaults — Editable)</div>
-      <div class="hotkeys">
-        <div class="hk"><label>Mute Mic</label><input id="hk-mic" value="Ctrl+Alt+M" /></div>
-        <div class="hk"><label>Edit / Click-Through</label><input id="hk-edit" value="Ctrl+Alt+E" /></div>
-        <div class="hk"><label>Win Challenge</label><input id="hk-win" value="Ctrl+Alt+9" /></div>
-        <div class="hk"><label>Fail Challenge</label><input id="hk-fail" value="Ctrl+Alt+0" /></div>
-        <div class="hk"><label>Hide / Show Overlay</label><input id="hk-hide" value="Ctrl+Alt+H" /></div>
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h3 style="margin:0;">AI Provider (OpenAI-Compatible)</h3>
+        <div class="row">
+          <button class="secondary" onclick="testConnection()">Test Connection</button>
+          <span id="conn-result" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+      </div>
+      <div class="grid2">
+        <div>
+          <label>Provider Preset</label>
+          <select id="provider_preset" onchange="applyProviderPreset()">
+            <option value="">Custom / Keep Current</option>
+            <option value="https://api.openai.com/v1|gpt-4o-mini">OpenAI</option>
+            <option value="https://openrouter.ai/api/v1|google/gemini-2.0-flash-001">OpenRouter</option>
+            <option value="https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.0-flash">Google Gemini (OpenAI API)</option>
+            <option value="https://api.groq.com/openai/v1|llama-3.2-11b-vision-preview">Groq</option>
+            <option value="http://127.0.0.1:11434/v1|llava">Ollama (Local)</option>
+            <option value="http://127.0.0.1:1234/v1|local-model">LM Studio (Local)</option>
+          </select>
+        </div>
+        <div><label>API Base URL</label><input id="api_base_url" placeholder="https://api.openai.com/v1" /></div>
+        <div><label>API Key</label><input id="api_key" type="password" placeholder="sk-..." /></div>
+        <div><label>Vision / Chat Model</label><input id="model" /></div>
+        <div><label>Embedding Model (Optional)</label><input id="embedding_model" placeholder="blank = zero-cost BM25" /></div>
+        <div><label>Cooldown (sec, min 4s)</label><input id="api_cooldown_sec" type="number" min="4" max="30" step="0.5" /></div>
+        <div><label>Temperature (<span id="lbl-temp">0.85</span>)</label><input id="llm_temperature" type="range" min="0" max="1.5" step="0.05" oninput="updateRangeLabels()" /></div>
+        <div><label>Max Tokens</label><input id="llm_max_tokens" type="number" min="200" max="4096" step="50" /></div>
+      </div>
+      <div style="margin-top:10px;">
+        <label>Custom Streamer / Chat Vibe Instructions (Optional)</label>
+        <textarea id="custom_instructions" placeholder="e.g., Speak like a cozy late-night variety stream, keep jokes friendly..."></textarea>
+      </div>
+    </div>
+
+    <!-- Voice & Speech-to-Text (STT) -->
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h3 style="margin:0;">Voice &amp; Speech-to-Text (STT)</h3>
+        <div class="row">
+          <span style="font-size:12px;color:var(--muted);">Mic Level:</span>
+          <div class="mic-meter"><div id="mic-fill" class="mic-fill"></div></div>
+          <span id="mic-status" style="font-size:12px;color:var(--muted);">Idle</span>
+        </div>
+      </div>
+      <div class="grid2">
+        <div><label>Microphone</label><select id="mic_device"></select></div>
+        <div>
+          <label>STT Mode</label>
+          <select id="stt_mode">
+            <option value="auto">Auto (Local Whisper → Direct LLM Audio)</option>
+            <option value="local">Local Whisper Only (Offline CPU)</option>
+            <option value="direct_llm">Direct Audio to LLM (Gemini / Multimodal)</option>
+            <option value="api">External STT API (/audio/transcriptions)</option>
+            <option value="disabled">Disabled (Screen Only)</option>
+          </select>
+        </div>
+        <div>
+          <label>Local Whisper Model</label>
+          <select id="local_whisper_model">
+            <option value="tiny.en">tiny.en (Fastest)</option>
+            <option value="base.en">base.en (Balanced)</option>
+            <option value="small.en">small.en (Accurate)</option>
+            <option value="tiny">tiny (Multilingual)</option>
+          </select>
+        </div>
+        <div><label>Language</label><input id="stt_language" placeholder="en" /></div>
+        <div><label>External STT Base URL (Optional)</label><input id="stt_base_url" placeholder="blank = same as AI Base URL" /></div>
+        <div><label>External STT API Key (Optional)</label><input id="stt_api_key" type="password" placeholder="blank = same as AI Key" /></div>
+        <div><label>External STT Model</label><input id="stt_model" placeholder="whisper-1" /></div>
+        <div><label>VAD Sensitivity (<span id="lbl-vad">0.015</span>)</label><input id="vad_threshold" type="range" min="0.002" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
+      </div>
+    </div>
+
+    <!-- TTS & Audio Alerts -->
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h3 style="margin:0;">TTS &amp; Audio Alerts</h3>
+        <button class="secondary" onclick="testTTS()">Test TTS</button>
+      </div>
+      <div class="row" style="margin-bottom: 10px;">
+        <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+          <input type="checkbox" id="tts_enabled" style="width:auto;" /> Enable Donation TTS
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+          <input type="checkbox" id="sfx_enabled" style="width:auto;" /> Enable Alert SFX
+        </label>
+      </div>
+      <div class="grid2">
+        <div>
+          <label>TTS Voice</label>
+          <select id="tts_voice">
+            <option value="auto">Auto (Random 6-Voice Pool)</option>
+            <option value="male_energetic">Guy (US Male Energetic)</option>
+            <option value="male_deep">Andrew (US Male Deep)</option>
+            <option value="male_calm">Ryan (UK Male Calm)</option>
+            <option value="female_warm">Aria (US Female Warm)</option>
+            <option value="female_hype">Jenny (US Female Hype)</option>
+            <option value="female_sassy">Sonia (UK Female Sassy)</option>
+          </select>
+        </div>
+        <div><label>TTS Speed (e.g. +0%, +15%, -10%)</label><input id="tts_rate" value="+0%" /></div>
+        <div><label>TTS Pitch (e.g. +0Hz, +10Hz, -10Hz)</label><input id="tts_pitch" value="+0Hz" /></div>
+        <div><label>Donation Cooldown (sec)</label><input id="donation_cooldown_sec" type="number" min="0" max="300" step="1" /></div>
+        <div><label>SFX Volume (<span id="lbl-sfx">75%</span>)</label><input id="sfx_volume" type="range" min="0" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
+        <div><label>TTS Volume (<span id="lbl-tts">85%</span>)</label><input id="tts_volume" type="range" min="0" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
+      </div>
+    </div>
+
+    <!-- Capture, Stream Context & Overlay -->
+    <div class="card">
+      <h3>Screen Capture, Stream Context &amp; Chat Pacing</h3>
+      <div class="grid2">
+        <div><label>Monitor</label><select id="monitor_index"></select></div>
+        <div><label>Frame-Diff Threshold (<span id="lbl-diff">0.018</span>)</label><input id="frame_diff_threshold" type="range" min="0.005" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
+        <div><label>Chat Chaos (<span id="lbl-chaos">60%</span>)</label><input id="chat_chaos" type="range" min="0.1" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
+        <div><label>Hype Sensitivity (<span id="lbl-hype">1.0x</span>)</label><input id="hype_sensitivity" type="range" min="0.2" max="2.5" step="0.1" oninput="updateRangeLabels()" /></div>
+      </div>
+      <div class="grid3" style="margin-top:12px;">
+        <div><label>Manual Category</label><input id="ctx-category" placeholder="Just Chatting" /></div>
+        <div><label>Manual Topic</label><input id="ctx-topic" placeholder="Hanging out with chat" /></div>
+        <div>
+          <label>Vibe</label>
+          <select id="ctx-vibe">
+            <option value="chill">chill</option>
+            <option value="funny">funny</option>
+            <option value="tryhard">tryhard</option>
+            <option value="chaotic">chaotic</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-top:8px;">
+        <button class="secondary" onclick="applyStreamContext()">Update Stream Context</button>
+      </div>
+    </div>
+
+    <!-- Hotkeys & OBS -->
+    <div class="card">
+      <h3>Global Hotkeys (Conflict-Free Defaults — Editable)</h3>
+      <div class="grid3">
+        <div class="hk"><label>Mute Mic</label><input id="hk-mic" value="ctrl+alt+m" /></div>
+        <div class="hk"><label>Edit / Click-Through</label><input id="hk-edit" value="ctrl+alt+e" /></div>
+        <div class="hk"><label>Win Challenge</label><input id="hk-win" value="ctrl+alt+9" /></div>
+        <div class="hk"><label>Fail Challenge</label><input id="hk-fail" value="ctrl+alt+0" /></div>
+        <div class="hk"><label>Hide / Show Overlay</label><input id="hk-hide" value="ctrl+alt+h" /></div>
       </div>
       <div class="row" style="margin-top:10px;font-size:12px;color:var(--muted);">
         <span>OBS Browser Source URL: <code id="obs-url">http://127.0.0.1:8765/overlay</code></span>
@@ -99,33 +228,83 @@
       <div style="margin-top:10px;">
         <label style="display:flex;align-items:center;gap:8px;color:var(--text);">
           <input type="checkbox" id="debug_mode" style="width:auto;" onchange="toggleDebugMode()" />
-          Enable Developer Debug Mode (Telemetry &amp; Test Triggers)
+          Enable Developer Debug Mode (Telemetry, Memory &amp; State Inspector, Test Triggers)
         </label>
       </div>
     </details>
 
+    <!-- Strictly Hidden unless debug_mode == true -->
     <div id="debug-panel" class="card hidden">
-      <h3 style="margin-top:0;">Developer Debug Inspector</h3>
-      <div class="row" style="margin-bottom:10px;">
-        <button class="secondary" onclick="triggerTest('donation')">Test Donation</button>
-        <button class="secondary" onclick="triggerTest('mega_donation')">Test Mega Whale</button>
-        <button class="secondary" onclick="triggerTest('hype_spike')">Test Hype Spike</button>
-        <button class="secondary" onclick="triggerTest('challenge')">Test Challenge</button>
-        <button class="secondary" onclick="triggerTest('chat_burst')">Test Chat Burst</button>
+      <h3>Developer Debug Inspector</h3>
+      <div class="tab-bar">
+        <button class="tab-btn active" onclick="showDebugTab('triggers', this)">Metrics &amp; Triggers</button>
+        <button class="tab-btn secondary" onclick="showDebugTab('state', this)">Live State &amp; STT</button>
+        <button class="tab-btn secondary" onclick="showDebugTab('memory', this)">Long-Term Memory</button>
+        <button class="tab-btn secondary" onclick="showDebugTab('viewers', this)">Community Viewers</button>
+        <button class="tab-btn secondary" onclick="showDebugTab('llm', this)">Raw LLM Output</button>
       </div>
-      <pre id="metrics-out">Waiting for metrics...</pre>
-      <pre id="debug-event-out">Waiting for LLM debug_event...</pre>
+
+      <div id="dbg-triggers" class="dbg-tab">
+        <div class="row" style="margin-bottom:10px;">
+          <button class="secondary" onclick="triggerTest('donation')">Test Donation</button>
+          <button class="secondary" onclick="triggerTest('mega_donation')">Test Mega Whale</button>
+          <button class="secondary" onclick="triggerTest('hype_spike')">Test Hype Spike</button>
+          <button class="secondary" onclick="triggerTest('challenge')">Test Challenge</button>
+          <button class="secondary" onclick="triggerTest('chat_burst')">Test Chat Burst</button>
+        </div>
+        <pre id="metrics-out">Waiting for metrics...</pre>
+      </div>
+
+      <div id="dbg-state" class="dbg-tab hidden">
+        <div class="row" style="margin-bottom:8px;">
+          <button class="secondary" onclick="refreshDebugState()">Refresh State</button>
+        </div>
+        <pre id="state-out">Loading state...</pre>
+      </div>
+
+      <div id="dbg-memory" class="dbg-tab hidden">
+        <div class="row" style="margin-bottom:8px;">
+          <input id="new-mem-summary" placeholder="Add memory summary..." style="flex:2;" />
+          <input id="new-mem-tags" placeholder="tags (comma-separated)" style="flex:1;" />
+          <button onclick="addMemory()">Add Memory</button>
+          <button class="secondary" onclick="refreshDebugMemory()">Refresh</button>
+        </div>
+        <div id="memory-list"></div>
+      </div>
+
+      <div id="dbg-viewers" class="dbg-tab hidden">
+        <div class="row" style="margin-bottom:8px;">
+          <button class="secondary" onclick="refreshDebugViewers()">Refresh Viewers</button>
+        </div>
+        <pre id="viewers-out">Loading viewers...</pre>
+      </div>
+
+      <div id="dbg-llm" class="dbg-tab hidden">
+        <pre id="debug-event-out">Waiting for LLM debug_event...</pre>
+      </div>
     </div>
   </div>
 
   <script>
     let metricsTimer = null;
+    let micTimer = null;
 
     function updateRangeLabels() {
       document.getElementById("lbl-sfx").textContent = Math.round(document.getElementById("sfx_volume").value * 100) + "%";
       document.getElementById("lbl-tts").textContent = Math.round(document.getElementById("tts_volume").value * 100) + "%";
       document.getElementById("lbl-chaos").textContent = Math.round(document.getElementById("chat_chaos").value * 100) + "%";
       document.getElementById("lbl-hype").textContent = Number(document.getElementById("hype_sensitivity").value).toFixed(1) + "x";
+      document.getElementById("lbl-temp").textContent = Number(document.getElementById("llm_temperature").value).toFixed(2);
+      document.getElementById("lbl-vad").textContent = Number(document.getElementById("vad_threshold").value).toFixed(3);
+      document.getElementById("lbl-diff").textContent = Number(document.getElementById("frame_diff_threshold").value).toFixed(3);
+    }
+
+    function applyProviderPreset() {
+      const val = document.getElementById("provider_preset").value;
+      if (!val) return;
+      const [url, model] = val.split("|");
+      document.getElementById("api_base_url").value = url;
+      document.getElementById("model").value = model;
     }
 
     async function loadAll() {
@@ -134,15 +313,36 @@
       const cfg = await cfgRes.json();
       const devs = await devRes.json();
 
-      document.getElementById("omniroute_base_url").value = cfg.omniroute_base_url;
-      document.getElementById("api_key").value = cfg.api_key;
-      document.getElementById("model").value = cfg.model;
+      document.getElementById("api_base_url").value = cfg.api_base_url || "";
+      document.getElementById("api_key").value = cfg.api_key || "";
+      document.getElementById("model").value = cfg.model || "";
       document.getElementById("embedding_model").value = cfg.embedding_model || "";
+      document.getElementById("api_cooldown_sec").value = cfg.api_cooldown_sec ?? 4.5;
+      document.getElementById("llm_temperature").value = cfg.llm_temperature ?? 0.85;
+      document.getElementById("llm_max_tokens").value = cfg.llm_max_tokens ?? 900;
+      document.getElementById("custom_instructions").value = cfg.custom_instructions || "";
+
+      document.getElementById("stt_mode").value = cfg.stt_mode || "auto";
+      document.getElementById("local_whisper_model").value = cfg.local_whisper_model || "tiny.en";
+      document.getElementById("stt_language").value = cfg.stt_language || "en";
+      document.getElementById("stt_base_url").value = cfg.stt_base_url || "";
+      document.getElementById("stt_api_key").value = cfg.stt_api_key || "";
+      document.getElementById("stt_model").value = cfg.stt_model || "whisper-1";
+      document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.015;
+
+      document.getElementById("tts_enabled").checked = cfg.tts_enabled !== false;
+      document.getElementById("sfx_enabled").checked = cfg.sfx_enabled !== false;
+      document.getElementById("tts_voice").value = cfg.tts_voice || "auto";
+      document.getElementById("tts_rate").value = cfg.tts_rate || "+0%";
+      document.getElementById("tts_pitch").value = cfg.tts_pitch || "+0Hz";
+      document.getElementById("donation_cooldown_sec").value = cfg.donation_cooldown_sec ?? 20;
+      document.getElementById("sfx_volume").value = cfg.sfx_volume ?? 0.75;
+      document.getElementById("tts_volume").value = cfg.tts_volume ?? 0.85;
+
+      document.getElementById("frame_diff_threshold").value = cfg.frame_diff_threshold ?? 0.018;
+      document.getElementById("chat_chaos").value = cfg.chat_chaos ?? 0.6;
+      document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity ?? 1.0;
       document.getElementById("demo_mode").checked = Boolean(cfg.demo_mode);
-      document.getElementById("sfx_volume").value = cfg.sfx_volume;
-      document.getElementById("tts_volume").value = cfg.tts_volume;
-      document.getElementById("chat_chaos").value = cfg.chat_chaos;
-      document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity;
       document.getElementById("debug_mode").checked = Boolean(cfg.debug_mode);
 
       if (cfg.hotkeys) {
@@ -169,6 +369,28 @@
       applyDebugVisibility(Boolean(cfg.debug_mode));
     }
 
+    async function pollMicLevel() {
+      try {
+        const res = await fetch("/api/audio/level");
+        if (!res.ok) return;
+        const d = await res.json();
+        const pct = Math.min(100, Math.round(d.rms * 600));
+        document.getElementById("mic-fill").style.width = pct + "%";
+        document.getElementById("mic-status").textContent = d.muted ? "Muted" : (d.speaking ? "Speaking" : "Idle");
+      } catch (_e) {}
+    }
+
+    function showDebugTab(tab, btn) {
+      document.querySelectorAll(".dbg-tab").forEach(el => el.classList.add("hidden"));
+      document.getElementById(`dbg-${tab}`).classList.remove("hidden");
+      document.querySelectorAll(".tab-btn").forEach(b => { b.classList.remove("active"); b.classList.add("secondary"); });
+      btn.classList.add("active");
+      btn.classList.remove("secondary");
+      if (tab === "state") refreshDebugState();
+      if (tab === "memory") refreshDebugMemory();
+      if (tab === "viewers") refreshDebugViewers();
+    }
+
     function applyDebugVisibility(enabled) {
       const panel = document.getElementById("debug-panel");
       panel.classList.toggle("hidden", !enabled);
@@ -187,6 +409,48 @@
       }
     }
 
+    async function refreshDebugState() {
+      const res = await fetch("/api/debug/state");
+      if (res.ok) document.getElementById("state-out").textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function refreshDebugMemory() {
+      const res = await fetch("/api/debug/memory");
+      if (!res.ok) return;
+      const data = await res.json();
+      const box = document.getElementById("memory-list");
+      if (!data.entries.length) {
+        box.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No long-term memories saved yet.</div>`;
+        return;
+      }
+      box.innerHTML = data.entries.map(e => `
+        <div class="mem-row">
+          <div><b>[Imp ${e.importance}]</b> ${e.summary} <span style="color:var(--muted)">(${(e.tags || []).join(", ")})</span></div>
+          <button class="danger" style="padding:4px 8px;font-size:11px;" onclick="deleteMemory(${e.index})">Delete</button>
+        </div>
+      `).join("");
+    }
+
+    async function addMemory() {
+      const summary = document.getElementById("new-mem-summary").value.trim();
+      if (!summary) return;
+      const tags = document.getElementById("new-mem-tags").value.split(",").map(s => s.trim()).filter(Boolean);
+      await fetch("/api/debug/memory", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary, tags, importance: 4 }) });
+      document.getElementById("new-mem-summary").value = "";
+      document.getElementById("new-mem-tags").value = "";
+      refreshDebugMemory();
+    }
+
+    async function deleteMemory(idx) {
+      await fetch(`/api/debug/memory/${idx}`, { method: "DELETE" });
+      refreshDebugMemory();
+    }
+
+    async function refreshDebugViewers() {
+      const res = await fetch("/api/debug/viewers");
+      if (res.ok) document.getElementById("viewers-out").textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
     async function toggleDebugMode() {
       await saveSettings();
       applyDebugVisibility(document.getElementById("debug_mode").checked);
@@ -195,15 +459,33 @@
     async function saveSettings() {
       const micVal = document.getElementById("mic_device").value;
       const patch = {
-        omniroute_base_url: document.getElementById("omniroute_base_url").value,
+        api_base_url: document.getElementById("api_base_url").value.trim(),
         api_key: document.getElementById("api_key").value,
-        model: document.getElementById("model").value,
-        embedding_model: document.getElementById("embedding_model").value,
+        model: document.getElementById("model").value.trim(),
+        embedding_model: document.getElementById("embedding_model").value.trim(),
+        api_cooldown_sec: Number(document.getElementById("api_cooldown_sec").value || 4.5),
+        llm_temperature: Number(document.getElementById("llm_temperature").value || 0.85),
+        llm_max_tokens: Number(document.getElementById("llm_max_tokens").value || 900),
+        custom_instructions: document.getElementById("custom_instructions").value,
+        stt_mode: document.getElementById("stt_mode").value,
+        local_whisper_model: document.getElementById("local_whisper_model").value,
+        stt_language: document.getElementById("stt_language").value.trim() || "en",
+        stt_base_url: document.getElementById("stt_base_url").value.trim(),
+        stt_api_key: document.getElementById("stt_api_key").value,
+        stt_model: document.getElementById("stt_model").value.trim() || "whisper-1",
+        vad_threshold: Number(document.getElementById("vad_threshold").value),
+        tts_enabled: document.getElementById("tts_enabled").checked,
+        sfx_enabled: document.getElementById("sfx_enabled").checked,
+        tts_voice: document.getElementById("tts_voice").value,
+        tts_rate: document.getElementById("tts_rate").value.trim() || "+0%",
+        tts_pitch: document.getElementById("tts_pitch").value.trim() || "+0Hz",
+        donation_cooldown_sec: Number(document.getElementById("donation_cooldown_sec").value || 20),
+        sfx_volume: Number(document.getElementById("sfx_volume").value),
+        tts_volume: Number(document.getElementById("tts_volume").value),
         demo_mode: document.getElementById("demo_mode").checked,
         monitor_index: Number(document.getElementById("monitor_index").value || 1),
         mic_device: micVal === "" ? null : Number(micVal),
-        sfx_volume: Number(document.getElementById("sfx_volume").value),
-        tts_volume: Number(document.getElementById("tts_volume").value),
+        frame_diff_threshold: Number(document.getElementById("frame_diff_threshold").value),
         chat_chaos: Number(document.getElementById("chat_chaos").value),
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),
         debug_mode: document.getElementById("debug_mode").checked,
@@ -221,6 +503,33 @@
         toast.style.opacity = "1";
         setTimeout(() => { toast.style.opacity = "0"; }, 1800);
       }
+    }
+
+    async function testConnection() {
+      await saveSettings();
+      const el = document.getElementById("conn-result");
+      el.textContent = "Testing...";
+      const res = await fetch("/api/test-connection", { method: "POST" });
+      const data = await res.json();
+      el.style.color = data.ok ? "#00f593" : "#ff6b6b";
+      el.textContent = data.detail;
+    }
+
+    async function testTTS() {
+      await saveSettings();
+      await fetch("/api/audio/test-tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+    }
+
+    async function applyStreamContext() {
+      await fetch("/api/stream/context", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: document.getElementById("ctx-category").value.trim(),
+          topic: document.getElementById("ctx-topic").value.trim(),
+          vibe: document.getElementById("ctx-vibe").value,
+        }),
+      });
     }
 
     async function dismissTip() {
@@ -252,6 +561,9 @@
           if (txt) txt.textContent = p.is_live ? (p.demo_mode ? "DEMO LIVE" : "LIVE") : "OFFLINE";
           if (p.stream_context) {
             document.getElementById("context-pill").textContent = `Context: ${p.stream_context.category} — ${p.stream_context.topic}`;
+            document.getElementById("ctx-category").value = p.stream_context.category || "";
+            document.getElementById("ctx-topic").value = p.stream_context.topic || "";
+            document.getElementById("ctx-vibe").value = p.stream_context.vibe || "chill";
           }
         }
         if (msg.type === "debug_event") {
@@ -261,7 +573,11 @@
       ws.onclose = () => setTimeout(connectWS, 2000);
     }
 
-    window.addEventListener("DOMContentLoaded", () => { loadAll(); connectWS(); });
+    window.addEventListener("DOMContentLoaded", () => {
+      loadAll();
+      connectWS();
+      micTimer = setInterval(pollMicLevel, 400);
+    });
   </script>
 </body>
 </html>

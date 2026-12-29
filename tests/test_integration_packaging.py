@@ -119,6 +119,22 @@ def test_static_repo_hygiene() -> None:
         assert "pygame.init(" not in text, f"Banned pygame.init( in {py_file}"
 
 
+def test_zero_vendor_mentions_in_repo() -> None:
+    root = Path(__file__).resolve().parent.parent
+    skip_dirs = {".venv", ".git", "dist", "build", "__pycache__", ".pytest_cache"}
+    exts = {".py", ".html", ".js", ".css", ".md"}
+    forbidden = "omni" + "route"
+    offenders: list[str] = []
+    for p in root.rglob("*"):
+        if any(part in skip_dirs for part in p.parts):
+            continue
+        if p.is_file() and p.suffix in exts:
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            if forbidden in txt.lower():
+                offenders.append(str(p.relative_to(root)))
+    assert offenders == [], f"Vendor-specific mentions found in: {offenders}"
+
+
 def test_uvicorn_config_works_when_stdio_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)

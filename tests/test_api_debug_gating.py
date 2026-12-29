@@ -168,3 +168,38 @@ def test_overlay_layout_api_and_transparent_css(tmp_data_dir: Path) -> None:
     assert "text-shadow" in css_text.lower()
     assert "resize-handle" in css_text
     assert "background: transparent" in css_text
+
+
+def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: Path) -> None:
+    # 1. debug_mode=False -> 403 on all /api/debug/* endpoints
+    app_closed = _make_test_app(tmp_data_dir, debug_mode=False)
+    c_closed = TestClient(app_closed)
+    assert c_closed.get("/api/debug/state").status_code == 403
+    assert c_closed.get("/api/debug/memory").status_code == 403
+    assert c_closed.post("/api/debug/memory", json={"summary": "x"}).status_code == 403
+    assert c_closed.delete("/api/debug/memory/0").status_code == 403
+    assert c_closed.get("/api/debug/viewers").status_code == 403
+    assert c_closed.delete("/api/debug/viewers/foo").status_code == 403
+
+    # Consumer audio level & stream context endpoints always work
+    assert c_closed.get("/api/audio/level").status_code == 200
+    r_ctx = c_closed.post("/api/stream/context", json={"category": "Hollow Knight", "topic": "Pantheon 5", "vibe": "tryhard"})
+    assert r_ctx.status_code == 200
+    assert r_ctx.json()["stream_context"]["category"] == "Hollow Knight"
+
+    # 2. debug_mode=True -> 200 on all /api/debug/* endpoints
+    app_open = _make_test_app(tmp_data_dir, debug_mode=True)
+    c_open = TestClient(app_open)
+    assert c_open.get("/api/debug/state").status_code == 200
+    r_add = c_open.post("/api/debug/memory", json={"summary": "Test memory item", "tags": ["test"], "importance": 4})
+    assert r_add.status_code == 200
+    assert len(c_open.get("/api/debug/memory").json()["entries"]) == 1
+    assert c_open.delete("/api/debug/memory/0").status_code == 200
+    assert len(c_open.get("/api/debug/memory").json()["entries"]) == 0
+    assert len(c_open.get("/api/debug/viewers").json()["viewers"]) >= 5
+
+    dash = c_open.get("/dashboard").text
+    assert "stt_mode" in dash
+    assert "tts_voice" in dash
+    assert "/api/debug/memory" in dash
+    assert "/api/debug/state" in dash

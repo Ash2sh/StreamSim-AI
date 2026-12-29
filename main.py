@@ -271,7 +271,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     registry = FeatureRegistry()
     echo_feat = EchoBurstFeature()
-    dono_feat = DonationsFeature()
+    dono_feat = DonationsFeature(cooldown_sec=cfg.donation_cooldown_sec)
     chal_feat = ChallengesFeature()
     registry.register(echo_feat)
     registry.register(dono_feat)
@@ -294,7 +294,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         audio=audio,
     )
     pacer = HypePacer(bus=bus, state=state, chat_chaos=cfg.chat_chaos)
-    media_queue = MediaQueue(bus=bus, sfx_volume=cfg.sfx_volume, tts_volume=cfg.tts_volume)
+    media_queue = MediaQueue(
+        bus=bus,
+        sfx_volume=cfg.sfx_volume,
+        tts_volume=cfg.tts_volume,
+        sfx_enabled=cfg.sfx_enabled,
+        tts_enabled=cfg.tts_enabled,
+        tts_voice=cfg.tts_voice,
+        tts_rate=cfg.tts_rate,
+        tts_pitch=cfg.tts_pitch,
+    )
 
     backend_ready = threading.Event()
     shutdown_event = threading.Event()

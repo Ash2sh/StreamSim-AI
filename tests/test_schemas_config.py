@@ -24,7 +24,7 @@ def test_config_defaults_and_debug_false(tmp_data_dir: Path) -> None:
 
 def test_config_roundtrip_and_extra_ignore(tmp_data_dir: Path) -> None:
     cfg = AppConfig(
-        omniroute_base_url="http://localhost:9999/v1",
+        api_base_url="http://localhost:9999/v1",
         model="gpt-4o-mini",
         debug_mode=True,
         hype_sensitivity=1.25,
@@ -37,7 +37,7 @@ def test_config_roundtrip_and_extra_ignore(tmp_data_dir: Path) -> None:
     raw_path.write_text(json.dumps(raw), encoding="utf-8")
 
     loaded = load_config()
-    assert loaded.omniroute_base_url == "http://localhost:9999/v1"
+    assert loaded.api_base_url == "http://localhost:9999/v1"
     assert loaded.debug_mode is True
     assert loaded.hype_sensitivity == 1.25
 
@@ -143,3 +143,21 @@ def test_hotkey_config_and_server_defaults(tmp_data_dir: Path) -> None:
     save_config(cfg)
     reloaded = load_config()
     assert reloaded.hotkeys.edit_mode == "ctrl+shift+f8"
+
+
+def test_stt_tts_llm_extended_config_defaults(tmp_data_dir: Path) -> None:
+    cfg = load_config()
+    assert cfg.stt_mode == "auto"
+    assert cfg.stt_language == "en"
+    assert cfg.local_whisper_model == "tiny.en"
+    assert cfg.stt_base_url == ""
+    assert cfg.stt_api_key == ""
+    assert cfg.tts_enabled is True
+    assert cfg.sfx_enabled is True
+    assert cfg.tts_voice == "auto"
+    assert cfg.tts_rate == "+0%"
+    assert cfg.tts_pitch == "+0Hz"
+    assert cfg.donation_cooldown_sec == 20.0
+    assert cfg.llm_temperature == 0.85
+    assert cfg.llm_max_tokens == 900
+    assert cfg.custom_instructions == ""

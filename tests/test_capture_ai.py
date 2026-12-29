@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from ai.client import OmniRouteClient, parse_llm_response
+from ai.client import LLMClient, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context
 from ai.schemas import LLMResponse
 from ai.stt import SpeechToText
@@ -152,41 +152,71 @@ def test_defensive_json_parser_handles_fences_prose_and_garbage() -> None:
     assert broken.messages == []
 
 
-async def test_omniroute_client_cooldown_and_timeout_fallback() -> None:
+async def test_llm_client_cooldown_timeout_and_wav_audio() -> None:
     mock_sdk = MagicMock()
     mock_sdk.chat = MagicMock()
     mock_sdk.chat.completions = MagicMock()
     mock_sdk.chat.completions.create = AsyncMock(side_effect=asyncio.TimeoutError())
 
-    client = OmniRouteClient(
+    client = LLMClient(
         base_url="http://127.0.0.1:20128/v1",
         api_key="test",
         model="gpt-4o-mini",
         cooldown_sec=4.5,
         sdk_client=mock_sdk,
     )
-    resp = await client.analyze("sys", {"hello": "world"})
+    resp = await client.analyze("sys", {"hello": "world"}, wav_bytes=b"RIFFdemoWAVE")
     assert isinstance(resp, LLMResponse)
     assert resp.messages == []
+    sent_messages = mock_sdk.chat.completions.create.call_args.kwargs["messages"]
+    user_parts = sent_messages[1]["content"]
+    assert any(part.get("type") == "input_audio" for part in user_parts)
 
 
-async def test_stt_omniroute_primary_and_local_fallback() -> None:
-    audio = np.zeros(16000, dtype=np.float32)
+async def test_stt_modes_api_local_direct_llm_disabled_auto() -> None:
+    audio = np.full(16000, 0.1, dtype=np.float32)
 
-    # Primary succeeds
+    # 1. API mode succeeds
     mock_sdk = MagicMock()
     mock_sdk.audio = MagicMock()
     mock_sdk.audio.transcriptions = MagicMock()
     mock_sdk.audio.transcriptions.create = AsyncMock(return_value=SimpleNamespace(text="hello chat"))
 
-    stt = SpeechToText(sdk_client=mock_sdk, stt_model="whisper-1")
-    text = await stt.transcribe(audio, sample_rate=16000)
+    stt_api = SpeechToText(sdk_client=mock_sdk, stt_model="whisper-1", stt_mode="api")
+    text, wav = await stt_api.transcribe_or_wav(audio, sample_rate=16000)
     assert text == "hello chat"
+    assert wav is None
 
-    # Primary fails -> local faster-whisper fallback
-    mock_sdk.audio.transcriptions.create = AsyncMock(side_effect=RuntimeError("offline"))
+    # 2. Local mode calls faster-whisper with language
     fake_whisper = MagicMock()
-    fake_whisper.transcribe.return_value = ([SimpleNamespace(text="local fallback")], None)
-    stt_fb = SpeechToText(sdk_client=mock_sdk, stt_model="whisper-1", local_model=fake_whisper)
-    text_fb = await stt_fb.transcribe(audio, sample_rate=16000)
-    assert text_fb == "local fallback"
+    fake_whisper.transcribe.return_value = ([SimpleNamespace(text="local whisper")], None)
+    stt_local = SpeechToText(stt_mode="local", stt_language="en", local_model=fake_whisper)
+    text_loc, wav_loc = await stt_local.transcribe_or_wav(audio, sample_rate=16000)
+    assert text_loc == "local whisper"
+    assert wav_loc is None
+    fake_whisper.transcribe.assert_called_once()
+
+    # 3. Direct LLM mode returns wav_bytes without calling external STT
+    stt_direct = SpeechToText(stt_mode="direct_llm")
+    text_dir, wav_dir = await stt_direct.transcribe_or_wav(audio, sample_rate=16000)
+    assert text_dir == ""
+    assert wav_dir is not None and wav_dir[:4] == b"RIFF"
+
+    # 4. Disabled mode returns empty
+    stt_off = SpeechToText(stt_mode="disabled")
+    text_off, wav_off = await stt_off.transcribe_or_wav(audio, sample_rate=16000)
+    assert text_off == ""
+    assert wav_off is None
+
+    # 5. Auto mode falls back from failing API/local to wav_bytes
+    mock_sdk.audio.transcriptions.create = AsyncMock(side_effect=RuntimeError("offline"))
+    stt_auto = SpeechToText(
+        sdk_client=mock_sdk,
+        stt_mode="auto",
+        stt_base_url="http://127.0.0.1:9999/v1",
+        local_model=None,
+    )
+    stt_auto._get_local_model = lambda: None  # type: ignore[method-assign]
+    text_auto, wav_auto = await stt_auto.transcribe_or_wav(audio, sample_rate=16000)
+    assert text_auto == ""
+    assert wav_auto is not None and wav_auto[:4] == b"RIFF"

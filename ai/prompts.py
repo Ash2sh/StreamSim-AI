@@ -23,16 +23,22 @@ def load_available_emotes() -> list[str]:
     return ["KEKW", "OMEGALUL", "PogChamp", "catJAM", "monkaS", "Sadge", "LULW", "EZ", "Clap"]
 
 
-def build_system_prompt(registry: FeatureRegistry, emotes: Optional[list[str]] = None) -> str:
+def build_system_prompt(
+    registry: FeatureRegistry,
+    emotes: Optional[list[str]] = None,
+    custom_instructions: str = "",
+) -> str:
     """Assemble 100% static, prompt-cache-friendly system prompt once at startup."""
     emote_list = ", ".join(emotes if emotes is not None else load_available_emotes())
     feature_blocks = registry.build_prompt_instructions()
+    custom_block = f"\nCUSTOM STREAMER INSTRUCTIONS:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
 
     return (
         "You are simulating a hyper-realistic English-language Twitch livestream chat reacting in real time "
         "to the streamer's screen and microphone.\n\n"
         "CORE REALISM RULES:\n"
         "- Generate 3 to 7 authentic Twitch chat messages matching the current hype and stream_context.\n"
+        "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
         "- Use real Twitch slang and ONLY emotes from this list: "
         f"[{emote_list}].\n"
         "- Respect viewer tiers:\n"
@@ -45,7 +51,8 @@ def build_system_prompt(registry: FeatureRegistry, emotes: Optional[list[str]] =
         "(viewer_note, loyalty_boost 2-4, and also_save_global_memory if stream-wide lore).\n"
         "- If the game/topic/vibe changed, set stream_context_update.should_update = true.\n\n"
         "REGISTERED FEATURE RULES:\n"
-        f"{feature_blocks}\n\n"
+        f"{feature_blocks}\n"
+        f"{custom_block}\n"
         "OUTPUT FORMAT: Respond with STRICT valid JSON matching this schema (no markdown fences):\n"
         "{\n"
         '  "scene_summary": "concise 1-sentence summary of what happened",\n'

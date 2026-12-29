@@ -50,6 +50,8 @@ class AudioCapturer:
         self.device = device
         self.on_utterance = on_utterance
         self.muted: bool = False
+        self.last_rms: float = 0.0
+        self.is_speaking: bool = False
 
         self._pre_buffer: deque[np.ndarray] = deque(maxlen=max(1, pre_speech_chunks))
         self._active_chunks: list[np.ndarray] = []
@@ -74,9 +76,13 @@ class AudioCapturer:
 
     def process_chunk(self, chunk: np.ndarray) -> None:
         if self.muted:
+            self.last_rms = 0.0
+            self.is_speaking = False
             return
         mono = np.asarray(chunk, dtype=np.float32).reshape(-1)
         rms = compute_rms(mono)
+        self.last_rms = rms
+        self.is_speaking = self._speaking or (rms >= self.vad_threshold)
 
         if not self._speaking:
             if rms >= self.vad_threshold:
@@ -121,6 +127,17 @@ class AudioCapturer:
             callback=self._sd_callback,
         )
         self._stream.start()
+
+    def restart_if_needed(self, new_device: Optional[int]) -> None:
+        if new_device == self.device:
+            return
+        self.device = new_device
+        if self._stream is not None:
+            self.stop()
+            try:
+                self.start()
+            except Exception as exc:
+                logger.warning("Audio restart on device %s failed: %s", new_device, exc)
 
     def stop(self) -> None:
         if self._stream is not None:

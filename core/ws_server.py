@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
 from typing import Any, Optional
 
@@ -8,6 +9,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from ai.schemas import StreamContext
 from capture.audio import list_microphones
 from config import AppConfig, HotkeyConfig, WidgetLayout, resource_path, save_config
 from core.cast import CastManager
@@ -43,6 +45,15 @@ class ConnectionManager:
             self.disconnect(ws)
 
 
+    async def close_all(self) -> None:
+        for ws in list(self.active):
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        self.active.clear()
+
+
 def create_app(
     config: AppConfig,
     state: StreamState,
@@ -56,8 +67,14 @@ def create_app(
     media_queue: Any = None,
     hotkey_dispatcher: Any = None,
 ) -> FastAPI:
-    app = FastAPI(title="StreamSim-AI", version="1.0.0")
     ws_mgr = ConnectionManager()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        await ws_mgr.close_all()
+
+    app = FastAPI(title="StreamSim-AI", version="1.0.0", lifespan=lifespan)
 
     async def _forward_ws(payload: dict[str, Any]) -> None:
         await ws_mgr.broadcast_json(payload)
@@ -123,6 +140,11 @@ def create_app(
         if media_queue is not None:
             media_queue.sfx_volume = config.sfx_volume
             media_queue.tts_volume = config.tts_volume
+            media_queue.sfx_enabled = config.sfx_enabled
+            media_queue.tts_enabled = config.tts_enabled
+            media_queue.tts_voice = config.tts_voice
+            media_queue.tts_rate = config.tts_rate
+            media_queue.tts_pitch = config.tts_pitch
         if hotkey_dispatcher is not None and hasattr(hotkey_dispatcher, "set_hotkeys"):
             hotkey_dispatcher.set_hotkeys(config.hotkeys)
         if overlay_ctrl is not None:
@@ -174,6 +196,37 @@ def create_app(
         }
         await bus.publish("ws.broadcast", {"type": "overlay_mode", "payload": payload})
         return payload
+
+    @app.get("/api/audio/level")
+    async def get_audio_level() -> dict[str, Any]:
+        if engine.audio is None:
+            return {"rms": 0.0, "speaking": False, "muted": state.mic_muted}
+        return {
+            "rms": round(float(engine.audio.last_rms), 4),
+            "speaking": bool(engine.audio.is_speaking),
+            "muted": bool(state.mic_muted),
+        }
+
+    @app.post("/api/audio/test-tts")
+    async def test_tts(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        if media_queue is None:
+            return {"ok": False, "detail": "MediaQueue not attached"}
+        text = str((body or {}).get("text", "Testing StreamSim text to speech audio."))
+        ok = await media_queue.test_tts(text)
+        return {"ok": ok}
+
+    @app.post("/api/test-connection")
+    async def test_connection() -> dict[str, Any]:
+        ok, detail = await engine.client.test_connection()
+        return {"ok": ok, "detail": detail}
+
+    @app.post("/api/stream/context")
+    async def set_stream_context(body: dict[str, Any]) -> dict[str, Any]:
+        merged = state.stream_context.model_dump()
+        merged.update({k: v for k, v in body.items() if k in ("category", "topic", "vibe") and v})
+        state.stream_context = StreamContext.model_validate(merged)
+        await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
+        return {"stream_context": state.stream_context.model_dump()}
 
     @app.get("/api/devices")
     async def get_devices() -> dict[str, Any]:
@@ -260,6 +313,106 @@ def create_app(
         else:
             raise HTTPException(status_code=404, detail=f"Unknown test event: {event}")
         return {"triggered": event}
+
+    @app.get("/api/debug/state")
+    async def get_debug_state() -> dict[str, Any]:
+        _require_debug()
+        stt_status = getattr(engine.stt, "last_status", {})
+        return {
+            "is_live": state.is_live,
+            "demo_mode": state.demo_mode,
+            "mic_muted": state.mic_muted,
+            "viewers": state.viewers,
+            "hype": state.hype,
+            "donations_total": round(state.donations_total, 2),
+            "stream_context": state.stream_context.model_dump(),
+            "active_challenge": (
+                {
+                    "title": state.active_challenge.title,
+                    "remaining_sec": state.active_challenge.remaining_sec,
+                    "reward_usd": state.active_challenge.reward_usd,
+                }
+                if state.active_challenge
+                else None
+            ),
+            "recent_scenes": [text for _, text in state.recent_scenes],
+            "recent_speeches": [text for _, text in state.recent_speeches],
+            "pending_threads": [{"user": t.user, "text": t.text} for t in state.pending_threads],
+            "recent_messages": list(state.recent_messages),
+            "stt_status": stt_status,
+        }
+
+    @app.get("/api/debug/memory")
+    async def get_debug_memory() -> dict[str, Any]:
+        _require_debug()
+        return {
+            "count": len(memory.entries),
+            "entries": [
+                {
+                    "index": i,
+                    "summary": e.summary,
+                    "tags": e.tags,
+                    "importance": e.importance,
+                    "has_embedding": bool(e.embedding),
+                }
+                for i, e in enumerate(memory.entries)
+            ],
+        }
+
+    @app.post("/api/debug/memory")
+    async def add_debug_memory(body: dict[str, Any]) -> dict[str, Any]:
+        _require_debug()
+        summary = str(body.get("summary", "")).strip()
+        if not summary:
+            raise HTTPException(status_code=400, detail="summary is required")
+        tags = body.get("tags") or []
+        importance = int(body.get("importance", 3))
+        entry = memory.add_memory(summary=summary, tags=tags, importance=importance)
+        memory.save()
+        return {"added": entry.summary, "count": len(memory.entries)}
+
+    @app.delete("/api/debug/memory/{index}")
+    async def delete_debug_memory(index: int) -> dict[str, Any]:
+        _require_debug()
+        if index < 0 or index >= len(memory.entries):
+            raise HTTPException(status_code=404, detail="Memory index out of range")
+        removed = memory.entries.pop(index)
+        memory._rebuild_index()
+        memory.save()
+        return {"deleted": removed.summary, "count": len(memory.entries)}
+
+    @app.get("/api/debug/viewers")
+    async def get_debug_viewers() -> dict[str, Any]:
+        _require_debug()
+        sorted_viewers = sorted(
+            cast.viewers.values(),
+            key=lambda v: (v.tier.value, -v.loyalty, -v.messages_seen),
+        )
+        return {
+            "tier_counts": cast.tier_counts(),
+            "viewers": [
+                {
+                    "username": v.username,
+                    "tier": v.tier.value,
+                    "archetype": v.archetype.value,
+                    "loyalty": v.loyalty,
+                    "messages_seen": v.messages_seen,
+                    "streamer_replies": v.streamer_replies,
+                    "total_donated": v.total_donated,
+                    "personal_notes": v.personal_notes,
+                }
+                for v in sorted_viewers[:100]
+            ],
+        }
+
+    @app.delete("/api/debug/viewers/{username}")
+    async def delete_debug_viewer(username: str) -> dict[str, Any]:
+        _require_debug()
+        if username not in cast.viewers:
+            raise HTTPException(status_code=404, detail="Viewer not found")
+        cast.viewers.pop(username)
+        cast.save()
+        return {"deleted": username}
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:

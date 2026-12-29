@@ -6,7 +6,7 @@ import logging
 import random
 from typing import Any, Optional
 
-from ai.client import OmniRouteClient
+from ai.client import LLMClient
 from ai.prompts import build_system_prompt, build_user_context
 from ai.schemas import LLMResponse
 from ai.stt import SpeechToText
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class StreamEngine:
-    """Thin orchestrator connecting capture, memory, OmniRoute, features, and pacing."""
+    """Thin orchestrator connecting capture, memory, LLM API, features, and pacing."""
 
     def __init__(
         self,
@@ -34,7 +34,7 @@ class StreamEngine:
         memory: StreamMemory,
         registry: FeatureRegistry,
         bus: EventBus,
-        client: Optional[OmniRouteClient] = None,
+        client: Optional[LLMClient] = None,
         stt: Optional[SpeechToText] = None,
         screen: Optional[ScreenCapturer] = None,
         audio: Optional[AudioCapturer] = None,
@@ -45,21 +45,28 @@ class StreamEngine:
         self.memory = memory
         self.registry = registry
         self.bus = bus
-        self.client = client or OmniRouteClient(
-            base_url=config.omniroute_base_url,
+        self.client = client or LLMClient(
+            base_url=config.api_base_url,
             api_key=config.api_key,
             model=config.model,
             embedding_model=config.embedding_model,
             cooldown_sec=config.api_cooldown_sec,
+            temperature=config.llm_temperature,
+            max_tokens=config.llm_max_tokens,
         )
         self.stt = stt or SpeechToText(
-            base_url=config.omniroute_base_url,
+            base_url=config.api_base_url,
             api_key=config.api_key,
             stt_model=config.stt_model,
+            stt_mode=config.stt_mode,
+            stt_base_url=config.stt_base_url,
+            stt_api_key=config.stt_api_key,
+            stt_language=config.stt_language,
+            local_whisper_model=config.local_whisper_model,
         )
         self.screen = screen
         self.audio = audio
-        self.system_prompt = build_system_prompt(self.registry)
+        self.system_prompt = build_system_prompt(self.registry, custom_instructions=config.custom_instructions)
         self.demo = DemoSimulator(self)
 
         self._loop_task: Optional[asyncio.Task[None]] = None
@@ -69,7 +76,7 @@ class StreamEngine:
         self._tick_counter: int = 0
 
     def apply_config(self, cfg: AppConfig) -> None:
-        """Hot-reload OmniRoute, STT, and capture settings when config changes."""
+        """Hot-reload AI provider, STT, feature, and capture settings when config changes."""
         self.config = cfg
         self.state.demo_mode = cfg.demo_mode
         if self.screen is not None:
@@ -77,18 +84,29 @@ class StreamEngine:
         if self.audio is not None:
             self.audio.vad_threshold = cfg.vad_threshold
             self.audio.silence_sec = cfg.vad_silence_sec
-            self.audio.device = cfg.mic_device
-        self.client = OmniRouteClient(
-            base_url=cfg.omniroute_base_url,
+            self.audio.restart_if_needed(cfg.mic_device)
+        dono_feat = self.registry.get("donation")
+        if dono_feat is not None and hasattr(dono_feat, "cooldown_sec"):
+            dono_feat.cooldown_sec = cfg.donation_cooldown_sec
+        self.system_prompt = build_system_prompt(self.registry, custom_instructions=cfg.custom_instructions)
+        self.client = LLMClient(
+            base_url=cfg.api_base_url,
             api_key=cfg.api_key,
             model=cfg.model,
             embedding_model=cfg.embedding_model,
             cooldown_sec=cfg.api_cooldown_sec,
+            temperature=cfg.llm_temperature,
+            max_tokens=cfg.llm_max_tokens,
         )
         self.stt = SpeechToText(
-            base_url=cfg.omniroute_base_url,
+            base_url=cfg.api_base_url,
             api_key=cfg.api_key,
             stt_model=cfg.stt_model,
+            stt_mode=cfg.stt_mode,
+            stt_base_url=cfg.stt_base_url,
+            stt_api_key=cfg.stt_api_key,
+            stt_language=cfg.stt_language,
+            local_whisper_model=cfg.local_whisper_model,
         )
 
     async def start(self) -> None:
@@ -153,14 +171,18 @@ class StreamEngine:
                     await asyncio.sleep(4.5)
                     continue
 
-                # Check for pending speech utterance
+                # Check for pending speech utterance (transcript or direct WAV pass-through)
                 speech_text = ""
+                wav_bytes: Optional[bytes] = None
                 if not self._speech_queue.empty():
                     audio_arr = self._speech_queue.get_nowait()
-                    speech_text = await self.stt.transcribe(audio_arr)
+                    speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr)
                     if speech_text:
                         self.state.add_speech(speech_text)
+                    elif wav_bytes is not None:
+                        self.state.add_speech("[voice clip attached]")
 
+                has_voice = bool(speech_text or wav_bytes)
                 if not self.client.can_call():
                     await asyncio.sleep(0.5)
                     continue
@@ -171,10 +193,10 @@ class StreamEngine:
                     jpeg_bytes, skipped = await asyncio.to_thread(
                         self.screen.capture_if_changed,
                         self.config.monitor_index,
-                        bool(speech_text),
+                        has_voice,
                     )
 
-                if skipped and not speech_text:
+                if skipped and not has_voice:
                     await asyncio.sleep(1.0)
                     continue
 
@@ -191,7 +213,12 @@ class StreamEngine:
                     query=speech_text,
                     query_embedding=query_emb,
                 )
-                resp = await self.client.analyze(self.system_prompt, user_ctx, jpeg_bytes=jpeg_bytes)
+                resp = await self.client.analyze(
+                    self.system_prompt,
+                    user_ctx,
+                    jpeg_bytes=jpeg_bytes,
+                    wav_bytes=wav_bytes,
+                )
                 await self.apply_llm_response(
                     resp,
                     retrieved_memories=user_ctx.get("long_term_memories", []),

@@ -1,6 +1,6 @@
 # StreamSim-AI
 
-Ultra-lightweight, extensible Windows 10/11 desktop overlay that simulates a hyper-realistic English-language Twitch livestream reacting in real time to your screen and microphone via an OpenAI-compatible API (**OmniRoute**), plus an offline **Demo Mode**.
+Ultra-lightweight, extensible Windows 10/11 desktop overlay that simulates a hyper-realistic English-language Twitch livestream reacting in real time to your screen and microphone via any OpenAI-compatible API, plus an offline **Demo Mode**.
 
 ## Features
 - **Real Twitch Realism:** Animated 7TV `.webp` emotes, SVG badges (`mod`, `vip`, `sub`, `prime`, `founder`), hype-scaled chat velocity, and StreamElements-style 3-tier GIF/TTS donations.

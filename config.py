@@ -5,7 +5,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -85,13 +85,23 @@ class AppConfig(BaseModel):
     debug_mode: bool = False
     demo_mode: bool = False
 
-    # OmniRoute / OpenAI-compatible settings
-    omniroute_base_url: str = "http://127.0.0.1:20128/v1"
+    # OpenAI-compatible AI Provider settings
+    api_base_url: str = "https://api.openai.com/v1"
     api_key: str = ""
     model: str = "gpt-4o-mini"
-    stt_model: str = "whisper-1"
     embedding_model: str = ""
     api_cooldown_sec: float = Field(default=4.5, ge=4.0, le=30.0)
+    llm_temperature: float = Field(default=0.85, ge=0.0, le=2.0)
+    llm_max_tokens: int = Field(default=900, ge=200, le=4096)
+    custom_instructions: str = ""
+
+    # Voice & Speech-to-Text (STT)
+    stt_mode: Literal["auto", "local", "direct_llm", "api", "disabled"] = "auto"
+    stt_base_url: str = ""
+    stt_api_key: str = ""
+    stt_model: str = "whisper-1"
+    stt_language: str = "en"
+    local_whisper_model: str = "tiny.en"
 
     # Capture & VAD
     monitor_index: int = 1
@@ -100,9 +110,15 @@ class AppConfig(BaseModel):
     vad_silence_sec: float = Field(default=0.8, ge=0.2, le=3.0)
     frame_diff_threshold: float = Field(default=0.018, ge=0.001, le=0.5)
 
-    # Audio & Stream Realism
+    # Audio, TTS & Stream Realism
+    tts_enabled: bool = True
+    sfx_enabled: bool = True
+    tts_voice: str = "auto"
+    tts_rate: str = "+0%"
+    tts_pitch: str = "+0Hz"
     sfx_volume: float = Field(default=0.75, ge=0.0, le=1.0)
     tts_volume: float = Field(default=0.85, ge=0.0, le=1.0)
+    donation_cooldown_sec: float = Field(default=20.0, ge=0.0, le=300.0)
     chat_chaos: float = Field(default=0.6, ge=0.1, le=1.0)
     hype_sensitivity: float = Field(default=1.0, ge=0.2, le=2.5)
     headphones_tip_dismissed: bool = False
