@@ -205,3 +205,44 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     assert "include_streamers" in dash
     assert "/api/debug/memory" in dash
     assert "/api/debug/state" in dash
+
+
+def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    c = TestClient(app)
+
+    # Progression & live controls work when debug_mode=False (no psutil leaked)
+    r_prog = c.get("/api/progression")
+    assert r_prog.status_code == 200
+    assert "rank" in r_prog.json()
+    assert c.post("/api/stream/mic-mute").status_code == 200
+    assert c.post("/api/challenge/complete").status_code == 200
+    assert c.post("/api/challenge/fail").status_code == 200
+
+    # Prompt defaults & reset
+    r_def = c.get("/api/prompts/defaults")
+    assert r_def.status_code == 200
+    assert "core_realism" in r_def.json()
+    assert c.post("/api/prompts/reset").status_code == 200
+
+    # Safe reset requires confirm=True and preserves config.api_key
+    c.post("/api/config", json={"api_key": "keep-my-key", "streamer_name": "NovaLive"})
+    assert c.post("/api/data/reset", json={"confirm": False, "reset_memory": True}).status_code == 400
+    r_rst = c.post(
+        "/api/data/reset",
+        json={"confirm": True, "reset_memory": True, "reset_viewers": True, "reset_progression": True},
+    )
+    assert r_rst.status_code == 200
+    assert c.get("/api/config").json()["api_key"] == "keep-my-key"
+
+    # Dashboard UI contracts: 4 tabs, streamer profile, prompt overrides, Set Default
+    dash = c.get("/dashboard").text
+    assert "streamer_name" in dash
+    assert "streamer_bio" in dash
+    assert "Set Default" in dash
+    assert "tab-live" in dash and "tab-progression" in dash and "tab-settings" in dash and "tab-advanced" in dash
+
+    # Verify debug test triggers use updated seeded handles (not GigaWhale42/pixel_aria)
+    ws_src = (Path(__file__).resolve().parent.parent / "core" / "ws_server.py").read_text(encoding="utf-8")
+    assert "dante_btw" in ws_src
+    assert "GigaWhale42" not in ws_src

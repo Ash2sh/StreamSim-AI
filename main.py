@@ -28,6 +28,7 @@ from core.features.echo_burst import EchoBurstFeature
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.pacing import HypePacer
+from core.progression import ProgressionManager
 from core.state import StreamState
 from core.ws_server import create_app
 from media.sound import MediaQueue
@@ -269,6 +270,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     state.demo_mode = cfg.demo_mode
     cast = CastManager(bus=bus)
     memory = StreamMemory()
+    progression = ProgressionManager(bus=bus)
 
     registry = FeatureRegistry()
     echo_feat = EchoBurstFeature()
@@ -293,6 +295,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         bus=bus,
         screen=screen,
         audio=audio,
+        progression=progression,
     )
     pacer = HypePacer(
         bus=bus,
@@ -379,6 +382,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         pacer=pacer,
         media_queue=media_queue,
         hotkey_dispatcher=dispatcher,
+        progression=progression,
     )
 
     t_backend = threading.Thread(target=_backend_thread, daemon=True, name="StreamSimBackend")

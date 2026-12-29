@@ -11,7 +11,7 @@ from ai.schemas import (
     ViewerTier,
     WSMessage,
 )
-from config import AppConfig, HotkeyConfig, OverlayGeometry, load_config, save_config
+from config import AppConfig, HotkeyConfig, OverlayGeometry, PromptOverrides, load_config, save_config
 
 
 def test_config_defaults_and_debug_false(tmp_data_dir: Path) -> None:
@@ -163,10 +163,20 @@ def test_stt_tts_llm_extended_config_defaults(tmp_data_dir: Path) -> None:
     assert cfg.custom_instructions == ""
     assert cfg.include_streamers is True
     assert cfg.chat_language == "en"
+    assert cfg.streamer_name == ""
+    assert cfg.streamer_bio == ""
+    assert isinstance(cfg.prompt_overrides, PromptOverrides)
+    assert cfg.prompt_overrides.core_realism == ""
 
     cfg.include_streamers = False
     cfg.chat_language = "ru"
+    cfg.streamer_name = "NovaLive"
+    cfg.streamer_bio = "Cozy indie speedrunner"
+    cfg.prompt_overrides.core_realism = "Custom realism block"
     save_config(cfg)
     reloaded = load_config()
     assert reloaded.include_streamers is False
     assert reloaded.chat_language == "ru"
+    assert reloaded.streamer_name == "NovaLive"
+    assert reloaded.streamer_bio == "Cozy indie speedrunner"
+    assert reloaded.prompt_overrides.core_realism == "Custom realism block"

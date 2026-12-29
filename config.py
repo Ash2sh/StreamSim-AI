@@ -78,6 +78,16 @@ class HotkeyConfig(BaseModel):
     panic_hide: str = "ctrl+alt+h"
 
 
+class PromptOverrides(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    core_realism: str = ""
+    username_rules: str = ""
+    conversation_rules: str = ""
+    memory_rules: str = ""
+    feature_rules: str = ""
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -94,6 +104,9 @@ class AppConfig(BaseModel):
     llm_temperature: float = Field(default=0.85, ge=0.0, le=2.0)
     llm_max_tokens: int = Field(default=900, ge=200, le=4096)
     custom_instructions: str = ""
+    streamer_name: str = ""
+    streamer_bio: str = ""
+    prompt_overrides: PromptOverrides = Field(default_factory=PromptOverrides)
 
     # Voice & Speech-to-Text (STT)
     stt_mode: Literal["auto", "local", "direct_llm", "api", "disabled"] = "auto"

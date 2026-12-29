@@ -44,6 +44,8 @@ class StreamState:
         self.demo_mode: bool = False
         self.mic_muted: bool = False
         self.viewers: int = 128
+        self.peak_viewers: int = 128
+        self.session_started_at: Optional[float] = None
         self.hype: int = 20
         self.donations_total: float = 0.0
         self.last_donation_at: float = 0.0
@@ -121,12 +123,25 @@ class StreamState:
         self.hype = 20
 
     def to_ws_payload(self) -> dict[str, Any]:
+        elapsed = int(time.time() - self.session_started_at) if (self.is_live and self.session_started_at) else 0
         return {
             "viewers": self.viewers,
+            "peak_viewers": self.peak_viewers,
+            "session_elapsed_sec": elapsed,
             "hype": self.hype,
             "donations_total": round(self.donations_total, 2),
             "is_live": self.is_live,
             "mic_muted": self.mic_muted,
             "demo_mode": self.demo_mode,
             "stream_context": self.stream_context.model_dump(),
+            "active_challenge": (
+                {
+                    "title": self.active_challenge.title,
+                    "description": self.active_challenge.description,
+                    "remaining_sec": self.active_challenge.remaining_sec,
+                    "reward_usd": self.active_challenge.reward_usd,
+                }
+                if self.active_challenge
+                else None
+            ),
         }

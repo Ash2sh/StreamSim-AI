@@ -9,10 +9,11 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from ai.prompts import get_default_prompts
 from ai.schemas import StreamContext
 from capture.audio import list_microphones
-from config import AppConfig, HotkeyConfig, WidgetLayout, resource_path, save_config
-from core.cast import CastManager
+from config import AppConfig, HotkeyConfig, PromptOverrides, WidgetLayout, resource_path, save_config
+from core.cast import CastManager, _seed_regulars
 from core.engine import StreamEngine
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
@@ -66,6 +67,7 @@ def create_app(
     pacer: Any = None,
     media_queue: Any = None,
     hotkey_dispatcher: Any = None,
+    progression: Any = None,
 ) -> FastAPI:
     ws_mgr = ConnectionManager()
 
@@ -124,7 +126,7 @@ def create_app(
         prev_monitor = config.monitor_index
         merged = config.model_dump()
         for k, v in patch.items():
-            if k in ("hotkeys", "overlay_geometry", "widget_layout") and isinstance(v, dict) and isinstance(merged.get(k), dict):
+            if k in ("hotkeys", "overlay_geometry", "widget_layout", "prompt_overrides") and isinstance(v, dict) and isinstance(merged.get(k), dict):
                 merged[k].update(v)
             else:
                 merged[k] = v
@@ -235,6 +237,73 @@ def create_app(
         monitors = engine.screen.list_monitors() if engine.screen else [{"index": 1, "name": "Primary Monitor"}]
         return {"microphones": list_microphones(), "monitors": monitors}
 
+    @app.get("/api/progression")
+    async def get_progression() -> dict[str, Any]:
+        if progression is not None:
+            return progression.to_payload()
+        from core.progression import ProgressionManager
+
+        return ProgressionManager().to_payload()
+
+    @app.get("/api/prompts/defaults")
+    async def api_prompt_defaults() -> dict[str, str]:
+        return get_default_prompts(registry)
+
+    @app.post("/api/prompts/reset")
+    async def api_prompts_reset() -> dict[str, Any]:
+        config.prompt_overrides = PromptOverrides()
+        save_config(config)
+        engine.apply_config(config)
+        return {"reset": True, "prompt_overrides": config.prompt_overrides.model_dump()}
+
+    @app.post("/api/data/reset")
+    async def api_data_reset(body: dict[str, Any]) -> dict[str, Any]:
+        if not body.get("confirm"):
+            raise HTTPException(status_code=400, detail="Confirmation required (confirm: true)")
+        wiped: list[str] = []
+        if body.get("reset_memory"):
+            memory.entries.clear()
+            memory._rebuild_index()
+            memory.save()
+            wiped.append("memory")
+        if body.get("reset_viewers"):
+            cast.viewers = _seed_regulars()
+            cast.promoted_recent.clear()
+            cast.save()
+            wiped.append("viewers")
+        if body.get("reset_progression") and progression is not None:
+            progression.reset()
+            await bus.publish("ws.broadcast", {"type": "progression_update", "payload": progression.to_payload()})
+            wiped.append("progression")
+        state.reset_context()
+        await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
+        return {"reset": wiped}
+
+    @app.post("/api/stream/mic-mute")
+    async def toggle_mic_mute(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        if body and "muted" in body:
+            state.mic_muted = bool(body["muted"])
+        else:
+            state.mic_muted = not state.mic_muted
+        if engine.audio is not None:
+            engine.audio.muted = state.mic_muted
+        await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
+        return {"mic_muted": state.mic_muted}
+
+    @app.post("/api/challenge/complete")
+    async def api_challenge_complete() -> dict[str, Any]:
+        chal = registry.get("challenge")
+        if chal is not None and hasattr(chal, "complete"):
+            await chal.complete(state, bus)
+        return {"ok": True}
+
+    @app.post("/api/challenge/fail")
+    async def api_challenge_fail() -> dict[str, Any]:
+        chal = registry.get("challenge")
+        if chal is not None and hasattr(chal, "fail"):
+            await chal.fail(state, bus)
+        return {"ok": True}
+
     @app.post("/api/stream/start")
     async def start_stream() -> dict[str, Any]:
         await engine.start()
@@ -242,8 +311,8 @@ def create_app(
 
     @app.post("/api/stream/stop")
     async def stop_stream() -> dict[str, Any]:
-        await engine.stop()
-        return {"is_live": state.is_live}
+        recap = await engine.stop()
+        return {"is_live": state.is_live, "recap": recap}
 
     @app.post("/api/stream/reset-context")
     async def reset_context() -> dict[str, Any]:
@@ -280,13 +349,13 @@ def create_app(
         _require_debug()
         if event == "donation":
             await registry.dispatch(
-                [{"type": "donation", "_force": True, "user": "GigaWhale42", "amount": 15.0, "voice_style": "male_energetic", "text": "Test tier 2 donation!"}],
+                [{"type": "donation", "_force": True, "user": "dante_btw", "amount": 15.0, "voice_style": "male_energetic", "text": "Test tier 2 donation!"}],
                 state,
                 bus,
             )
         elif event == "mega_donation":
             await registry.dispatch(
-                [{"type": "donation", "_force": True, "user": "GigaWhale42", "amount": 100.0, "voice_style": "male_deep", "text": "MEGA WHALE INCOMING!"}],
+                [{"type": "donation", "_force": True, "user": "dante_btw", "amount": 100.0, "voice_style": "male_deep", "text": "MEGA WHALE INCOMING!"}],
                 state,
                 bus,
             )
@@ -306,8 +375,8 @@ def create_app(
                 "chat.queued",
                 {
                     "messages": [
-                        {"user": "pixel_aria", "tier": "regular", "badges": ["vip", "sub"], "color": "#FF69B4", "text": "test chat burst catJAM", "is_echo": False},
-                        {"user": "ModBot_Kai", "tier": "mod", "badges": ["mod", "founder"], "color": "#00AD03", "text": "debug mode active PogChamp", "is_echo": False},
+                        {"user": "ariavibes", "tier": "regular", "badges": ["vip", "sub"], "color": "#FF69B4", "text": "test chat burst catJAM", "is_echo": False},
+                        {"user": "kaizer_mod", "tier": "mod", "badges": ["mod", "founder"], "color": "#00AD03", "text": "debug mode active PogChamp", "is_echo": False},
                     ],
                     "hype": state.hype,
                 },
@@ -421,6 +490,8 @@ def create_app(
         await ws_mgr.connect(ws)
         await ws.send_json({"type": "state_update", "payload": state.to_ws_payload()})
         await ws.send_json({"type": "layout_update", "payload": config.widget_layout.model_dump()})
+        if progression is not None:
+            await ws.send_json({"type": "progression_update", "payload": progression.to_payload()})
         if overlay_ctrl is not None:
             await ws.send_json({"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
         try:

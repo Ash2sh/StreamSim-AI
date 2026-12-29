@@ -4,7 +4,7 @@ import json
 import time
 from typing import Any, Optional
 
-from config import resource_path
+from config import PromptOverrides, resource_path
 from core.cast import CastManager
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
@@ -26,6 +26,37 @@ _LANGUAGE_NAMES: dict[str, str] = {
     "tr": "Turkish",
 }
 
+DEFAULT_CORE_REALISM = (
+    "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
+    "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
+    "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
+    "(set opens_thread: true).\n"
+    "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
+    "(viewer_note, loyalty_boost 2-4, and also_save_global_memory if stream-wide lore).\n"
+    "- If the game/topic/vibe changed, set stream_context_update.should_update = true."
+)
+
+DEFAULT_USERNAME_RULES = (
+    "- USERNAMES: Prefer handles from 'known_viewers' for regulars/familiars and pick newcomers from "
+    "'suggested_newcomer_handles' (or similar varied lowercase/leetspeak Twitch handles). NEVER invent generic "
+    "AI-cliché usernames like 'PixelGamer42', 'CyberNinja99', or 'NeonDragon'."
+)
+
+DEFAULT_CONVERSATION_RULES = (
+    "- CHATTER-TO-CHATTER CONVERSATIONS: Chatters are a living community—when natural, let 1-2 messages reply to "
+    "or @mention someone in 'recent_messages' (agreeing, roasting a backseater, laughing at a troll, or welcoming "
+    "a returning regular). Do not force @mentions on every line."
+)
+
+DEFAULT_MEMORY_RULES = (
+    "- STRICT MEMORY ACCESS POLICY:\n"
+    "  * 'newcomer': Reacts ONLY to live screen/speech/chat. NEVER reference 'personal_notes' or 'long_term_memories'.\n"
+    "  * 'familiar': Listed in 'memory_access_policy.personal_notes_allowed_users'. May reference their own 'personal_notes', "
+    "but NEVER 'long_term_memories'.\n"
+    "  * 'regular' / 'mod': Listed in 'memory_access_policy.long_term_memories_allowed_users'. Only these viewers may "
+    "reference 'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally."
+)
+
 
 def resolve_language_name(code_or_name: str) -> str:
     clean = (code_or_name or "en").strip()
@@ -46,45 +77,65 @@ def load_available_emotes() -> list[str]:
     return ["KEKW", "OMEGALUL", "PogChamp", "catJAM", "monkaS", "Sadge", "LULW", "EZ", "Clap"]
 
 
+def get_default_prompts(registry: FeatureRegistry) -> dict[str, str]:
+    return {
+        "core_realism": DEFAULT_CORE_REALISM,
+        "username_rules": DEFAULT_USERNAME_RULES,
+        "conversation_rules": DEFAULT_CONVERSATION_RULES,
+        "memory_rules": DEFAULT_MEMORY_RULES,
+        "feature_rules": registry.build_prompt_instructions(),
+    }
+
+
 def build_system_prompt(
     registry: FeatureRegistry,
     emotes: Optional[list[str]] = None,
     custom_instructions: str = "",
     chat_language: str = "en",
+    streamer_name: str = "",
+    streamer_bio: str = "",
+    prompt_overrides: Optional[PromptOverrides] = None,
 ) -> str:
     """Assemble 100% static, prompt-cache-friendly system prompt once at startup."""
     emote_list = ", ".join(emotes if emotes is not None else load_available_emotes())
-    feature_blocks = registry.build_prompt_instructions()
+    defaults = get_default_prompts(registry)
+    ov = prompt_overrides or PromptOverrides()
+
+    core_block = ov.core_realism.strip() or defaults["core_realism"]
+    username_block = ov.username_rules.strip() or defaults["username_rules"]
+    convo_block = ov.conversation_rules.strip() or defaults["conversation_rules"]
+    memory_block = ov.memory_rules.strip() or defaults["memory_rules"]
+    feature_block = ov.feature_rules.strip() or defaults["feature_rules"]
+
     lang_name = resolve_language_name(chat_language)
+    profile_lines: list[str] = []
+    if streamer_name.strip():
+        profile_lines.append(f"- Channel Name: {streamer_name.strip()}")
+    if streamer_bio.strip():
+        profile_lines.append(f"- Channel Bio: {streamer_bio.strip()}")
+    profile_block = ""
+    if profile_lines:
+        profile_block = (
+            "\nSTREAMER PROFILE (baseline channel identity; long_term_memories represent newer on-stream events):\n"
+            + "\n".join(profile_lines)
+            + "\n"
+        )
+
     custom_block = f"\nCUSTOM STREAMER INSTRUCTIONS:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
 
     return (
         f"You are simulating a hyper-realistic {lang_name}-language Twitch livestream chat reacting in real time "
-        "to the streamer's screen and microphone.\n\n"
+        "to the streamer's screen and microphone.\n"
+        f"{profile_block}\n"
         "CORE REALISM RULES:\n"
         f"- Write chat messages naturally in {lang_name} using authentic Twitch slang and ONLY emotes from this list: "
         f"[{emote_list}].\n"
-        "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
-        "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
-        "- USERNAMES: Prefer handles from 'known_viewers' for regulars/familiars and pick newcomers from "
-        "'suggested_newcomer_handles' (or similar varied lowercase/leetspeak Twitch handles). NEVER invent generic "
-        "AI-cliché usernames like 'PixelGamer42', 'CyberNinja99', or 'NeonDragon'.\n"
-        "- CHATTER-TO-CHATTER CONVERSATIONS: Chatters are a living community—when natural, let 1-2 messages reply to "
-        "or @mention someone in 'recent_messages' (agreeing, roasting a backseater, laughing at a troll, or welcoming "
-        "a returning regular). Do not force @mentions on every line.\n"
-        "- STRICT MEMORY ACCESS POLICY:\n"
-        "  * 'newcomer': Reacts ONLY to live screen/speech/chat. NEVER reference 'personal_notes' or 'long_term_memories'.\n"
-        "  * 'familiar': Listed in 'memory_access_policy.personal_notes_allowed_users'. May reference their own 'personal_notes', "
-        "but NEVER 'long_term_memories'.\n"
-        "  * 'regular' / 'mod': Listed in 'memory_access_policy.long_term_memories_allowed_users'. Only these viewers may "
-        "reference 'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally.\n"
-        "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
-        "(set opens_thread: true).\n"
-        "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
-        "(viewer_note, loyalty_boost 2-4, and also_save_global_memory if stream-wide lore).\n"
-        "- If the game/topic/vibe changed, set stream_context_update.should_update = true.\n\n"
+        f"{core_block}\n"
+        f"{username_block}\n"
+        f"{convo_block}\n"
+        f"{memory_block}\n\n"
         "REGISTERED FEATURE RULES:\n"
-        f"{feature_blocks}\n"
+        f"{feature_block}\n"
         f"{custom_block}\n"
         "OUTPUT FORMAT: Respond with STRICT valid JSON matching this schema (no markdown fences):\n"
         "{\n"

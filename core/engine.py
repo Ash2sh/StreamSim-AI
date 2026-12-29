@@ -19,6 +19,7 @@ from core.demo_mode import DemoSimulator
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
+from core.progression import ProgressionManager
 from core.state import StreamState
 from core.usernames import get_username_pool
 
@@ -43,6 +44,7 @@ class StreamEngine:
         stt: Optional[SpeechToText] = None,
         screen: Optional[ScreenCapturer] = None,
         audio: Optional[AudioCapturer] = None,
+        progression: Optional[ProgressionManager] = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -71,10 +73,14 @@ class StreamEngine:
         )
         self.screen = screen
         self.audio = audio
+        self.progression = progression
         self.system_prompt = build_system_prompt(
             self.registry,
             custom_instructions=config.custom_instructions,
             chat_language=config.chat_language,
+            streamer_name=config.streamer_name,
+            streamer_bio=config.streamer_bio,
+            prompt_overrides=config.prompt_overrides,
         )
         self.demo = DemoSimulator(self)
 
@@ -103,6 +109,9 @@ class StreamEngine:
             self.registry,
             custom_instructions=cfg.custom_instructions,
             chat_language=cfg.chat_language,
+            streamer_name=cfg.streamer_name,
+            streamer_bio=cfg.streamer_bio,
+            prompt_overrides=cfg.prompt_overrides,
         )
         self.client = LLMClient(
             base_url=cfg.api_base_url,
@@ -130,6 +139,11 @@ class StreamEngine:
         self._event_loop = asyncio.get_running_loop()
         self.state.is_live = True
         self.state.demo_mode = self.config.demo_mode
+        self.state.session_started_at = time.time()
+        self.state.peak_viewers = self.state.viewers
+        if self.progression is not None:
+            self.progression.on_stream_start()
+            await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
         if not self.config.demo_mode and self.audio is not None:
             self.audio.on_utterance = self._on_audio_utterance_threadsafe
@@ -143,8 +157,9 @@ class StreamEngine:
         self._tick_task = asyncio.create_task(self._feature_tick_loop())
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
 
-    async def stop(self) -> None:
+    async def stop(self) -> Optional[dict[str, Any]]:
         self.state.is_live = False
+        self.state.session_started_at = None
         for task in (self._loop_task, self._tick_task):
             if task is not None:
                 task.cancel()
@@ -156,7 +171,12 @@ class StreamEngine:
             self.audio.stop()
         self.cast.save()
         self.memory.save()
+        recap = None
+        if self.progression is not None:
+            recap = self.progression.on_stream_stop()
+            await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+        return recap
 
     def _on_audio_utterance_threadsafe(self, audio_arr: Any) -> None:
         if self._event_loop is None or self._event_loop.is_closed():
@@ -177,6 +197,9 @@ class StreamEngine:
                     "ws.broadcast",
                     {"type": "state_update", "payload": self.state.to_ws_payload()},
                 )
+            if self.progression is not None and self._tick_counter % 60 == 0:
+                self.progression.record_live_minute()
+                await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
     async def _main_loop(self) -> None:
         while self.state.is_live:
@@ -311,6 +334,7 @@ class StreamEngine:
             self.memory.add_memory(summary=mm.summary, tags=mm.tags, importance=mm.importance, embedding=emb)
 
         queued_msgs: list[dict[str, Any]] = []
+        prev_promo_len = len(self.cast.promoted_recent)
         for m in resp.messages:
             if self.state.is_duplicate_message(m.user, m.text):
                 continue
@@ -333,8 +357,25 @@ class StreamEngine:
             self.state.add_message(msg_dict)
             queued_msgs.append(msg_dict)
 
-        # Organic viewer count drift scaled by hype
-        self.state.viewers = max(25, self.state.viewers + random.randint(-2, 4 if self.state.hype > 60 else 2))
+        # Organic viewer count drift scaled by hype & channel rank perks
+        ceiling = 250
+        growth_bonus = 0
+        if self.progression is not None:
+            rank = self.progression.channel_rank()
+            ceiling = int(rank.get("viewer_ceiling", 250))
+            growth_bonus = int(rank.get("growth_bonus", 0))
+            self.progression.record_hype(self.state.hype)
+            for promo in self.cast.promoted_recent[prev_promo_len:]:
+                uname, _, tiers = promo.partition(":")
+                _, _, new_tier = tiers.partition("->")
+                self.progression.record_promotion(new_tier, username=uname)
+
+        top_drift = (4 if self.state.hype > 60 else 2) + growth_bonus
+        self.state.viewers = max(25, min(ceiling, self.state.viewers + random.randint(-2, top_drift)))
+        if self.state.viewers > self.state.peak_viewers:
+            self.state.peak_viewers = self.state.viewers
+        if self.progression is not None:
+            self.progression.update_peak_viewers(self.state.viewers)
 
         if queued_msgs:
             await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})
@@ -344,6 +385,8 @@ class StreamEngine:
         if resp.memorable_moment.should_save or any(u.also_save_global_memory for u in resp.interaction_updates):
             await asyncio.to_thread(self.memory.save)
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+        if self.progression is not None:
+            await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
         if self.config.debug_mode:
             await self.bus.publish(

@@ -25,3 +25,18 @@ def test_username_pool_missing_csv_falls_back_cleanly(tmp_path: Path) -> None:
     pool = UsernamePool(csv_path=tmp_path / "does_not_exist.csv")
     h = pool.sample_one(include_streamers=False)
     assert isinstance(h, str) and len(h) > 0
+
+
+def test_username_pool_handles_excel_quoted_csv(tmp_path: Path) -> None:
+    csv_file = tmp_path / "quoted.csv"
+    csv_file.write_text(
+        'username,is_streamer,source,category\n'
+        '"quoted_non_streamer","false","excel, edited","Gaming"\n'
+        '"quoted_streamer","true","twitch, export","Variety"\n',
+        encoding="utf-8",
+    )
+    pool = UsernamePool(csv_path=csv_file)
+    assert "quoted_non_streamer" in pool.non_streamer_handles
+    assert "quoted_streamer" in pool.streamer_handles
+    assert pool.is_streamer("quoted_streamer") is True
+    assert pool.is_streamer("quoted_non_streamer") is False

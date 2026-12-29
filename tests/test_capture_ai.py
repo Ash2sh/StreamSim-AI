@@ -11,8 +11,9 @@ import pytest
 from PIL import Image
 
 from ai.client import LLMClient, parse_llm_response
-from ai.prompts import build_system_prompt, build_user_context
+from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
 from ai.schemas import Archetype, LLMResponse
+from config import PromptOverrides
 from ai.stt import SpeechToText
 from capture.audio import AudioCapturer, compute_rms
 from capture.screen import ScreenCapturer
@@ -158,6 +159,41 @@ def test_prompts_chatter_conversations_memory_scoping_and_language(tmp_data_dir:
     policy = ctx["memory_access_policy"]
     assert "only_familiar" in policy["personal_notes_allowed_users"]
     assert "only_familiar" not in policy["long_term_memories_allowed_users"]
+
+
+def test_prompts_streamer_profile_and_editable_overrides() -> None:
+    from core.features.echo_burst import EchoBurstFeature
+
+    reg = FeatureRegistry()
+    reg.register(EchoBurstFeature())
+    defaults = get_default_prompts(reg)
+    for k in ("core_realism", "username_rules", "conversation_rules", "memory_rules", "feature_rules"):
+        assert k in defaults and len(defaults[k]) > 10
+
+    p1 = build_system_prompt(
+        reg,
+        emotes=["KEKW"],
+        streamer_name="NovaLive",
+        streamer_bio="Cozy indie speedrunner",
+    )
+    p2 = build_system_prompt(
+        reg,
+        emotes=["KEKW"],
+        streamer_name="NovaLive",
+        streamer_bio="Cozy indie speedrunner",
+    )
+    assert p1 == p2
+    assert "NovaLive" in p1
+    assert "Cozy indie speedrunner" in p1
+    assert "baseline channel identity" in p1
+
+    overridden = build_system_prompt(
+        reg,
+        emotes=["KEKW"],
+        prompt_overrides=PromptOverrides(core_realism="CUSTOM_CORE_BLOCK"),
+    )
+    assert "CUSTOM_CORE_BLOCK" in overridden
+    assert "OUTPUT FORMAT: Respond with STRICT valid JSON" in overridden
 
 
 def test_defensive_json_parser_handles_fences_prose_and_garbage() -> None:

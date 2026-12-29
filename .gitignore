@@ -2,6 +2,7 @@
 config.json
 viewers.json
 stream_memory.json
+progression.json
 .env
 .env.*
 

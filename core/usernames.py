@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import logging
 import random
 from functools import lru_cache
@@ -33,17 +34,17 @@ class UsernamePool:
 
         if path.exists():
             try:
-                with path.open("r", encoding="utf-8") as fh:
-                    header = fh.readline()
-                    if header:
-                        for line in fh:
-                            parts = line.split(",", 2)
-                            if len(parts) < 2:
+                with path.open("r", encoding="utf-8", newline="") as fh:
+                    reader = csv.reader(fh)
+                    header = next(reader, None)
+                    if header is not None:
+                        for row in reader:
+                            if len(row) < 2:
                                 continue
-                            name = parts[0].strip()
+                            name = row[0].strip()
                             if not name:
                                 continue
-                            is_str = parts[1].strip().lower() == "true"
+                            is_str = row[1].strip().lower() == "true"
                             if is_str:
                                 streamers.append(name)
                                 streamer_set.add(name.casefold())

@@ -1,7 +1,7 @@
 # StreamSim-AI — Technical Specification (Single Source of Truth)
 
 ## 1. Persisted JSON Schemas (`schema_version: 1`, `extra="ignore"`)
-All persisted files (`config.json`, `viewers.json`, `stream_memory.json`) use `schema_version: 1` and Pydantic `ConfigDict(extra="ignore")`.
+All persisted files (`config.json`, `viewers.json`, `stream_memory.json`, `progression.json`) use `schema_version: 1` and Pydantic `ConfigDict(extra="ignore")`.
 Runtime data is stored via `user_data_path()` next to the executable (or `STREAMSIM_DATA_DIR` env override for tests); bundled web assets use `resource_path()` (`sys._MEIPASS` when frozen).
 
 ## 2. Dynamic Viewer Lifecycle (`core/cast.py` + `viewers.json`)
