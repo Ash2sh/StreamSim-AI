@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 _ECHO_COLORS = ("#9147FF", "#1E90FF", "#00FF7F", "#FF69B4", "#DAA520", "#FF4500")
 _HYPE_TOKENS = ("PogChamp", "POGGERS", "KEKW", "OMEGALUL", "Clap", "catJAM", "LULW", "GIGACHAD")
+_DEAD_AIR_TOKENS = ("catJAM", "pepeJAM", "Clap", "PogChamp", "monkaS", "modCheck", "KEKW")
 
 
 def delay_range_for_hype(hype: int) -> tuple[float, float]:
@@ -37,31 +38,68 @@ class HypePacer:
         delay_scale: float = 1.0,
         chat_chaos: float = 0.6,
         include_streamers: bool = True,
+        dead_air_grace_sec: float = 2.5,
+        dead_air_interval_sec: tuple[float, float] = (2.2, 4.0),
+        dead_air_max_messages: int = 4,
     ) -> None:
         self.bus = bus
         self.state = state
         self.delay_scale = delay_scale
         self.chat_chaos = max(0.1, min(1.0, float(chat_chaos)))
         self.include_streamers = include_streamers
+        self.dead_air_grace_sec = max(0.05, float(dead_air_grace_sec))
+        self.dead_air_interval_sec = dead_air_interval_sec
+        self.dead_air_max_messages = max(0, int(dead_air_max_messages))
         self._buffer: deque[dict[str, Any]] = deque()
         self._has_items = asyncio.Event()
         self._drained = asyncio.Event()
         self._drained.set()
         self._task: Optional[asyncio.Task[None]] = None
+        self._llm_inflight: bool = False
+        self._dead_air_task: Optional[asyncio.Task[None]] = None
 
         self.bus.subscribe("chat.queued", self._on_chat_queued)
         self.bus.subscribe("echo.burst", self._on_echo_burst)
+        self.bus.subscribe("llm.inflight", self._on_llm_inflight)
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
+        self._llm_inflight = False
+        if self._dead_air_task is not None:
+            self._dead_air_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._dead_air_task
+            self._dead_air_task = None
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+
+    async def _on_llm_inflight(self, payload: dict[str, Any]) -> None:
+        active = bool(payload.get("active"))
+        self._llm_inflight = active
+        if self._dead_air_task is not None:
+            self._dead_air_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._dead_air_task
+            self._dead_air_task = None
+        if active and self.dead_air_max_messages > 0 and self._task is not None and not self._task.done():
+            self._dead_air_task = asyncio.create_task(self._dead_air_loop())
+
+    async def _dead_air_loop(self) -> None:
+        await asyncio.sleep(max(0.005, self.dead_air_grace_sec * self.delay_scale))
+        emitted = 0
+        while self._llm_inflight and emitted < self.dead_air_max_messages:
+            if not self._buffer and self._drained.is_set():
+                msg = self._build_echo_messages(list(_DEAD_AIR_TOKENS), 1)[0]
+                await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})
+                emitted += 1
+            low, high = self.dead_air_interval_sec
+            await asyncio.sleep(max(0.005, random.uniform(low, high) * self.delay_scale))
 
     async def join(self) -> None:
         await self._drained.wait()

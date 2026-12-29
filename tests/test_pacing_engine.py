@@ -387,8 +387,9 @@ async def test_speech_not_dropped_during_cooldown_stt_text_mode_static_screen(
     await asyncio.wait_for(engine._main_loop(), timeout=2.0)
 
     assert len(analyze_calls) == 1
-    screen.capture_if_changed.assert_called_with(cfg.monitor_index, True)
-    assert analyze_calls[0]["jpeg_bytes"] == b"\xff\xd8fake-jpeg"
+    screen.capture_if_changed.assert_called_with(cfg.monitor_index, False)
+    assert analyze_calls[0]["jpeg_bytes"] is None
+    assert analyze_calls[0]["user_ctx"].get("screen_unchanged") is True
     assert any(s.get("text") == "did you see that clutch?" for s in analyze_calls[0]["user_ctx"]["recent_speeches"])
 
 
@@ -452,6 +453,128 @@ async def test_speech_not_dropped_during_cooldown_direct_llm_wav_static_screen(
 
     assert stt.transcribe_or_wav.call_count == 1
     assert len(analyze_calls) == 1
+    screen.capture_if_changed.assert_called_with(cfg.monitor_index, False)
     assert analyze_calls[0]["wav_bytes"] == b"RIFFfakeWAVE"
-    assert analyze_calls[0]["jpeg_bytes"] == b"\xff\xd8fake-jpeg"
+    assert analyze_calls[0]["jpeg_bytes"] is None
+    assert analyze_calls[0]["user_ctx"].get("screen_unchanged") is True
     assert any(s.get("text") == "[voice clip attached]" for s in analyze_calls[0]["user_ctx"]["recent_speeches"])
+
+
+async def test_visual_change_attaches_jpeg_and_omits_screen_unchanged(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig(demo_mode=False, api_key="test-key")
+
+    analyze_calls: list[dict] = []
+    client = MagicMock()
+    client.can_call.return_value = True
+
+    async def fake_analyze(system_prompt: str, user_ctx: dict, jpeg_bytes=None, wav_bytes=None):
+        analyze_calls.append({"user_ctx": user_ctx, "jpeg_bytes": jpeg_bytes, "wav_bytes": wav_bytes})
+        return LLMResponse()
+
+    client.analyze = AsyncMock(side_effect=fake_analyze)
+    screen = MagicMock()
+    screen.capture_if_changed.return_value = (b"\xff\xd8new-frame", False)
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+        screen=screen,
+    )
+    await engine._run_live_tick()
+    assert len(analyze_calls) == 1
+    assert analyze_calls[0]["jpeg_bytes"] == b"\xff\xd8new-frame"
+    assert "screen_unchanged" not in analyze_calls[0]["user_ctx"]
+
+
+async def test_slow_inflight_llm_fills_dead_air_and_stops_on_response(tmp_data_dir: Path) -> None:
+    from core.progression import ProgressionManager
+    from core.usernames import get_username_pool
+
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    pm = ProgressionManager(bus=bus)
+    cfg = AppConfig(demo_mode=False, api_key="test-key", include_streamers=False)
+
+    chat_broadcasts: list[dict] = []
+    bus.subscribe(
+        "ws.broadcast",
+        lambda p: chat_broadcasts.append(p["payload"]) if p["type"] == "chat_message" else None,
+    )
+
+    pacer = HypePacer(
+        bus=bus,
+        state=state,
+        delay_scale=0.02,
+        include_streamers=False,
+        dead_air_grace_sec=1.0,
+        dead_air_interval_sec=(1.0, 1.2),
+        dead_air_max_messages=4,
+    )
+    await pacer.start()
+
+    release_llm = asyncio.Event()
+    client = MagicMock()
+    client.can_call.return_value = True
+
+    async def slow_analyze(system_prompt: str, user_ctx: dict, jpeg_bytes=None, wav_bytes=None):
+        await release_llm.wait()
+        return LLMResponse()
+
+    client.analyze = AsyncMock(side_effect=slow_analyze)
+    screen = MagicMock()
+    screen.capture_if_changed.return_value = (b"\xff\xd8frame", False)
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+        screen=screen,
+        progression=pm,
+    )
+
+    initial_viewers = set(cast.viewers.keys())
+    initial_xp = pm.store.xp
+    pool = get_username_pool()
+
+    tick_task = asyncio.create_task(engine._run_live_tick())
+    await asyncio.sleep(0.09)
+
+    # Dead-air emote filler emitted while slow LLM call was in flight
+    assert len(chat_broadcasts) >= 1
+    assert all(m.get("is_echo") is True for m in chat_broadcasts)
+    assert all(not pool.is_streamer(m["user"]) for m in chat_broadcasts)
+    assert list(state.recent_messages) == []
+    assert set(cast.viewers.keys()) == initial_viewers
+    assert pm.store.xp == initial_xp
+
+    release_llm.set()
+    await tick_task
+    count_at_response = len(chat_broadcasts)
+    await asyncio.sleep(0.08)
+    assert len(chat_broadcasts) == count_at_response
+
+    # Fast LLM call (< grace period) emits 0 dead-air messages
+    chat_broadcasts.clear()
+    client.analyze = AsyncMock(return_value=LLMResponse())
+    await engine._run_live_tick()
+    await asyncio.sleep(0.04)
+    assert len(chat_broadcasts) == 0
+
+    await pacer.stop()

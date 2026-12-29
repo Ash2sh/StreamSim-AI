@@ -252,17 +252,21 @@
           <div>
             <label>Local Whisper Model</label>
             <select id="local_whisper_model">
-              <option value="tiny.en">tiny.en (Fastest)</option>
-              <option value="base.en">base.en (Balanced)</option>
-              <option value="small.en">small.en (Accurate)</option>
-              <option value="tiny">tiny (Multilingual)</option>
+              <option value="tiny.en">tiny.en (English · Fastest)</option>
+              <option value="base.en">base.en (English · Balanced)</option>
+              <option value="small.en">small.en (English · Accurate)</option>
+              <option value="tiny">tiny (Multilingual · Fastest)</option>
+              <option value="base">base (Multilingual · Fast)</option>
+              <option value="small">small (Multilingual · Balanced)</option>
+              <option value="medium">medium (Multilingual · High Accuracy)</option>
+              <option value="large-v3-turbo">large-v3-turbo (Multilingual · Best)</option>
             </select>
           </div>
           <div><label>STT Language</label><input id="stt_language" placeholder="en" /></div>
           <div><label>External STT Base URL</label><input id="stt_base_url" placeholder="blank = AI Base URL" /></div>
           <div><label>External STT API Key</label><input id="stt_api_key" type="password" placeholder="blank = AI Key" /></div>
           <div><label>External STT Model</label><input id="stt_model" placeholder="whisper-1" /></div>
-          <div><label>VAD Sensitivity (<span id="lbl-vad">0.015</span>)</label><input id="vad_threshold" type="range" min="0.002" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
+          <div><label>VAD Sensitivity (<span id="lbl-vad">0.010</span>)</label><input id="vad_threshold" type="range" min="0.001" max="0.08" step="0.001" oninput="updateRangeLabels()" /></div>
           <div><label>VAD Silence Hangover (<span id="lbl-vad-sil">0.8s</span>)</label><input id="vad_silence_sec" type="range" min="0.2" max="3.0" step="0.1" oninput="updateRangeLabels()" /></div>
         </div>
       </div>
@@ -550,7 +554,7 @@
       document.getElementById("stt_base_url").value = cfg.stt_base_url || "";
       document.getElementById("stt_api_key").value = cfg.stt_api_key || "";
       document.getElementById("stt_model").value = cfg.stt_model || "whisper-1";
-      document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.015;
+      document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.010;
       document.getElementById("vad_silence_sec").value = cfg.vad_silence_sec ?? 0.8;
 
       document.getElementById("tts_enabled").checked = cfg.tts_enabled !== false;

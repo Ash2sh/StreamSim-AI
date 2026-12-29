@@ -15,7 +15,7 @@ from ai.client import LLMClient, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
 from ai.schemas import Archetype, LLMResponse
 from config import AppConfig, PromptOverrides, WidgetLayout
-from ai.stt import SpeechToText
+from ai.stt import SUPPORTED_LOCAL_WHISPER_MODELS, SpeechToText
 from capture.audio import AudioCapturer, compute_rms, compute_vad_rms
 from capture.screen import ScreenCapturer, widget_layout_to_rects
 from core.cast import CastManager
@@ -151,19 +151,20 @@ def test_screen_capturer_fallback_overlay_mask_ignores_diff_and_redacts_jpeg() -
 def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_prespeech() -> None:
     silence = np.zeros(1600, dtype=np.float32)
     voice = _make_tone(440.0, amp=0.35)
-    rumble = _make_tone(50.0, amp=0.25)  # raw RMS ~0.177, well above 0.02
+    sub_rumble = _make_tone(30.0, amp=0.12)  # raw RMS ~0.085, well above 0.010
 
-    assert compute_vad_rms(rumble) < 0.01
+    assert AppConfig().vad_threshold == 0.010
+    assert AudioCapturer().highpass_hz == 70.0
+    assert compute_vad_rms(sub_rumble) < 0.01
 
     emitted: list[np.ndarray] = []
     vad = AudioCapturer(
         sample_rate=16000,
         chunk_samples=1600,
-        vad_threshold=0.02,
+        vad_threshold=0.015,
         silence_sec=0.2,
         min_trigger_chunks=2,
         min_speech_sec=0.3,
-        highpass_hz=140.0,
         on_utterance=emitted.append,
     )
 
@@ -184,14 +185,32 @@ def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_presp
     vad.process_chunk(silence)
     assert emitted == []
 
-    # 3. Low-frequency 50 Hz rumble is attenuated and does not trigger
+    # 3. Low-frequency 30 Hz sub-rumble is attenuated and does not trigger
     for _ in range(10):
-        vad.process_chunk(rumble)
+        vad.process_chunk(sub_rumble)
     for _ in range(5):
         vad.process_chunk(silence)
     assert emitted == []
 
-    # 4. Real 0.4s speech preserves pre-speech marker chunks intact
+    # 4. Normal conversational male voice (100 Hz fundamental, amp=0.025 -> raw RMS ~0.0177) triggers reliably
+    male_voice = _make_tone(100.0, amp=0.025)
+    assert compute_vad_rms(male_voice) >= 0.85 * compute_rms(male_voice)
+    vad_male = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        silence_sec=0.2,
+        on_utterance=emitted.append,
+    )
+    vad_male.process_chunk(silence)
+    for _ in range(4):
+        vad_male.process_chunk(male_voice)
+    assert vad_male.is_speaking is True
+    for _ in range(3):
+        vad_male.process_chunk(silence)
+    assert len(emitted) == 1
+    emitted.clear()
+
+    # 5. Real 0.4s speech preserves pre-speech marker chunks intact
     marker1 = _make_tone(440.0, amp=0.005)
     marker2 = _make_tone(440.0, amp=0.006)
     vad2 = AudioCapturer(
@@ -437,3 +456,56 @@ async def test_stt_modes_api_local_direct_llm_disabled_auto() -> None:
     text_auto, wav_auto = await stt_auto.transcribe_or_wav(audio, sample_rate=16000)
     assert text_auto == ""
     assert wav_auto is not None and wav_auto[:4] == b"RIFF"
+
+
+def test_prompts_screen_unchanged_indicator(tmp_data_dir: Path) -> None:
+    reg = FeatureRegistry()
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+
+    ctx_unchanged = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        screen_unchanged=True,
+    )
+    assert ctx_unchanged.get("screen_unchanged") is True
+    assert "recent_scenes" in ctx_unchanged.get("screen_note", "")
+
+    ctx_changed = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        screen_unchanged=False,
+    )
+    assert "screen_unchanged" not in ctx_changed
+
+
+def test_stt_multilingual_models_and_hot_reload(tmp_data_dir: Path) -> None:
+    for m in ("tiny", "base", "small", "medium", "large-v3-turbo", "tiny.en", "base.en", "small.en"):
+        assert m in SUPPORTED_LOCAL_WHISPER_MODELS
+
+    bus = EventBus()
+    cfg = AppConfig(local_whisper_model="tiny.en")
+    engine = StreamEngine(
+        config=cfg,
+        state=StreamState(),
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+    )
+    sentinel = MagicMock()
+    engine.stt._local_model = sentinel
+
+    # Unrelated config change preserves loaded local whisper model
+    engine.apply_config(AppConfig(local_whisper_model="tiny.en", sfx_volume=0.5))
+    assert engine.stt._local_model is sentinel
+
+    # Changing local_whisper_model resets _local_model cleanly for lazy reload
+    engine.apply_config(AppConfig(local_whisper_model="large-v3-turbo"))
+    assert engine.stt.local_whisper_model == "large-v3-turbo"
+    assert engine.stt._local_model is None

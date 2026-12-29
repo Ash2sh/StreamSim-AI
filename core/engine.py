@@ -123,6 +123,7 @@ class StreamEngine:
             temperature=cfg.llm_temperature,
             max_tokens=cfg.llm_max_tokens,
         )
+        prev_local_model = self.stt._local_model if getattr(self.stt, "local_whisper_model", "") == cfg.local_whisper_model else None
         self.stt = SpeechToText(
             base_url=cfg.api_base_url,
             api_key=cfg.api_key,
@@ -132,6 +133,7 @@ class StreamEngine:
             stt_api_key=cfg.stt_api_key,
             stt_language=cfg.stt_language,
             local_whisper_model=cfg.local_whisper_model,
+            local_model=prev_local_model,
         )
 
     async def start(self) -> None:
@@ -228,7 +230,7 @@ class StreamEngine:
             jpeg_bytes, skipped = await asyncio.to_thread(
                 self.screen.capture_if_changed,
                 self.config.monitor_index,
-                has_voice,
+                False,
             )
 
         if skipped and not has_voice:
@@ -248,13 +250,18 @@ class StreamEngine:
             query=speech_text,
             query_embedding=query_emb,
             include_streamers=self.config.include_streamers,
+            screen_unchanged=skipped,
         )
-        resp = await self.client.analyze(
-            self.system_prompt,
-            user_ctx,
-            jpeg_bytes=jpeg_bytes,
-            wav_bytes=wav_bytes,
-        )
+        await self.bus.publish("llm.inflight", {"active": True})
+        try:
+            resp = await self.client.analyze(
+                self.system_prompt,
+                user_ctx,
+                jpeg_bytes=jpeg_bytes,
+                wav_bytes=wav_bytes,
+            )
+        finally:
+            await self.bus.publish("llm.inflight", {"active": False})
         await self.apply_llm_response(
             resp,
             retrieved_memories=user_ctx.get("long_term_memories", []),

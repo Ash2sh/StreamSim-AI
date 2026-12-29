@@ -11,6 +11,17 @@ from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
+SUPPORTED_LOCAL_WHISPER_MODELS: tuple[str, ...] = (
+    "tiny",
+    "base",
+    "small",
+    "medium",
+    "large-v3-turbo",
+    "tiny.en",
+    "base.en",
+    "small.en",
+)
+
 
 def _float32_to_wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
     clipped = np.clip(audio, -1.0, 1.0)
@@ -57,9 +68,17 @@ class SpeechToText:
         self._local_model = local_model
         self.last_status: dict[str, Any] = {
             "mode": self.stt_mode,
+            "local_whisper_model": self.local_whisper_model,
             "last_transcript": "",
             "last_error": "",
         }
+
+    def set_local_whisper_model(self, model_name: str) -> None:
+        clean = (model_name or "tiny.en").strip()
+        if clean != self.local_whisper_model:
+            self.local_whisper_model = clean
+            self._local_model = None
+            self.last_status["local_whisper_model"] = clean
 
     def _get_local_model(self) -> Optional[Any]:
         if self._local_model is not None:

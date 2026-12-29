@@ -286,6 +286,11 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     dash = c.get("/dashboard").text
     assert "exclude_overlay_from_capture" in dash
     assert "vad_silence_sec" in dash
+    assert 'value="large-v3-turbo"' in dash
+    assert 'value="medium"' in dash
+    assert 'value="small"' in dash
+    assert 'value="base"' in dash
+    assert 'id="vad_threshold" type="range" min="0.001"' in dash
 
 
 def test_chat_widget_mention_highlighting_xss_safety_and_emotes(tmp_data_dir: Path) -> None:

@@ -20,8 +20,8 @@ def compute_rms(chunk: np.ndarray) -> float:
     return float(np.sqrt(np.mean(chunk * chunk, dtype=np.float32)))
 
 
-def compute_vad_rms(chunk: np.ndarray, sample_rate: int = 16000, highpass_hz: float = 140.0) -> float:
-    """Pure-NumPy high-pass weighted RMS energy to reject DC offset and low-frequency rumble."""
+def compute_vad_rms(chunk: np.ndarray, sample_rate: int = 16000, highpass_hz: float = 70.0) -> float:
+    """Pure-NumPy gentle sub-rumble high-pass RMS energy preserving voice fundamentals."""
     n = chunk.size
     if n == 0:
         return 0.0
@@ -37,7 +37,7 @@ def compute_vad_rms(chunk: np.ndarray, sample_rate: int = 16000, highpass_hz: fl
         freqs = np.fft.rfftfreq(n, d=1.0 / float(sample_rate))
         h2 = np.zeros_like(freqs, dtype=np.float64)
         nonzero = freqs > 0.0
-        h2[nonzero] = 1.0 / (1.0 + (highpass_hz / freqs[nonzero]) ** 8)
+        h2[nonzero] = 1.0 / (1.0 + (highpass_hz / freqs[nonzero]) ** 6)
         # Parseval scaling for one-sided rfft power
         scale = np.full(freqs.shape, 2.0, dtype=np.float64)
         scale[0] = 1.0
@@ -73,13 +73,13 @@ class AudioCapturer:
         self,
         sample_rate: int = 16000,
         chunk_samples: int = 1600,
-        vad_threshold: float = 0.015,
+        vad_threshold: float = 0.010,
         silence_sec: float = 0.8,
         max_utterance_sec: float = 15.0,
         pre_speech_chunks: int = 4,
         min_trigger_chunks: int = 2,
         min_speech_sec: float = 0.3,
-        highpass_hz: float = 140.0,
+        highpass_hz: float = 70.0,
         device: Optional[int] = None,
         on_utterance: Optional[Callable[[np.ndarray], Any]] = None,
     ) -> None:

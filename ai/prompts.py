@@ -29,6 +29,7 @@ _LANGUAGE_NAMES: dict[str, str] = {
 DEFAULT_CORE_REALISM = (
     "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
     "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
+    "- If 'screen_unchanged' is true, no new screenshot is attached—assume the screen still matches 'recent_scenes' and react directly to the streamer's speech.\n"
     "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
     "(set opens_thread: true).\n"
     "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
@@ -158,6 +159,7 @@ def build_user_context(
     query: str = "",
     query_embedding: Optional[list[float]] = None,
     include_streamers: bool = True,
+    screen_unchanged: bool = False,
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -194,7 +196,7 @@ def build_user_context(
     )
     memories = memory.retrieve(effective_query, top_k=3, query_embedding=query_embedding)
 
-    return {
+    ctx: dict[str, Any] = {
         "stream_context": state.stream_context.model_dump(),
         "live_state": {"viewers": state.viewers, "hype": state.hype},
         "recent_scenes": scenes,
@@ -211,3 +213,7 @@ def build_user_context(
         "long_term_memories": memories,
         "feature_states": registry.collect_context_states(state),
     }
+    if screen_unchanged:
+        ctx["screen_unchanged"] = True
+        ctx["screen_note"] = "Screen unchanged since recent_scenes (no new screenshot attached); react to the streamer's speech."
+    return ctx
