@@ -136,12 +136,20 @@ class LLMResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     scene_summary: str = ""
+    next_focus: str = ""
     hype_delta: int = Field(default=0, ge=-50, le=50)
     stream_context_update: StreamContextUpdate = Field(default_factory=StreamContextUpdate)
     interaction_updates: list[InteractionUpdate] = Field(default_factory=list)
     memorable_moment: MemorableMoment = Field(default_factory=MemorableMoment)
     messages: list[ChatMessageOut] = Field(default_factory=list)
     events: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("next_focus", mode="before")
+    @classmethod
+    def _coerce_next_focus(cls, v: Any) -> str:
+        if v is None:
+            return ""
+        return str(v).strip()
 
     @model_validator(mode="before")
     @classmethod
@@ -151,6 +159,8 @@ class LLMResponse(BaseModel):
         cleaned = dict(data)
         if cleaned.get("scene_summary") is None:
             cleaned["scene_summary"] = ""
+        if cleaned.get("next_focus") is None:
+            cleaned["next_focus"] = ""
         if cleaned.get("hype_delta") is None:
             cleaned["hype_delta"] = 0
         if cleaned.get("stream_context_update") is None:

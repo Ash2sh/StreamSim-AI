@@ -243,9 +243,12 @@ def create_app(
 
     @app.post("/api/stream/context")
     async def set_stream_context(body: dict[str, Any]) -> dict[str, Any]:
+        prev_cat = state.stream_context.category.strip().casefold()
         merged = state.stream_context.model_dump()
         merged.update({k: v for k, v in body.items() if k in ("category", "topic", "vibe") and v})
         state.stream_context = StreamContext.model_validate(merged)
+        if state.stream_context.category.strip().casefold() != prev_cat:
+            state.visual_focus = ""
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
         return {"stream_context": state.stream_context.model_dump()}
 
@@ -432,6 +435,7 @@ def create_app(
             "hype": state.hype,
             "donations_total": round(state.donations_total, 2),
             "stream_context": state.stream_context.model_dump(),
+            "visual_focus": state.visual_focus,
             "active_challenge": (
                 {
                     "title": state.active_challenge.title,

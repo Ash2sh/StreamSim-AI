@@ -216,3 +216,21 @@ def test_compact_llm_response_parsing_and_null_safety() -> None:
     r4 = parse_llm_response(explicit_false)
     assert r4.stream_context_update.should_update is False
     assert r4.memorable_moment.should_save is False
+
+
+def test_llm_response_next_focus_parsing() -> None:
+    from ai.client import parse_llm_response
+
+    r_present = parse_llm_response(
+        '{"scene_summary":"Boss fight","next_focus":"  Watch boss HP bar and dialogue choices  ","messages":[]}'
+    )
+    assert r_present.next_focus == "Watch boss HP bar and dialogue choices"
+
+    r_omitted = parse_llm_response('{"scene_summary":"Idle","messages":[]}')
+    assert r_omitted.next_focus == ""
+
+    r_null = parse_llm_response('{"scene_summary":"Idle","next_focus":null,"messages":[]}')
+    assert r_null.next_focus == ""
+
+    r_direct = LLMResponse.model_validate({"scene_summary": "Ok", "next_focus": None})
+    assert r_direct.next_focus == ""

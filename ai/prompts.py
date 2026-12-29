@@ -31,6 +31,10 @@ DEFAULT_CORE_REALISM = (
     "- VISUAL GROUNDING: Write a thorough, concrete 'scene_summary' describing everything important visible on screen—name the active "
     "game/app/window, describe the visual scene and action (characters, objects, environment, layout, and what changed), and transcribe "
     "full key readable text (dialog lines, choices, button labels, errors, scores, HUD values) without cutting them off; ground chat reactions directly in these details.\n"
+    "- DYNAMIC VISUAL FOCUS: If 'visual_focus' is provided in the user snapshot, prioritize inspecting those specific UI elements, text, "
+    "characters, or actions on the current frame—unless fresh 'streamer_just_spoke' or a clear scene/app change takes priority. "
+    "Optionally include 'next_focus' in your JSON output as a brief note telling yourself what specific visual elements, text, UI, or actions "
+    "to pay attention to on the next frame based on the current scene/game/conversation.\n"
     "- SPEECH PRIORITY: Whenever 'streamer_just_spoke' (or an attached voice clip) is present, 2-4 chatters MUST "
     "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler.\n"
     "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
@@ -149,7 +153,7 @@ def build_system_prompt(
         '{"scene_summary":"thorough concrete description of the active game/app/window, visual scene/action (characters, objects, environment, layout, what changed), and full key readable text (dialog lines, choices, button labels, errors, scores, HUD values) without cutting them off","hype_delta":0,"messages":[{"user":"handle","text":"..."}]}\n'
         "Token-saving rules (apply ONLY to redundant viewer metadata and empty optional objects—do NOT truncate or shorten scene_summary):\n"
         "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story.\n"
-        "- Omit stream_context_update, interaction_updates, memorable_moment, and events completely unless triggered/non-empty."
+        "- Omit next_focus, stream_context_update, interaction_updates, memorable_moment, and events completely unless triggered/non-empty (include next_focus only when setting or updating what specific visual elements to watch on the next frame)."
     )
 
 
@@ -236,6 +240,8 @@ def build_user_context(
         "long_term_memories": memories,
         "feature_states": registry.collect_context_states(state),
     }
+    if state.visual_focus.strip():
+        ctx["visual_focus"] = state.visual_focus.strip()
     if has_fresh_voice or fresh_speech.strip():
         ctx["streamer_just_spoke"] = fresh_speech.strip() or "[voice clip attached]"
         ctx["reply_priority"] = (

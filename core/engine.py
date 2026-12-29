@@ -341,13 +341,24 @@ class StreamEngine:
         if resp.hype_delta:
             self.state.adjust_hype(resp.hype_delta, sensitivity=self.config.hype_sensitivity)
 
+        prev_category = self.state.stream_context.category.strip().casefold()
+        category_changed = False
         if resp.stream_context_update.should_update:
             upd = resp.stream_context_update
             if upd.category:
+                new_category = upd.category.strip().casefold()
+                if new_category and new_category != prev_category:
+                    category_changed = True
                 self.state.stream_context.category = upd.category
             if upd.topic:
                 self.state.stream_context.topic = upd.topic
             self.state.stream_context.vibe = upd.vibe
+
+        next_focus = (resp.next_focus or "").strip()
+        if next_focus:
+            self.state.visual_focus = next_focus
+        elif category_changed:
+            self.state.visual_focus = ""
 
         # Process streamer reply -> viewer personal_notes + promotions
         for iu in resp.interaction_updates:
@@ -435,6 +446,7 @@ class StreamEngine:
                     "type": "debug_event",
                     "payload": {
                         "scene_summary": resp.scene_summary,
+                        "visual_focus": self.state.visual_focus,
                         "dispatched_events": dispatched,
                         "retrieved_memories": retrieved_memories,
                         "promoted_viewers": list(self.cast.promoted_recent[-5:]),

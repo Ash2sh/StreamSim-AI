@@ -53,6 +53,7 @@ class StreamState:
         self.last_challenge_ended_at: float = 0.0
 
         self.stream_context: StreamContext = StreamContext()
+        self.visual_focus: str = ""
         self.recent_scenes: deque[tuple[float, str]] = deque(maxlen=5)
         self.recent_speeches: deque[tuple[float, str]] = deque(maxlen=4)
         self.recent_messages: deque[dict[str, Any]] = deque(maxlen=12)
@@ -117,6 +118,7 @@ class StreamState:
 
     def reset_context(self) -> None:
         self.stream_context = StreamContext()
+        self.visual_focus = ""
         self.recent_scenes.clear()
         self.recent_speeches.clear()
         self.recent_messages.clear()

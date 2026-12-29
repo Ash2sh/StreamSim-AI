@@ -705,3 +705,65 @@ async def test_engine_hydrates_cast_metadata_for_compact_messages(tmp_data_dir: 
     assert by_user["fresh_compact"]["color"].startswith("#")
     assert len(by_user["fresh_compact"]["color"]) == 7
     assert any(t.user == "fresh_compact" for t in state.pending_threads)
+
+
+async def test_visual_focus_lifecycle_persistence_and_clearing(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    debug_events: list[dict] = []
+    bus.subscribe("ws.broadcast", lambda p: debug_events.append(p["payload"]) if p.get("type") == "debug_event" else None)
+
+    engine = StreamEngine(
+        config=AppConfig(debug_mode=True),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=MagicMock(),
+    )
+    assert state.visual_focus == ""
+
+    # Tick 1: sets visual_focus and emits in debug_event
+    await engine.apply_llm_response(
+        LLMResponse(scene_summary="Boss fight", next_focus="Watch bottom dialogue box and HP bar"),
+        retrieved_memories=[],
+    )
+    assert state.visual_focus == "Watch bottom dialogue box and HP bar"
+    assert debug_events[-1]["visual_focus"] == "Watch bottom dialogue box and HP bar"
+
+    # Tick 2: empty next_focus without category change preserves visual_focus
+    await engine.apply_llm_response(
+        LLMResponse(scene_summary="Dodged swing", next_focus=""),
+        retrieved_memories=[],
+    )
+    assert state.visual_focus == "Watch bottom dialogue box and HP bar"
+
+    # Tick 3: category change with empty next_focus clears visual_focus
+    await engine.apply_llm_response(
+        LLMResponse(
+            scene_summary="Switched to Elden Ring",
+            next_focus="",
+            stream_context_update=StreamContextUpdate(should_update=True, category="Elden Ring", topic="Malenia", vibe="tryhard"),
+        ),
+        retrieved_memories=[],
+    )
+    assert state.visual_focus == ""
+
+    # Tick 4: category change with explicit next_focus sets the new focus
+    await engine.apply_llm_response(
+        LLMResponse(
+            scene_summary="Switched to Hades",
+            next_focus="Watch boon rarity choices and death defiance icons",
+            stream_context_update=StreamContextUpdate(should_update=True, category="Hades", topic="Heat 16", vibe="tryhard"),
+        ),
+        retrieved_memories=[],
+    )
+    assert state.visual_focus == "Watch boon rarity choices and death defiance icons"
+
+    # reset_context clears visual_focus
+    state.reset_context()
+    assert state.visual_focus == ""

@@ -940,3 +940,26 @@ def test_stt_multilingual_models_and_hot_reload(tmp_data_dir: Path) -> None:
     engine.apply_config(AppConfig(local_whisper_model="large-v3-turbo"))
     assert engine.stt.local_whisper_model == "large-v3-turbo"
     assert engine.stt._local_model is None
+
+
+def test_dynamic_visual_focus_prompt_and_user_context(tmp_data_dir: Path) -> None:
+    reg = FeatureRegistry()
+    sys_p1 = build_system_prompt(reg, emotes=["KEKW"])
+    sys_p2 = build_system_prompt(reg, emotes=["KEKW"])
+    assert sys_p1 == sys_p2
+    assert "next_focus" in sys_p1
+    assert "visual_focus" in sys_p1
+    assert "streamer_just_spoke" in sys_p1
+
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+
+    ctx_empty = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    assert "visual_focus" not in ctx_empty
+
+    state.visual_focus = "Track boss phase 2 attacks and stamina bar"
+    ctx_focused = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    assert ctx_focused["visual_focus"] == "Track boss phase 2 attacks and stamina bar"
+    # System prompt remains 100% static regardless of state.visual_focus
+    assert "Track boss phase 2 attacks" not in build_system_prompt(reg, emotes=["KEKW"])
