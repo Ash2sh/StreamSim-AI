@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ViewerTier(str, Enum):
@@ -45,6 +45,14 @@ class StreamContextUpdate(BaseModel):
     topic: str = ""
     vibe: Literal["chill", "chaotic", "tryhard", "funny"] = "chill"
 
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_should_update(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "should_update" not in data:
+            if str(data.get("category", "")).strip() or str(data.get("topic", "")).strip():
+                return {**data, "should_update": True}
+        return data
+
     @field_validator("vibe", mode="before")
     @classmethod
     def _coerce_vibe(cls, v: Any) -> str:
@@ -72,6 +80,14 @@ class MemorableMoment(BaseModel):
     tags: list[str] = Field(default_factory=list)
     importance: int = Field(default=3, ge=1, le=5)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_should_save(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "should_save" not in data:
+            if str(data.get("summary", "")).strip():
+                return {**data, "should_save": True}
+        return data
+
 
 class ChatMessageOut(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -80,9 +96,24 @@ class ChatMessageOut(BaseModel):
     tier: ViewerTier = ViewerTier.NEWCOMER
     archetype: Archetype = Archetype.HYPE
     badges: list[str] = Field(default_factory=list)
-    color: str = "#9147FF"
+    color: str = ""
     text: str
     opens_thread: bool = False
+
+    @field_validator("badges", mode="before")
+    @classmethod
+    def _coerce_badges(cls, v: Any) -> list[str]:
+        return list(v) if isinstance(v, list) else []
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def _coerce_color(cls, v: Any) -> str:
+        return str(v) if isinstance(v, str) else ""
+
+    @field_validator("opens_thread", mode="before")
+    @classmethod
+    def _coerce_opens_thread(cls, v: Any) -> bool:
+        return bool(v) if v is not None else False
 
     @field_validator("tier", mode="before")
     @classmethod
@@ -111,6 +142,25 @@ class LLMResponse(BaseModel):
     memorable_moment: MemorableMoment = Field(default_factory=MemorableMoment)
     messages: list[ChatMessageOut] = Field(default_factory=list)
     events: list[dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_null_optionals(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        cleaned = dict(data)
+        if cleaned.get("scene_summary") is None:
+            cleaned["scene_summary"] = ""
+        if cleaned.get("hype_delta") is None:
+            cleaned["hype_delta"] = 0
+        if cleaned.get("stream_context_update") is None:
+            cleaned["stream_context_update"] = {}
+        if cleaned.get("memorable_moment") is None:
+            cleaned["memorable_moment"] = {}
+        for list_key in ("interaction_updates", "messages", "events"):
+            if cleaned.get(list_key) is None:
+                cleaned[list_key] = []
+        return cleaned
 
 
 class WSMessage(BaseModel):

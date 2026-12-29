@@ -578,7 +578,7 @@
       document.getElementById("model").value = cfg.model || "";
       document.getElementById("embedding_model").value = cfg.embedding_model || "";
       document.getElementById("api_cooldown_sec").value = cfg.api_cooldown_sec ?? 4.5;
-      document.getElementById("llm_timeout_sec").value = cfg.llm_timeout_sec ?? 20;
+      document.getElementById("llm_timeout_sec").value = cfg.llm_timeout_sec ?? 25;
       document.getElementById("llm_temperature").value = cfg.llm_temperature ?? 0.85;
       document.getElementById("llm_max_tokens").value = cfg.llm_max_tokens ?? 900;
       document.getElementById("custom_instructions").value = cfg.custom_instructions || "";
@@ -812,7 +812,7 @@
         model: document.getElementById("model").value.trim(),
         embedding_model: document.getElementById("embedding_model").value.trim(),
         api_cooldown_sec: Number(document.getElementById("api_cooldown_sec").value || 4.5),
-        llm_timeout_sec: Number(document.getElementById("llm_timeout_sec").value || 20),
+        llm_timeout_sec: Number(document.getElementById("llm_timeout_sec").value || 25),
         llm_temperature: Number(document.getElementById("llm_temperature").value || 0.85),
         llm_max_tokens: Number(document.getElementById("llm_max_tokens").value || 900),
         custom_instructions: document.getElementById("custom_instructions").value,

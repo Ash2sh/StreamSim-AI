@@ -141,16 +141,12 @@ def build_system_prompt(
         "REGISTERED FEATURE RULES:\n"
         f"{feature_block}\n"
         f"{custom_block}\n"
-        "OUTPUT FORMAT: Respond with STRICT valid JSON matching this schema (no markdown fences):\n"
-        "{\n"
-        '  "scene_summary": "concise 1-sentence summary of what happened",\n'
-        '  "hype_delta": 0,\n'
-        '  "stream_context_update": {"should_update": false, "category": "", "topic": "", "vibe": "chill"},\n'
-        '  "interaction_updates": [{"user": "", "viewer_note": "", "loyalty_boost": 2, "also_save_global_memory": false, "global_summary": "", "global_tags": [], "importance": 3}],\n'
-        '  "memorable_moment": {"should_save": false, "summary": "", "tags": [], "importance": 3},\n'
-        '  "messages": [{"user": "name", "tier": "newcomer|familiar|regular|mod", "archetype": "troll|hype|mod|backseater|spammer|wholesome|curious", "badges": [], "color": "#9147FF", "text": "...", "opens_thread": false}],\n'
-        '  "events": []\n'
-        "}"
+        "OUTPUT FORMAT: Respond with STRICT valid JSON on a SINGLE compact line (no markdown fences, no pretty indentation or extra whitespace).\n"
+        "Required minimal shape:\n"
+        '{"scene_summary":"1-sentence summary","hype_delta":0,"messages":[{"user":"handle","text":"..."}]}\n'
+        "Token-saving rules:\n"
+        "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story.\n"
+        "- Omit stream_context_update, interaction_updates, memorable_moment, and events completely unless triggered/non-empty."
     )
 
 
@@ -178,28 +174,47 @@ def build_user_context(
         {"ago_sec": max(0, int(now - ts)), "text": text}
         for ts, text in state.recent_speeches
     ]
-    messages = list(state.recent_messages)
+    messages = [
+        {"user": str(m.get("user", "")), "text": str(m.get("text", ""))}
+        for m in state.recent_messages
+        if m.get("user") and m.get("text")
+    ]
     pending = [
         {"user": t.user, "text": t.text, "ago_sec": max(0, int(now - t.created_at))}
         for t in state.pending_threads
     ]
 
-    known_viewers = cast.sample_known_viewers()
-    known_names = {v["user"] for v in known_viewers}
+    raw_known = cast.sample_known_viewers()
+    known_names = {v["user"] for v in raw_known}
     suggested_newcomers = get_username_pool().sample_many(
         5,
         include_streamers=include_streamers,
         exclude=known_names,
     )
 
-    ltm_allowed = [v["user"] for v in known_viewers if v.get("can_use_long_term_memories")]
-    notes_allowed = [v["user"] for v in known_viewers]
+    ltm_allowed = [v["user"] for v in raw_known if v.get("can_use_long_term_memories")]
+    notes_allowed = [v["user"] for v in raw_known]
+    known_viewers: list[dict[str, Any]] = []
+    for v in raw_known:
+        entry: dict[str, Any] = {
+            "user": v["user"],
+            "tier": v["tier"],
+            "archetype": v["archetype"],
+            "presence": v["presence"],
+        }
+        if v.get("personal_notes"):
+            entry["personal_notes"] = v["personal_notes"]
+        known_viewers.append(entry)
 
     effective_query = query.strip() or " ".join(
         [state.stream_context.category, state.stream_context.topic]
         + [s["summary"] for s in scenes[-2:]]
     )
-    memories = memory.retrieve(effective_query, top_k=3, query_embedding=query_embedding)
+    raw_memories = memory.retrieve(effective_query, top_k=3, query_embedding=query_embedding)
+    memories = [
+        {"summary": m["summary"], **({"tags": m["tags"]} if m.get("tags") else {})}
+        for m in raw_memories
+    ]
 
     ctx: dict[str, Any] = {
         "stream_context": state.stream_context.model_dump(),

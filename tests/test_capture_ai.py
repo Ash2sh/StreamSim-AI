@@ -361,7 +361,7 @@ async def test_llm_client_configurable_timeout_and_post_completion_cooldown(
 ) -> None:
     from pydantic import ValidationError
 
-    assert AppConfig().llm_timeout_sec == 20.0
+    assert AppConfig().llm_timeout_sec == 25.0
     assert AppConfig(llm_timeout_sec=60.0).llm_timeout_sec == 60.0
     with pytest.raises(ValidationError):
         AppConfig(llm_timeout_sec=2.0)
@@ -428,6 +428,59 @@ async def test_llm_client_configurable_timeout_and_post_completion_cooldown(
     dbg = client.get_debug_status()
     assert dbg["last_timed_out"] is True
     assert dbg["timeout_sec"] == 30.0
+
+
+async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -> None:
+    reg = FeatureRegistry()
+    sys_p = build_system_prompt(reg, emotes=["KEKW"])
+    assert "single" in sys_p.lower() or "compact" in sys_p.lower()
+    assert "OUTPUT FORMAT: Respond with STRICT valid JSON" in sys_p
+
+    state = StreamState()
+    state.add_message(
+        {
+            "user": "dante_btw",
+            "tier": "regular",
+            "badges": ["founder", "sub"],
+            "color": "#FF4500",
+            "text": "nice play",
+            "is_echo": False,
+        }
+    )
+    cast = CastManager()
+    for _ in range(3):
+        cast.upsert_from_message("no_notes_fam", archetype=Archetype.CURIOUS, color="#DAA520")
+
+    mem = StreamMemory()
+    mem.add_memory("Clipped a funny fail", tags=["fail"], importance=4)
+
+    ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    assert ctx["recent_messages"] == [{"user": "dante_btw", "text": "nice play"}]
+    for kv in ctx["known_viewers"]:
+        assert {"user", "tier", "archetype", "presence"}.issubset(kv.keys())
+        for dropped in ("color", "badges", "voice_style", "messages_seen", "streamer_replies", "total_donated", "last_seen_ago_sec", "can_use_long_term_memories"):
+            assert dropped not in kv
+        if kv["user"] == "no_notes_fam":
+            assert "personal_notes" not in kv
+        elif kv["user"] == "dante_btw":
+            assert "personal_notes" in kv
+
+    assert "long_term_memories_allowed_users" in ctx["memory_access_policy"]
+    assert "personal_notes_allowed_users" in ctx["memory_access_policy"]
+    assert ctx["memory_access_policy"]["newcomers_forbidden_from_memories"] is True
+
+    # Verify LLMClient sends compact JSON without spaces after commas/colons
+    mock_sdk = MagicMock()
+    mock_sdk.chat = MagicMock()
+    mock_sdk.chat.completions = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"scene_summary":"ok","messages":[]}'))])
+    )
+    c = LLMClient(base_url="http://127.0.0.1:11434/v1", api_key="", model="llava", sdk_client=mock_sdk)
+    await c.analyze(sys_p, ctx)
+    sent_text = mock_sdk.chat.completions.create.call_args.kwargs["messages"][1]["content"][0]["text"]
+    assert ',"' in sent_text and '":' in sent_text
+    assert ', "' not in sent_text
 
 
 def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_prespeech() -> None:

@@ -78,7 +78,7 @@ class LLMClient:
         model: str,
         embedding_model: str = "",
         cooldown_sec: float = 4.5,
-        timeout_sec: float = 20.0,
+        timeout_sec: float = 25.0,
         temperature: float = 0.85,
         max_tokens: int = 900,
         sdk_client: Optional[Any] = None,
@@ -125,7 +125,7 @@ class LLMClient:
         wav_bytes: Optional[bytes] = None,
     ) -> LLMResponse:
         content_parts: list[dict[str, Any]] = [
-            {"type": "text", "text": json.dumps(user_context, ensure_ascii=False)}
+            {"type": "text", "text": json.dumps(user_context, ensure_ascii=False, separators=(",", ":"))}
         ]
         if jpeg_bytes:
             b64 = base64.b64encode(jpeg_bytes).decode("ascii")

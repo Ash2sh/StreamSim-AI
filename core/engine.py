@@ -373,7 +373,7 @@ class StreamEngine:
 
         queued_msgs: list[dict[str, Any]] = []
         for m in resp.messages:
-            if self.state.is_duplicate_message(m.user, m.text):
+            if not m.user.strip() or self.state.is_duplicate_message(m.user, m.text):
                 continue
             profile = self.cast.upsert_from_message(
                 m.user,

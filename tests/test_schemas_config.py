@@ -180,3 +180,39 @@ def test_stt_tts_llm_extended_config_defaults(tmp_data_dir: Path) -> None:
     assert reloaded.streamer_name == "NovaLive"
     assert reloaded.streamer_bio == "Cozy indie speedrunner"
     assert reloaded.prompt_overrides.core_realism == "Custom realism block"
+
+
+def test_compact_llm_response_parsing_and_null_safety() -> None:
+    from ai.client import parse_llm_response
+
+    compact = '{"scene_summary":"Boss down","hype_delta":12,"messages":[{"user":"dante_btw","text":"GG KEKW"},{"user":"newbie_1","text":"hi!","opens_thread":true}]}'
+    r1 = parse_llm_response(compact)
+    assert r1.scene_summary == "Boss down"
+    assert r1.hype_delta == 12
+    assert len(r1.messages) == 2
+    assert r1.messages[0].opens_thread is False
+    assert r1.messages[1].opens_thread is True
+    assert r1.events == []
+    assert r1.interaction_updates == []
+    assert r1.stream_context_update.should_update is False
+    assert r1.memorable_moment.should_save is False
+
+    with_nulls = '{"scene_summary":"Nulls","stream_context_update":null,"interaction_updates":null,"memorable_moment":null,"messages":[{"user":"u1","text":"ok","color":null,"badges":null,"opens_thread":null}],"events":null}'
+    r2 = parse_llm_response(with_nulls)
+    assert r2.scene_summary == "Nulls"
+    assert len(r2.messages) == 1
+    assert r2.messages[0].color == ""
+    assert r2.messages[0].badges == []
+    assert r2.messages[0].opens_thread is False
+
+    inferred = '{"scene_summary":"Switch","stream_context_update":{"category":"Hades","topic":"Heat 16","vibe":"tryhard"},"memorable_moment":{"summary":"Cleared Hades hitless","tags":["hades"]},"messages":[]}'
+    r3 = parse_llm_response(inferred)
+    assert r3.stream_context_update.should_update is True
+    assert r3.stream_context_update.category == "Hades"
+    assert r3.memorable_moment.should_save is True
+    assert r3.memorable_moment.summary == "Cleared Hades hitless"
+
+    explicit_false = '{"scene_summary":"No","stream_context_update":{"should_update":false,"category":"Hades"},"memorable_moment":{"should_save":false,"summary":"Nope"},"messages":[]}'
+    r4 = parse_llm_response(explicit_false)
+    assert r4.stream_context_update.should_update is False
+    assert r4.memorable_moment.should_save is False

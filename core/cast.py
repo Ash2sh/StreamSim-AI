@@ -19,6 +19,21 @@ logger = logging.getLogger(__name__)
 MAX_NEWCOMERS = 250
 MAX_PERSONAL_NOTES = 5
 NEWCOMER_ALLOWED_BADGES = frozenset({"prime"})
+_NEWCOMER_COLORS = (
+    "#9147FF",
+    "#1E90FF",
+    "#00FF7F",
+    "#FF69B4",
+    "#DAA520",
+    "#FF4500",
+    "#5EEAD4",
+    "#FF7F50",
+)
+
+
+def _pick_newcomer_color(username: str) -> str:
+    idx = sum(ord(ch) for ch in username.lower()) % len(_NEWCOMER_COLORS)
+    return _NEWCOMER_COLORS[idx]
 
 
 class ViewerProfile(BaseModel):
@@ -222,11 +237,12 @@ class CastManager:
         now = time.time()
         if key is None:
             safe_badges = [b for b in dict.fromkeys(badges or []) if b in NEWCOMER_ALLOWED_BADGES]
+            resolved_color = (color or "").strip() or _pick_newcomer_color(username)
             v = ViewerProfile(
                 username=username,
                 tier=ViewerTier.NEWCOMER,
                 archetype=archetype,
-                color=color or "#9147FF",
+                color=resolved_color,
                 badges=safe_badges,
                 voice_style=voice_style,
                 loyalty=1,

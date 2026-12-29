@@ -665,3 +665,43 @@ async def test_local_api_url_allows_live_mode_without_api_key(
         client=client,
     )
     assert engine_demo._should_run_demo() is True
+
+
+async def test_engine_hydrates_cast_metadata_for_compact_messages(tmp_data_dir: Path) -> None:
+    from ai.client import parse_llm_response
+
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    queued: list[list[dict]] = []
+    bus.subscribe("chat.queued", lambda p: queued.append(p["messages"]))
+
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=MagicMock(),
+    )
+
+    resp = parse_llm_response(
+        '{"scene_summary":"Nice parry","hype_delta":8,"messages":[{"user":"dante_btw","text":"CLEAN"},{"user":"fresh_compact","text":"first time here!","opens_thread":true}]}'
+    )
+    await engine.apply_llm_response(resp, retrieved_memories=[])
+
+    assert len(queued) == 1
+    by_user = {m["user"]: m for m in queued[0]}
+    assert by_user["dante_btw"]["tier"] == "regular"
+    assert "founder" in by_user["dante_btw"]["badges"]
+    assert "sub" in by_user["dante_btw"]["badges"]
+    assert by_user["dante_btw"]["color"] == "#FF4500"
+
+    assert by_user["fresh_compact"]["tier"] == "newcomer"
+    assert by_user["fresh_compact"]["badges"] == []
+    assert by_user["fresh_compact"]["color"].startswith("#")
+    assert len(by_user["fresh_compact"]["color"]) == 7
+    assert any(t.user == "fresh_compact" for t in state.pending_threads)
