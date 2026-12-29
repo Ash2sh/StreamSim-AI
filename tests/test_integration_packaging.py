@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -11,7 +12,7 @@ import config
 from core.event_bus import EventBus
 from core.features.challenges import ChallengesFeature
 from core.state import ActiveChallenge, StreamState
-from main import HotkeyDispatcher, parse_args
+from main import HotkeyDispatcher, build_uvicorn_config, parse_args, wait_for_server_ready
 
 
 def test_cli_arg_parsing() -> None:
@@ -99,3 +100,25 @@ def test_static_repo_hygiene() -> None:
             continue
         text = py_file.read_text(encoding="utf-8", errors="ignore")
         assert "pygame.init(" not in text, f"Banned pygame.init( in {py_file}"
+
+
+def test_uvicorn_config_works_when_stdio_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    cfg = build_uvicorn_config(MagicMock(), "127.0.0.1", 8765)
+    assert cfg.log_config is None
+    cfg.configure_logging()
+
+
+def test_wait_for_server_ready_detects_listening_socket() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+
+    assert wait_for_server_ready("127.0.0.1", free_port, timeout=0.2) is False
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        assert wait_for_server_ready("127.0.0.1", port, timeout=1.0) is True

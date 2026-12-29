@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
+import socket
 import sys
 import threading
 import time
@@ -16,7 +18,7 @@ import pystray
 
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer
-from config import AppConfig, load_config, resource_path
+from config import AppConfig, load_config, resource_path, user_data_path
 from core.cast import CastManager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -39,6 +41,45 @@ logger = logging.getLogger("StreamSim-AI")
 
 HOST = "127.0.0.1"
 PORT = 8765
+
+
+def _ensure_stdio() -> None:
+    """Guard against sys.stdout/sys.stderr being None in PyInstaller --windowed mode."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    if getattr(sys, "frozen", False):
+        log_path = user_data_path("streamsim.log")
+        root_logger = logging.getLogger()
+        if not any(isinstance(h, logging.FileHandler) for h in root_logger.handlers):
+            fh = logging.FileHandler(log_path, encoding="utf-8")
+            fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+            root_logger.addHandler(fh)
+
+
+def build_uvicorn_config(app: Any, host: str = HOST, port: int = PORT) -> uvicorn.Config:
+    """Create uvicorn Config safe for --windowed executables (no stdout.isatty())."""
+    return uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        log_config=None,
+        access_log=False,
+    )
+
+
+def wait_for_server_ready(host: str, port: int, timeout: float = 10.0) -> bool:
+    """Poll until the local FastAPI/uvicorn TCP socket is accepting connections."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.2):
+                return True
+        except OSError:
+            time.sleep(0.05)
+    return False
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -124,6 +165,7 @@ def _run_check() -> int:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    _ensure_stdio()
     args = parse_args(argv)
     if args.check:
         return _run_check()
@@ -202,8 +244,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             if cfg.demo_mode:
                 await engine.start()
 
-            uv_cfg = uvicorn.Config(app, host=HOST, port=PORT, log_level="warning")
+            uv_cfg = build_uvicorn_config(app, host=HOST, port=PORT)
             server = uvicorn.Server(uv_cfg)
+            server.install_signal_handlers = lambda: None
             loop_holder["server"] = server
             backend_ready.set()
             await server.serve()
@@ -215,12 +258,17 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         try:
             loop.run_until_complete(_serve())
+        except Exception:
+            logger.exception("Backend server crashed")
         finally:
+            backend_ready.set()
             loop.close()
 
     t_backend = threading.Thread(target=_backend_thread, daemon=True, name="StreamSimBackend")
     t_backend.start()
     backend_ready.wait(timeout=10.0)
+    if not wait_for_server_ready(HOST, PORT, timeout=10.0):
+        logger.error("Backend server did not bind %s:%s within 10s.", HOST, PORT)
 
     dispatcher = HotkeyDispatcher(
         loop=loop_holder["loop"],
