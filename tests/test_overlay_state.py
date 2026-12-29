@@ -11,6 +11,7 @@ from overlay.window import (
     WS_EX_TRANSPARENT,
     OverlayController,
     Win32WindowHelper,
+    disable_dwm_backdrop,
     enable_dpi_awareness,
 )
 
@@ -20,6 +21,16 @@ def test_enable_dpi_awareness_calls_per_monitor_v2() -> None:
     fake_user32.SetProcessDpiAwarenessContext.return_value = 1
     assert enable_dpi_awareness(user32=fake_user32) is True
     fake_user32.SetProcessDpiAwarenessContext.assert_called_once_with(-4)
+
+
+def test_disable_dwm_mica_sets_backdrop_none() -> None:
+    fake_dwmapi = MagicMock()
+    assert disable_dwm_backdrop(1234, dwmapi=fake_dwmapi) is True
+    assert fake_dwmapi.DwmSetWindowAttribute.called
+    args = fake_dwmapi.DwmSetWindowAttribute.call_args[0]
+    assert args[0] == 1234
+    assert args[1] == 38  # DWMWA_SYSTEMBACKDROP_TYPE
+    assert args[3] == 4
 
 
 def test_win32_helper_applies_click_through_recursively() -> None:
@@ -32,9 +43,12 @@ def test_win32_helper_applies_click_through_recursively() -> None:
     )
 
     helper.set_click_through(100, enabled=True)
-    expected = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
-    for hwnd in (100, 101, 102):
-        assert (styles[hwnd] & expected) == expected
+    parent_expected = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+    assert (styles[100] & parent_expected) == parent_expected
+    # Child HWNDs MUST only receive WS_EX_TRANSPARENT (never WS_EX_LAYERED, which turns WebView2 black)
+    for child in (101, 102):
+        assert (styles[child] & WS_EX_TRANSPARENT) == WS_EX_TRANSPARENT
+        assert (styles[child] & WS_EX_LAYERED) == 0
 
     helper.set_click_through(100, enabled=False)
     for hwnd in (100, 101, 102):

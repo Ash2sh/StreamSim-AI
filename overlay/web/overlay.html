@@ -8,37 +8,60 @@
 </head>
 <body>
   <div id="overlay-root" class="overlay-root">
-    <!-- Top Live Stats + Hype Meter -->
-    <header id="live-bar" class="live-bar">
-      <div class="live-pill">
-        <span id="live-dot" class="live-dot"></span>
-        <span id="live-label">OFFLINE</span>
-      </div>
-      <div class="stat-item" title="Viewers">
-        <span class="stat-icon">👁</span>
-        <span id="stat-viewers">128</span>
-      </div>
-      <div class="stat-item" title="Donations">
-        <span class="stat-icon">💎</span>
-        <span id="stat-donos">$0.00</span>
-      </div>
-      <div class="hype-wrap">
-        <span id="hype-label">HYPE 20%</span>
-        <div class="hype-track"><div id="hype-fill" class="hype-fill" style="transform: scaleX(0.2);"></div></div>
-      </div>
-    </header>
+    <!-- Edit Mode Toolbar -->
+    <div id="edit-toolbar" class="edit-toolbar hidden">
+      <span>EDIT MODE — Drag any widget or its bottom-right corner to resize</span>
+      <button type="button" onclick="window.OverlayWidgets.resetLayout()">Reset Layout</button>
+      <button type="button" class="primary" onclick="window.OverlayWidgets.lockEditMode()">Lock &amp; Save (F8)</button>
+    </div>
 
-    <!-- Challenge Bounty Slot -->
-    <section id="challenge-slot" class="challenge-slot hidden"></section>
+    <!-- Live Stats Widget -->
+    <section id="widget-stats" class="hud-widget" data-widget="stats">
+      <div class="widget-handle">Live Stats</div>
+      <header id="live-bar" class="live-bar">
+        <div class="live-pill">
+          <span id="live-dot" class="live-dot"></span>
+          <span id="live-label">OFFLINE</span>
+        </div>
+        <div class="stat-item" title="Viewers">
+          <span class="stat-icon">👁</span>
+          <span id="stat-viewers">128</span>
+        </div>
+        <div class="stat-item" title="Donations">
+          <span class="stat-icon">💎</span>
+          <span id="stat-donos">$0.00</span>
+        </div>
+        <div class="hype-wrap">
+          <span id="hype-label">HYPE 20%</span>
+          <div class="hype-track"><div id="hype-fill" class="hype-fill" style="transform: scaleX(0.2);"></div></div>
+        </div>
+      </header>
+      <div class="resize-handle" data-resize="stats"></div>
+    </section>
 
-    <!-- Donation Alert Slot -->
-    <section id="donation-slot" class="donation-slot hidden"></section>
+    <!-- Challenge Bounty Widget -->
+    <section id="widget-challenge" class="hud-widget" data-widget="challenge">
+      <div class="widget-handle">Challenge</div>
+      <div id="challenge-slot" class="challenge-slot hidden"></div>
+      <div class="edit-placeholder">Challenge Banner Area</div>
+      <div class="resize-handle" data-resize="challenge"></div>
+    </section>
 
-    <!-- Chat Feed (Capped to 40 DOM nodes) -->
-    <main id="chat-feed" class="chat-feed" aria-live="polite"></main>
+    <!-- Donation Alert Widget (Centered by default, 100% transparent) -->
+    <section id="widget-donation" class="hud-widget" data-widget="donation">
+      <div class="widget-handle">Donation Alert</div>
+      <div id="donation-slot" class="donation-slot hidden"></div>
+      <div class="edit-placeholder">Donation Alert Area (Center)</div>
+      <div class="resize-handle" data-resize="donation"></div>
+    </section>
 
-    <!-- Extensible Toast / Mode Banner -->
-    <div id="edit-banner" class="edit-banner hidden">EDIT MODE (F8 to lock click-through)</div>
+    <!-- Chat Feed Widget (Right side by default, 100% transparent, 40-node cap) -->
+    <section id="widget-chat" class="hud-widget" data-widget="chat">
+      <div class="widget-handle">Twitch Chat</div>
+      <main id="chat-feed" class="chat-feed" aria-live="polite"></main>
+      <div class="resize-handle" data-resize="chat"></div>
+    </section>
+
     <div id="toast-slot" class="toast-slot hidden"></div>
   </div>
 

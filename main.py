@@ -209,15 +209,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     pacer = HypePacer(bus=bus, state=state)
     media_queue = MediaQueue(bus=bus, sfx_volume=cfg.sfx_volume, tts_volume=cfg.tts_volume)
-    app = create_app(
-        config=cfg,
-        state=state,
-        cast=cast,
-        memory=memory,
-        registry=registry,
-        bus=bus,
-        engine=engine,
-    )
 
     backend_ready = threading.Event()
     shutdown_event = threading.Event()
@@ -232,6 +223,16 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
 
     overlay_ctrl = OverlayController(config=cfg, on_mode_change=_on_overlay_mode_change)
+    app = create_app(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=memory,
+        registry=registry,
+        bus=bus,
+        engine=engine,
+        overlay_ctrl=overlay_ctrl,
+    )
 
     def _backend_thread() -> None:
         loop = asyncio.new_event_loop()

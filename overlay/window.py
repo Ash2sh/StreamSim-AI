@@ -22,6 +22,9 @@ SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
 SWP_FRAMECHANGED = 0x0020
 
+DWMWA_SYSTEMBACKDROP_TYPE = 38
+DWMSBT_NONE = 1
+
 
 def enable_dpi_awareness(user32: Any = None) -> bool:
     """Enable PER_MONITOR_AWARE_V2 (-4) before creating any GUI window."""
@@ -41,8 +44,52 @@ def enable_dpi_awareness(user32: Any = None) -> bool:
             return False
 
 
+def disable_dwm_backdrop(hwnd: int, dwmapi: Any = None) -> bool:
+    """Disable Windows 11 Mica/Acrylic system backdrop so transparent WebView2 stays clear."""
+    if not hwnd or (sys.platform != "win32" and dwmapi is None):
+        return False
+    try:
+        api = dwmapi if dwmapi is not None else ctypes.windll.dwmapi
+        val = ctypes.c_int(DWMSBT_NONE)
+        api.DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(val), 4)
+        return True
+    except Exception as exc:
+        logger.debug("DwmSetWindowAttribute(DWMSBT_NONE) failed: %s", exc)
+        return False
+
+
+def apply_winforms_transparency(window: Any, hwnd: int) -> None:
+    """Apply WinForms TransparencyKey + chroma BackColor + transparent WebView2 on Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        disable_dwm_backdrop(hwnd)
+        form = getattr(window, "native", None)
+        if form is None:
+            return
+        from System import Action  # type: ignore
+        from System.Drawing import Color  # type: ignore
+        import System.Windows.Forms as WinForms  # type: ignore
+
+        def _apply() -> None:
+            chroma = Color.FromArgb(255, 1, 0, 1)
+            form.SetStyle(WinForms.ControlStyles.SupportsTransparentBackColor, True)
+            form.AllowTransparency = True
+            form.BackColor = chroma
+            form.TransparencyKey = chroma
+            if getattr(form, "browser", None) is not None and getattr(form.browser, "webview", None) is not None:
+                form.browser.webview.DefaultBackgroundColor = Color.Transparent
+
+        if getattr(form, "InvokeRequired", False):
+            form.Invoke(Action(_apply))
+        else:
+            _apply()
+    except Exception as exc:
+        logger.debug("apply_winforms_transparency skipped: %s", exc)
+
+
 class Win32WindowHelper:
-    """Applies recursive Win32 extended styles (click-through / topmost) to WebView2 HWNDs."""
+    """Applies Win32 click-through safely: layered/topmost on parent, WS_EX_TRANSPARENT on children."""
 
     def __init__(
         self,
@@ -92,18 +139,27 @@ class Win32WindowHelper:
     def set_click_through(self, hwnd: int, enabled: bool) -> None:
         if not hwnd:
             return
-        targets = [hwnd, *self._enum_children(hwnd)]
-        base_flags = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW
-        for target in targets:
+        # Top-level parent gets WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW
+        parent_base = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW
+        try:
+            cur = self._get_ex_style(hwnd)
+            if enabled:
+                new_style = cur | parent_base | WS_EX_TRANSPARENT
+            else:
+                new_style = (cur | parent_base) & ~WS_EX_TRANSPARENT
+            self._set_ex_style(hwnd, new_style)
+        except Exception as exc:
+            logger.debug("Failed updating parent HWND %s style: %s", hwnd, exc)
+
+        # Child WebView2 HWNDs MUST ONLY toggle WS_EX_TRANSPARENT (never WS_EX_LAYERED -> black screen)
+        for child in self._enum_children(hwnd):
             try:
-                cur = self._get_ex_style(target)
-                if enabled:
-                    new_style = cur | base_flags | WS_EX_TRANSPARENT
-                else:
-                    new_style = (cur | base_flags) & ~WS_EX_TRANSPARENT
-                self._set_ex_style(target, new_style)
+                cur = self._get_ex_style(child)
+                new_style = (cur | WS_EX_TRANSPARENT) if enabled else (cur & ~WS_EX_TRANSPARENT)
+                self._set_ex_style(child, new_style)
             except Exception as exc:
-                logger.debug("Failed updating HWND %s style: %s", target, exc)
+                logger.debug("Failed updating child HWND %s style: %s", child, exc)
+
         try:
             self._set_topmost(hwnd)
         except Exception as exc:
@@ -114,6 +170,19 @@ def find_hwnd_by_title(title: str) -> int:
     if sys.platform != "win32":
         return 0
     return int(ctypes.windll.user32.FindWindowW(None, title))
+
+
+def _get_monitor_rect(monitor_index: int) -> tuple[int, int, int, int]:
+    try:
+        import mss
+
+        with mss.mss() as sct:
+            mons = sct.monitors
+            idx = monitor_index if 0 < monitor_index < len(mons) else (1 if len(mons) > 1 else 0)
+            m = mons[idx]
+            return int(m["left"]), int(m["top"]), int(m["width"]), int(m["height"])
+    except Exception:
+        return 0, 0, 1920, 1080
 
 
 class OverlayController:
@@ -168,14 +237,17 @@ class OverlayController:
             "opacity": self.config.overlay_geometry.opacity,
         }
 
-    def toggle_edit_mode(self) -> bool:
-        self.edit_mode = not self.edit_mode
+    def set_edit_mode(self, enabled: bool) -> bool:
+        self.edit_mode = bool(enabled)
         if self.hwnd:
             self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
         if not self.edit_mode:
             self._persist_geometry()
         self._notify()
         return self.edit_mode
+
+    def toggle_edit_mode(self) -> bool:
+        return self.set_edit_mode(not self.edit_mode)
 
     def toggle_visible(self) -> bool:
         self.visible = not self.visible
@@ -196,27 +268,38 @@ def create_overlay_window(
     controller: OverlayController,
     title: str = "StreamSim-AI Overlay",
 ) -> Any:
-    """Create the transparent frameless pywebview Edge WebView2 overlay window."""
+    """Create a full-monitor transparent frameless pywebview Edge WebView2 overlay."""
     import webview
 
-    geom = controller.config.overlay_geometry
+    mx, my, mw, mh = _get_monitor_rect(controller.config.monitor_index)
     win = webview.create_window(
         title=title,
         url=url,
-        x=geom.x,
-        y=geom.y,
-        width=geom.width,
-        height=geom.height,
+        x=mx,
+        y=my,
+        width=mw,
+        height=mh,
         frameless=True,
         on_top=True,
         transparent=True,
-        easy_drag=True,
-        resizable=True,
+        easy_drag=False,
+        resizable=False,
+        shadow=False,
     )
 
-    def _on_shown() -> None:
-        hwnd = find_hwnd_by_title(title)
+    def _sync_native() -> None:
+        hwnd = 0
+        native = getattr(win, "native", None)
+        if native is not None and getattr(native, "Handle", None) is not None:
+            try:
+                hwnd = int(native.Handle.ToInt64())
+            except Exception:
+                hwnd = 0
+        if not hwnd:
+            hwnd = find_hwnd_by_title(title)
+        apply_winforms_transparency(win, hwnd)
         controller.attach_window(win, hwnd=hwnd)
 
-    win.events.shown += _on_shown
+    win.events.shown += _sync_native
+    win.events.loaded += _sync_native
     return win

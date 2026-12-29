@@ -114,3 +114,16 @@ def test_ws_message_and_stream_context() -> None:
     msg = WSMessage(type="state_update", payload={"stream_context": ctx.model_dump()})
     assert msg.type == "state_update"
     assert ChallengeAction.PROPOSE.value == "propose"
+
+
+def test_widget_layout_defaults_and_persistence(tmp_data_dir: Path) -> None:
+    cfg = load_config()
+    assert cfg.widget_layout.chat.left_pct >= 70.0
+    assert 30.0 <= cfg.widget_layout.donation.left_pct <= 45.0
+    assert cfg.widget_layout.challenge.width > 0
+    assert cfg.widget_layout.stats.width > 0
+
+    cfg.widget_layout.chat.left_pct = 68.5
+    save_config(cfg)
+    reloaded = load_config()
+    assert reloaded.widget_layout.chat.left_pct == 68.5

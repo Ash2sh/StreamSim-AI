@@ -42,6 +42,32 @@ class OverlayGeometry(BaseModel):
     opacity: float = Field(default=0.95, ge=0.2, le=1.0)
 
 
+class WidgetRect(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    left_pct: float = 0.0
+    top_pct: float = 0.0
+    width: int = 400
+    height: int = 300
+
+
+class WidgetLayout(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    chat: WidgetRect = Field(
+        default_factory=lambda: WidgetRect(left_pct=77.0, top_pct=34.0, width=400, height=540)
+    )
+    donation: WidgetRect = Field(
+        default_factory=lambda: WidgetRect(left_pct=34.0, top_pct=56.0, width=520, height=260)
+    )
+    challenge: WidgetRect = Field(
+        default_factory=lambda: WidgetRect(left_pct=35.0, top_pct=3.0, width=480, height=78)
+    )
+    stats: WidgetRect = Field(
+        default_factory=lambda: WidgetRect(left_pct=77.0, top_pct=29.0, width=400, height=34)
+    )
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -71,8 +97,9 @@ class AppConfig(BaseModel):
     hype_sensitivity: float = Field(default=1.0, ge=0.2, le=2.5)
     headphones_tip_dismissed: bool = False
 
-    # Overlay Window
+    # Overlay Window & Widget Layout
     overlay_geometry: OverlayGeometry = Field(default_factory=OverlayGeometry)
+    widget_layout: WidgetLayout = Field(default_factory=WidgetLayout)
 
 
 def load_config(path: Optional[Path] = None) -> AppConfig:

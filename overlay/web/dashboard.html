@@ -31,6 +31,8 @@
       <h2 style="margin:0;">StreamSim-AI Control Panel</h2>
       <div class="row">
         <span class="pill" id="context-pill">Context: Just Chatting</span>
+        <button class="secondary" onclick="toggleOverlayEdit()">Edit Overlay (F8)</button>
+        <button class="secondary" onclick="resetOverlayLayout()">Reset Layout</button>
         <button class="secondary" onclick="resetContext()">Reset Context</button>
       </div>
     </div>
@@ -194,6 +196,8 @@
     async function startStream() { await saveSettings(); await fetch("/api/stream/start", { method: "POST" }); }
     async function stopStream() { await fetch("/api/stream/stop", { method: "POST" }); }
     async function resetContext() { await fetch("/api/stream/reset-context", { method: "POST" }); }
+    async function toggleOverlayEdit() { await fetch("/api/overlay/edit-mode", { method: "POST" }); }
+    async function resetOverlayLayout() { await fetch("/api/overlay/layout/reset", { method: "POST" }); }
     async function triggerTest(ev) { await fetch(`/api/test/${ev}`, { method: "POST" }); }
 
     function connectWS() {

@@ -104,3 +104,31 @@ def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
     chat_js = (Path(__file__).resolve().parent.parent / "overlay" / "web" / "widgets" / "chat.js").read_text(encoding="utf-8")
     assert "40" in chat_js
     assert "getEmotes" in chat_js
+
+
+def test_overlay_layout_api_and_transparent_css(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    client = TestClient(app)
+
+    r_get = client.get("/api/overlay/layout")
+    assert r_get.status_code == 200
+    layout = r_get.json()
+    for key in ("chat", "donation", "challenge", "stats"):
+        assert key in layout
+
+    r_post = client.post(
+        "/api/overlay/layout",
+        json={"chat": {"left_pct": 72.0, "top_pct": 30.0, "width": 420, "height": 520}},
+    )
+    assert r_post.status_code == 200
+    assert r_post.json()["chat"]["left_pct"] == 72.0
+
+    r_edit = client.post("/api/overlay/edit-mode", json={"edit_mode": True})
+    assert r_edit.status_code == 200
+    assert "edit_mode" in r_edit.json()
+
+    css_text = client.get("/overlay.css").text
+    assert "backdrop-filter" not in css_text.lower()
+    assert "text-shadow" in css_text.lower()
+    assert "resize-handle" in css_text
+    assert "background: transparent" in css_text

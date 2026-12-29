@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from capture.audio import list_microphones
-from config import AppConfig, resource_path, save_config
+from config import AppConfig, WidgetLayout, resource_path, save_config
 from core.cast import CastManager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -51,6 +51,7 @@ def create_app(
     registry: FeatureRegistry,
     bus: EventBus,
     engine: StreamEngine,
+    overlay_ctrl: Any = None,
 ) -> FastAPI:
     app = FastAPI(title="StreamSim-AI", version="1.0.0")
     ws_mgr = ConnectionManager()
@@ -109,6 +110,48 @@ def create_app(
         state.demo_mode = config.demo_mode
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
         return config.model_dump()
+
+    @app.get("/api/overlay/layout")
+    async def get_overlay_layout() -> dict[str, Any]:
+        return config.widget_layout.model_dump()
+
+    @app.post("/api/overlay/layout")
+    async def update_overlay_layout(patch: dict[str, Any]) -> dict[str, Any]:
+        merged = config.widget_layout.model_dump()
+        for key, rect in patch.items():
+            if key in merged and isinstance(rect, dict):
+                merged[key].update(rect)
+        config.widget_layout = WidgetLayout.model_validate(merged)
+        save_config(config)
+        payload = config.widget_layout.model_dump()
+        await bus.publish("ws.broadcast", {"type": "layout_update", "payload": payload})
+        return payload
+
+    @app.post("/api/overlay/layout/reset")
+    async def reset_overlay_layout() -> dict[str, Any]:
+        config.widget_layout = WidgetLayout()
+        save_config(config)
+        payload = config.widget_layout.model_dump()
+        await bus.publish("ws.broadcast", {"type": "layout_update", "payload": payload})
+        return payload
+
+    @app.post("/api/overlay/edit-mode")
+    async def set_overlay_edit_mode(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        if overlay_ctrl is not None:
+            if body and "edit_mode" in body:
+                overlay_ctrl.set_edit_mode(bool(body["edit_mode"]))
+            else:
+                overlay_ctrl.toggle_edit_mode()
+            return overlay_ctrl.mode_payload()
+        edit_val = bool(body.get("edit_mode", True)) if body else True
+        payload = {
+            "edit_mode": edit_val,
+            "visible": True,
+            "scale": config.overlay_geometry.scale,
+            "opacity": config.overlay_geometry.opacity,
+        }
+        await bus.publish("ws.broadcast", {"type": "overlay_mode", "payload": payload})
+        return payload
 
     @app.get("/api/devices")
     async def get_devices() -> dict[str, Any]:
@@ -199,6 +242,9 @@ def create_app(
     async def websocket_endpoint(ws: WebSocket) -> None:
         await ws_mgr.connect(ws)
         await ws.send_json({"type": "state_update", "payload": state.to_ws_payload()})
+        await ws.send_json({"type": "layout_update", "payload": config.widget_layout.model_dump()})
+        if overlay_ctrl is not None:
+            await ws.send_json({"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
         try:
             while True:
                 await ws.receive_text()
