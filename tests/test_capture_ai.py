@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +14,13 @@ from PIL import Image
 from ai.client import LLMClient, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
 from ai.schemas import Archetype, LLMResponse
-from config import PromptOverrides
+from config import AppConfig, PromptOverrides, WidgetLayout
 from ai.stt import SpeechToText
-from capture.audio import AudioCapturer, compute_rms
-from capture.screen import ScreenCapturer
+from capture.audio import AudioCapturer, compute_rms, compute_vad_rms
+from capture.screen import ScreenCapturer, widget_layout_to_rects
 from core.cast import CastManager
+from core.engine import StreamEngine
+from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.state import StreamState
@@ -67,11 +70,16 @@ def test_screen_capturer_reuses_mss_and_skips_identical_frames() -> None:
     cap.close()
 
 
+def _make_tone(freq_hz: float, amp: float = 0.35, n: int = 1600, sr: int = 16000) -> np.ndarray:
+    t = np.arange(n, dtype=np.float32) / float(sr)
+    return (amp * np.sin(2.0 * np.pi * freq_hz * t)).astype(np.float32)
+
+
 def test_audio_rms_and_vad_hangover_plus_15s_cap() -> None:
     silence = np.zeros(1600, dtype=np.float32)
-    speech = np.full(1600, 0.25, dtype=np.float32)
+    speech = _make_tone(440.0, amp=0.35)
     assert compute_rms(silence) == 0.0
-    assert compute_rms(speech) == pytest.approx(0.25, rel=1e-3)
+    assert compute_rms(np.full(1600, 0.25, dtype=np.float32)) == pytest.approx(0.25, rel=1e-3)
 
     emitted: list[np.ndarray] = []
     vad = AudioCapturer(
@@ -83,8 +91,9 @@ def test_audio_rms_and_vad_hangover_plus_15s_cap() -> None:
         on_utterance=emitted.append,
     )
 
-    # Pre-speech silence + speech + hangover silence -> 1 utterance
+    # Pre-speech silence + 3 speech chunks (0.3s) + hangover silence -> 1 utterance
     vad.process_chunk(silence)
+    vad.process_chunk(speech)
     vad.process_chunk(speech)
     vad.process_chunk(speech)
     vad.process_chunk(silence)
@@ -99,6 +108,154 @@ def test_audio_rms_and_vad_hangover_plus_15s_cap() -> None:
         vad.process_chunk(speech)
     assert len(emitted) == 1
     assert len(emitted[0]) <= 15 * 16000 + 1600
+
+
+def test_screen_capturer_fallback_overlay_mask_ignores_diff_and_redacts_jpeg() -> None:
+    f1 = np.full((108, 192, 4), 20, dtype=np.uint8)
+    f1[:, :, 3] = 255
+    f2 = f1.copy()
+    # Change ONLY inside masked overlay region (x >= 120)
+    f2[:, 120:, :3] = 250
+
+    # Change background outside mask (x < 120)
+    f3 = f2.copy()
+    f3[:, :120, :3] = 200
+
+    cap = ScreenCapturer(
+        mss_factory=lambda: _make_fake_mss([f1, f2, f3]),
+        diff_threshold=0.02,
+        overlay_mask_provider=lambda w, h: [(120, 0, w, h)],
+    )
+    b1, skipped1 = cap.capture_if_changed(monitor_index=1)
+    b2, skipped2 = cap.capture_if_changed(monitor_index=1)
+    b3, skipped3 = cap.capture_if_changed(monitor_index=1)
+
+    assert skipped1 is False and b1 is not None
+    assert skipped2 is True and b2 is None
+    assert skipped3 is False and b3 is not None
+
+    img = Image.open(io.BytesIO(b3)).convert("RGB")
+    arr = np.asarray(img)
+    # Scaled x=120/192 * 1024 = 640 -> masked right region should be dark neutral, left bright
+    assert arr[50, 100].mean() > 150
+    assert arr[50, 800].max() < 30
+
+    rects = widget_layout_to_rects(WidgetLayout(), 1920, 1080)
+    assert len(rects) == 4
+    for x1, y1, x2, y2 in rects:
+        assert 0 <= x1 < x2 <= 1920
+        assert 0 <= y1 < y2 <= 1080
+    cap.close()
+
+
+def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_prespeech() -> None:
+    silence = np.zeros(1600, dtype=np.float32)
+    voice = _make_tone(440.0, amp=0.35)
+    rumble = _make_tone(50.0, amp=0.25)  # raw RMS ~0.177, well above 0.02
+
+    assert compute_vad_rms(rumble) < 0.01
+
+    emitted: list[np.ndarray] = []
+    vad = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        vad_threshold=0.02,
+        silence_sec=0.2,
+        min_trigger_chunks=2,
+        min_speech_sec=0.3,
+        highpass_hz=140.0,
+        on_utterance=emitted.append,
+    )
+
+    # 1. Isolated single-chunk spike does not trigger speaking
+    vad.process_chunk(silence)
+    vad.process_chunk(voice)
+    assert vad.is_speaking is False
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    assert emitted == []
+
+    # 2. Very short 2-chunk noise (0.2s < 0.3s min_speech_sec) is discarded
+    vad.process_chunk(voice)
+    vad.process_chunk(voice)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    assert emitted == []
+
+    # 3. Low-frequency 50 Hz rumble is attenuated and does not trigger
+    for _ in range(10):
+        vad.process_chunk(rumble)
+    for _ in range(5):
+        vad.process_chunk(silence)
+    assert emitted == []
+
+    # 4. Real 0.4s speech preserves pre-speech marker chunks intact
+    marker1 = _make_tone(440.0, amp=0.005)
+    marker2 = _make_tone(440.0, amp=0.006)
+    vad2 = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        vad_threshold=0.02,
+        silence_sec=0.2,
+        pre_speech_chunks=4,
+        on_utterance=emitted.append,
+    )
+    vad2.process_chunk(marker1)
+    vad2.process_chunk(marker2)
+    for _ in range(4):
+        vad2.process_chunk(voice)
+    for _ in range(3):
+        vad2.process_chunk(silence)
+    assert len(emitted) == 1
+    assert np.allclose(emitted[0][:1600], marker1, atol=1e-5)
+    assert np.allclose(emitted[0][1600:3200], marker2, atol=1e-5)
+
+
+def test_vad_silence_sec_hot_reload_via_property_and_engine(tmp_data_dir: Path) -> None:
+    silence = np.zeros(1600, dtype=np.float32)
+    voice = _make_tone(440.0, amp=0.35)
+    emitted: list[np.ndarray] = []
+
+    vad = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        vad_threshold=0.02,
+        silence_sec=0.8,
+        on_utterance=emitted.append,
+    )
+    cfg = AppConfig(vad_threshold=0.02, vad_silence_sec=0.2)
+    engine = StreamEngine(
+        config=cfg,
+        state=StreamState(),
+        cast=CastManager(),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=EventBus(),
+        audio=vad,
+    )
+
+    # Hot-reload to 0.2s hangover
+    engine.apply_config(cfg)
+    for _ in range(4):
+        vad.process_chunk(voice)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    assert len(emitted) == 1
+
+    # Hot-reload to 0.5s hangover
+    cfg2 = AppConfig(vad_threshold=0.02, vad_silence_sec=0.5)
+    engine.apply_config(cfg2)
+    for _ in range(4):
+        vad.process_chunk(voice)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    assert len(emitted) == 1  # Still waiting for 0.5s
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    assert len(emitted) == 2
 
 
 def test_prompts_static_system_and_dynamic_user_context(tmp_data_dir: Path) -> None:

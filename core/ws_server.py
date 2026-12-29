@@ -152,6 +152,8 @@ def create_app(
         if hotkey_dispatcher is not None and hasattr(hotkey_dispatcher, "set_hotkeys"):
             hotkey_dispatcher.set_hotkeys(config.hotkeys)
         if overlay_ctrl is not None:
+            if hasattr(overlay_ctrl, "set_exclude_from_capture"):
+                overlay_ctrl.set_exclude_from_capture(config.exclude_overlay_from_capture)
             if config.monitor_index != prev_monitor and hasattr(overlay_ctrl, "move_to_monitor"):
                 overlay_ctrl.move_to_monitor(config.monitor_index)
             await bus.publish("ws.broadcast", {"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})

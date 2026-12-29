@@ -17,7 +17,7 @@ from pynput import keyboard
 import pystray
 
 from capture.audio import AudioCapturer
-from capture.screen import ScreenCapturer
+from capture.screen import ScreenCapturer, widget_layout_to_rects
 from config import AppConfig, HotkeyConfig, load_config, resource_path, user_data_path
 from core.cast import CastManager
 from core.engine import StreamEngine
@@ -327,6 +327,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
 
     overlay_ctrl = OverlayController(config=cfg, on_mode_change=_on_overlay_mode_change)
+
+    def _overlay_mask_provider(w: int, h: int) -> list[tuple[int, int, int, int]]:
+        if (
+            args.no_overlay
+            or not cfg.exclude_overlay_from_capture
+            or not overlay_ctrl.visible
+            or overlay_ctrl.capture_excluded_active
+        ):
+            return []
+        return widget_layout_to_rects(cfg.widget_layout, w, h)
+
+    screen.overlay_mask_provider = _overlay_mask_provider
     dispatcher_holder: dict[str, Any] = {"dispatcher": None}
 
     def _backend_thread() -> None:

@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 
 from config import AppConfig, OverlayGeometry, load_config
 from overlay.window import (
+    WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE,
     WS_EX_LAYERED,
     WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST,
@@ -115,3 +117,50 @@ def test_overlay_controller_switches_transparency_key_in_edit_mode(tmp_data_dir:
     ctrl.set_edit_mode(True)
     ctrl.set_edit_mode(False)
     assert calls == [("hook", True), ("hook", False)]
+
+
+def test_win32_helper_set_exclude_from_capture_uses_wda_constants() -> None:
+    calls: list[tuple[int, int]] = []
+
+    def fake_set_affinity(hwnd: int, affinity: int) -> bool:
+        calls.append((hwnd, affinity))
+        return True
+
+    helper = Win32WindowHelper(set_display_affinity=fake_set_affinity)
+    assert helper.set_exclude_from_capture(0, True) is False
+    assert calls == []
+
+    assert helper.set_exclude_from_capture(1234, True) is True
+    assert helper.set_exclude_from_capture(1234, False) is True
+    assert calls == [(1234, WDA_EXCLUDEFROMCAPTURE), (1234, WDA_NONE)]
+
+
+def test_overlay_controller_applies_and_reapplies_capture_exclusion(tmp_data_dir: Path) -> None:
+    cfg = AppConfig()
+    assert cfg.exclude_overlay_from_capture is True
+
+    win32 = MagicMock()
+    win32.set_exclude_from_capture.return_value = True
+    ctrl = OverlayController(
+        config=cfg,
+        win32=win32,
+        edit_transparency_hook=lambda _w, _h, _e: None,
+    )
+    win = MagicMock()
+    win.native = None
+    ctrl.attach_window(win, hwnd=888)
+
+    win32.set_exclude_from_capture.assert_called_with(888, True)
+    assert ctrl.capture_excluded_active is True
+
+    ctrl.set_edit_mode(True)
+    win32.set_exclude_from_capture.assert_called_with(888, True)
+    assert ctrl.capture_excluded_active is True
+
+    ctrl.set_edit_mode(False)
+    win32.set_exclude_from_capture.assert_called_with(888, True)
+    assert ctrl.capture_excluded_active is True
+
+    ctrl.set_exclude_from_capture(False)
+    win32.set_exclude_from_capture.assert_called_with(888, False)
+    assert ctrl.capture_excluded_active is False

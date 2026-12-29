@@ -263,6 +263,7 @@
           <div><label>External STT API Key</label><input id="stt_api_key" type="password" placeholder="blank = AI Key" /></div>
           <div><label>External STT Model</label><input id="stt_model" placeholder="whisper-1" /></div>
           <div><label>VAD Sensitivity (<span id="lbl-vad">0.015</span>)</label><input id="vad_threshold" type="range" min="0.002" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
+          <div><label>VAD Silence Hangover (<span id="lbl-vad-sil">0.8s</span>)</label><input id="vad_silence_sec" type="range" min="0.2" max="3.0" step="0.1" oninput="updateRangeLabels()" /></div>
         </div>
       </div>
 
@@ -307,6 +308,12 @@
         <div class="grid2">
           <div><label>Monitor</label><select id="monitor_index"></select></div>
           <div><label>Frame-Diff Threshold (<span id="lbl-diff">0.018</span>)</label><input id="frame_diff_threshold" type="range" min="0.005" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
+          <div style="grid-column:1/-1;display:flex;align-items:center;">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+              <input type="checkbox" id="exclude_overlay_from_capture" style="width:auto;" />
+              Exclude Overlay Window from Screen Capture (Prevents LLM self-feedback)
+            </label>
+          </div>
           <div><label>Chat Chaos (<span id="lbl-chaos">60%</span>)</label><input id="chat_chaos" type="range" min="0.1" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
           <div><label>Hype Sensitivity (<span id="lbl-hype">1.0x</span>)</label><input id="hype_sensitivity" type="range" min="0.2" max="2.5" step="0.1" oninput="updateRangeLabels()" /></div>
           <div>
@@ -477,6 +484,7 @@
       document.getElementById("lbl-hype").textContent = Number(document.getElementById("hype_sensitivity").value).toFixed(1) + "x";
       document.getElementById("lbl-temp").textContent = Number(document.getElementById("llm_temperature").value).toFixed(2);
       document.getElementById("lbl-vad").textContent = Number(document.getElementById("vad_threshold").value).toFixed(3);
+      document.getElementById("lbl-vad-sil").textContent = Number(document.getElementById("vad_silence_sec").value).toFixed(1) + "s";
       document.getElementById("lbl-diff").textContent = Number(document.getElementById("frame_diff_threshold").value).toFixed(3);
     }
 
@@ -543,6 +551,7 @@
       document.getElementById("stt_api_key").value = cfg.stt_api_key || "";
       document.getElementById("stt_model").value = cfg.stt_model || "whisper-1";
       document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.015;
+      document.getElementById("vad_silence_sec").value = cfg.vad_silence_sec ?? 0.8;
 
       document.getElementById("tts_enabled").checked = cfg.tts_enabled !== false;
       document.getElementById("sfx_enabled").checked = cfg.sfx_enabled !== false;
@@ -554,6 +563,7 @@
       document.getElementById("tts_volume").value = cfg.tts_volume ?? 0.85;
 
       document.getElementById("frame_diff_threshold").value = cfg.frame_diff_threshold ?? 0.018;
+      document.getElementById("exclude_overlay_from_capture").checked = cfg.exclude_overlay_from_capture !== false;
       document.getElementById("chat_chaos").value = cfg.chat_chaos ?? 0.6;
       document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity ?? 1.0;
       document.getElementById("chat_language").value = cfg.chat_language || "en";
@@ -746,6 +756,7 @@
         stt_api_key: document.getElementById("stt_api_key").value,
         stt_model: document.getElementById("stt_model").value.trim() || "whisper-1",
         vad_threshold: Number(document.getElementById("vad_threshold").value),
+        vad_silence_sec: Number(document.getElementById("vad_silence_sec").value),
         tts_enabled: document.getElementById("tts_enabled").checked,
         sfx_enabled: document.getElementById("sfx_enabled").checked,
         tts_voice: document.getElementById("tts_voice").value,
@@ -757,6 +768,7 @@
         demo_mode: document.getElementById("demo_mode").checked,
         monitor_index: Number(document.getElementById("monitor_index").value || 1),
         mic_device: micVal === "" ? null : Number(micVal),
+        exclude_overlay_from_capture: document.getElementById("exclude_overlay_from_capture").checked,
         frame_diff_threshold: Number(document.getElementById("frame_diff_threshold").value),
         chat_chaos: Number(document.getElementById("chat_chaos").value),
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),

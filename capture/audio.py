@@ -10,11 +10,49 @@ import sounddevice as sd
 logger = logging.getLogger(__name__)
 
 
+_VAD_WEIGHT_CACHE: dict[tuple[int, int, float], tuple[np.ndarray, np.ndarray]] = {}
+
+
 def compute_rms(chunk: np.ndarray) -> float:
     """Vectorized float32 RMS energy."""
     if chunk.size == 0:
         return 0.0
     return float(np.sqrt(np.mean(chunk * chunk, dtype=np.float32)))
+
+
+def compute_vad_rms(chunk: np.ndarray, sample_rate: int = 16000, highpass_hz: float = 140.0) -> float:
+    """Pure-NumPy high-pass weighted RMS energy to reject DC offset and low-frequency rumble."""
+    n = chunk.size
+    if n == 0:
+        return 0.0
+    if highpass_hz <= 0.0 or n < 16:
+        return compute_rms(chunk)
+
+    key = (n, sample_rate, highpass_hz)
+    cached = _VAD_WEIGHT_CACHE.get(key)
+    if cached is None:
+        win = np.hanning(n).astype(np.float32)
+        win_norm = float(np.sqrt(np.mean(win * win))) or 1.0
+        win = win / win_norm
+        freqs = np.fft.rfftfreq(n, d=1.0 / float(sample_rate))
+        h2 = np.zeros_like(freqs, dtype=np.float64)
+        nonzero = freqs > 0.0
+        h2[nonzero] = 1.0 / (1.0 + (highpass_hz / freqs[nonzero]) ** 8)
+        # Parseval scaling for one-sided rfft power
+        scale = np.full(freqs.shape, 2.0, dtype=np.float64)
+        scale[0] = 1.0
+        if n % 2 == 0:
+            scale[-1] = 1.0
+        weights = (h2 * scale) / float(n * n)
+        cached = (win, weights.astype(np.float32))
+        if len(_VAD_WEIGHT_CACHE) > 8:
+            _VAD_WEIGHT_CACHE.clear()
+        _VAD_WEIGHT_CACHE[key] = cached
+
+    win, weights = cached
+    spec = np.fft.rfft(chunk * win)
+    power = float(np.sum((spec.real * spec.real + spec.imag * spec.imag) * weights))
+    return float(np.sqrt(max(0.0, power)))
 
 
 def list_microphones() -> list[dict[str, Any]]:
@@ -29,7 +67,7 @@ def list_microphones() -> list[dict[str, Any]]:
 
 
 class AudioCapturer:
-    """Ring-buffered RMS VAD audio capturer (never auto-muted during TTS)."""
+    """Ring-buffered, high-pass hardened RMS VAD audio capturer (never auto-muted during TTS)."""
 
     def __init__(
         self,
@@ -39,39 +77,78 @@ class AudioCapturer:
         silence_sec: float = 0.8,
         max_utterance_sec: float = 15.0,
         pre_speech_chunks: int = 4,
+        min_trigger_chunks: int = 2,
+        min_speech_sec: float = 0.3,
+        highpass_hz: float = 140.0,
         device: Optional[int] = None,
         on_utterance: Optional[Callable[[np.ndarray], Any]] = None,
     ) -> None:
         self.sample_rate = sample_rate
         self.chunk_samples = chunk_samples
         self.vad_threshold = vad_threshold
-        self.silence_sec = silence_sec
-        self.max_utterance_sec = max_utterance_sec
+        self.min_trigger_chunks = max(1, int(min_trigger_chunks))
+        self.highpass_hz = float(highpass_hz)
         self.device = device
         self.on_utterance = on_utterance
         self.muted: bool = False
         self.last_rms: float = 0.0
         self.is_speaking: bool = False
 
+        self._silence_sec: float = float(silence_sec)
+        self._max_utterance_sec: float = float(max_utterance_sec)
+        self._min_speech_sec: float = float(min_speech_sec)
+        self._max_samples: int = int(self.sample_rate * self._max_utterance_sec)
+        self._hangover_samples: int = int(self.sample_rate * self._silence_sec)
+        self._min_speech_samples: int = int(self.sample_rate * self._min_speech_sec)
+
         self._pre_buffer: deque[np.ndarray] = deque(maxlen=max(1, pre_speech_chunks))
+        self._onset_chunks: list[np.ndarray] = []
         self._active_chunks: list[np.ndarray] = []
         self._active_samples: int = 0
+        self._voiced_samples: int = 0
         self._silence_samples: int = 0
         self._speaking: bool = False
         self._stream: Optional[sd.InputStream] = None
 
-        self._max_samples = int(self.sample_rate * self.max_utterance_sec)
-        self._hangover_samples = int(self.sample_rate * self.silence_sec)
+    @property
+    def silence_sec(self) -> float:
+        return self._silence_sec
+
+    @silence_sec.setter
+    def silence_sec(self, value: float) -> None:
+        self._silence_sec = max(0.05, float(value))
+        self._hangover_samples = int(self.sample_rate * self._silence_sec)
+
+    @property
+    def max_utterance_sec(self) -> float:
+        return self._max_utterance_sec
+
+    @max_utterance_sec.setter
+    def max_utterance_sec(self, value: float) -> None:
+        self._max_utterance_sec = max(0.5, float(value))
+        self._max_samples = int(self.sample_rate * self._max_utterance_sec)
+
+    @property
+    def min_speech_sec(self) -> float:
+        return self._min_speech_sec
+
+    @min_speech_sec.setter
+    def min_speech_sec(self, value: float) -> None:
+        self._min_speech_sec = max(0.0, float(value))
+        self._min_speech_samples = int(self.sample_rate * self._min_speech_sec)
 
     def _emit_utterance(self) -> None:
         if not self._active_chunks:
             return
-        audio = np.concatenate(self._active_chunks).astype(np.float32, copy=False)
+        voiced_ok = self._voiced_samples >= self._min_speech_samples
+        audio = np.concatenate(self._active_chunks).astype(np.float32, copy=False) if voiced_ok else None
         self._active_chunks.clear()
         self._active_samples = 0
+        self._voiced_samples = 0
         self._silence_samples = 0
         self._speaking = False
-        if self.on_utterance is not None and audio.size > 0:
+        self.is_speaking = False
+        if voiced_ok and audio is not None and self.on_utterance is not None and audio.size > 0:
             self.on_utterance(audio)
 
     def process_chunk(self, chunk: np.ndarray) -> None:
@@ -80,28 +157,39 @@ class AudioCapturer:
             self.is_speaking = False
             return
         mono = np.asarray(chunk, dtype=np.float32).reshape(-1)
-        rms = compute_rms(mono)
+        rms = compute_vad_rms(mono, sample_rate=self.sample_rate, highpass_hz=self.highpass_hz)
         self.last_rms = rms
-        self.is_speaking = self._speaking or (rms >= self.vad_threshold)
 
         if not self._speaking:
             if rms >= self.vad_threshold:
-                self._speaking = True
-                self._active_chunks.extend(self._pre_buffer)
-                self._active_samples = sum(c.size for c in self._active_chunks)
-                self._pre_buffer.clear()
-                self._active_chunks.append(mono.copy())
-                self._active_samples += mono.size
-                self._silence_samples = 0
+                self._onset_chunks.append(mono.copy())
+                if len(self._onset_chunks) >= self.min_trigger_chunks:
+                    self._speaking = True
+                    self.is_speaking = True
+                    self._active_chunks.extend(self._pre_buffer)
+                    self._pre_buffer.clear()
+                    self._active_chunks.extend(self._onset_chunks)
+                    self._voiced_samples = sum(c.size for c in self._onset_chunks)
+                    self._onset_chunks.clear()
+                    self._active_samples = sum(c.size for c in self._active_chunks)
+                    self._silence_samples = 0
+                else:
+                    self.is_speaking = False
             else:
+                if self._onset_chunks:
+                    self._pre_buffer.extend(self._onset_chunks)
+                    self._onset_chunks.clear()
                 self._pre_buffer.append(mono.copy())
+                self.is_speaking = False
             return
 
+        self.is_speaking = True
         self._active_chunks.append(mono.copy())
         self._active_samples += mono.size
 
         if rms >= self.vad_threshold:
             self._silence_samples = 0
+            self._voiced_samples += mono.size
         else:
             self._silence_samples += mono.size
 

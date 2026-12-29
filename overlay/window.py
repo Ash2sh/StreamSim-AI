@@ -25,6 +25,9 @@ SWP_NOACTIVATE = 0x0010
 DWMWA_SYSTEMBACKDROP_TYPE = 38
 DWMSBT_NONE = 1
 
+WDA_NONE = 0x00000000
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+
 
 def enable_dpi_awareness(user32: Any = None) -> bool:
     """Enable PER_MONITOR_AWARE_V2 (-4) before creating any GUI window."""
@@ -105,11 +108,13 @@ class Win32WindowHelper:
         set_ex_style: Optional[Callable[[int, int], Any]] = None,
         enum_children: Optional[Callable[[int], list[int]]] = None,
         set_topmost: Optional[Callable[[int], Any]] = None,
+        set_display_affinity: Optional[Callable[[int, int], bool]] = None,
     ) -> None:
         self._get_ex_style = get_ex_style or self._win32_get_ex_style
         self._set_ex_style = set_ex_style or self._win32_set_ex_style
         self._enum_children = enum_children or self._win32_enum_children
         self._set_topmost = set_topmost or self._win32_set_topmost
+        self._set_display_affinity = set_display_affinity or self._win32_set_display_affinity
 
     @staticmethod
     def _win32_get_ex_style(hwnd: int) -> int:
@@ -164,6 +169,27 @@ class Win32WindowHelper:
         except Exception as exc:
             logger.debug("Failed SetWindowPos on HWND %s: %s", hwnd, exc)
 
+    @staticmethod
+    def _win32_set_display_affinity(hwnd: int, affinity: int) -> bool:
+        if sys.platform != "win32":
+            return False
+        user32 = ctypes.windll.user32
+        fn = user32.SetWindowDisplayAffinity
+        fn.argtypes = [wintypes.HWND, wintypes.DWORD]
+        fn.restype = wintypes.BOOL
+        return bool(fn(hwnd, affinity))
+
+    def set_exclude_from_capture(self, hwnd: int, exclude: bool) -> bool:
+        """Exclude or include window HWND from Windows screen capture (WDA_EXCLUDEFROMCAPTURE)."""
+        if not hwnd:
+            return False
+        affinity = WDA_EXCLUDEFROMCAPTURE if exclude else WDA_NONE
+        try:
+            return bool(self._set_display_affinity(hwnd, affinity))
+        except Exception as exc:
+            logger.debug("SetWindowDisplayAffinity(%s, %#x) failed: %s", hwnd, affinity, exc)
+            return False
+
 
 def find_hwnd_by_title(title: str) -> int:
     if sys.platform != "win32":
@@ -202,12 +228,41 @@ class OverlayController:
         self.hwnd: int = 0
         self.edit_mode: bool = False
         self.visible: bool = True
+        self.exclude_from_capture: bool = bool(config.exclude_overlay_from_capture)
+        self.capture_excluded_active: bool = False
+
+    def _run_on_ui_thread(self, fn: Callable[[], None]) -> None:
+        native = getattr(self.window, "native", None) if self.window is not None else None
+        if native is not None and getattr(native, "InvokeRequired", False) is True:
+            try:
+                from System import Action  # type: ignore
+
+                native.Invoke(Action(fn))
+                return
+            except Exception:
+                pass
+        fn()
+
+    def set_exclude_from_capture(self, enabled: bool) -> bool:
+        self.exclude_from_capture = bool(enabled)
+        if not self.hwnd:
+            self.capture_excluded_active = False
+            return False
+        result = {"ok": False}
+
+        def _apply() -> None:
+            result["ok"] = bool(self.win32.set_exclude_from_capture(self.hwnd, self.exclude_from_capture))
+
+        self._run_on_ui_thread(_apply)
+        self.capture_excluded_active = bool(self.exclude_from_capture and result["ok"])
+        return self.capture_excluded_active
 
     def attach_window(self, window: Any, hwnd: int = 0) -> None:
         self.window = window
         self.hwnd = hwnd
         if self.hwnd:
             self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
+            self.set_exclude_from_capture(self.exclude_from_capture)
 
     def _persist_geometry(self) -> None:
         if self.window is None:
@@ -236,6 +291,7 @@ class OverlayController:
             "visible": self.visible,
             "scale": self.config.overlay_geometry.scale,
             "opacity": self.config.overlay_geometry.opacity,
+            "exclude_from_capture": self.exclude_from_capture,
             "hotkeys": self.config.hotkeys.model_dump(),
         }
 
@@ -258,6 +314,8 @@ class OverlayController:
         def _apply_native() -> None:
             if self.hwnd:
                 self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
+                ok = bool(self.win32.set_exclude_from_capture(self.hwnd, self.exclude_from_capture))
+                self.capture_excluded_active = bool(self.exclude_from_capture and ok)
             native = getattr(self.window, "native", None) if self.window is not None else None
             if native is not None:
                 try:
@@ -268,16 +326,7 @@ class OverlayController:
                 except Exception:
                     pass
 
-        native = getattr(self.window, "native", None) if self.window is not None else None
-        if native is not None and getattr(native, "InvokeRequired", False):
-            try:
-                from System import Action  # type: ignore
-
-                native.Invoke(Action(_apply_native))
-            except Exception:
-                _apply_native()
-        else:
-            _apply_native()
+        self._run_on_ui_thread(_apply_native)
 
         if not self.edit_mode:
             self._persist_geometry()

@@ -98,6 +98,7 @@ class StreamEngine:
         self.state.demo_mode = cfg.demo_mode
         if self.screen is not None:
             self.screen.diff_threshold = cfg.frame_diff_threshold
+            self.screen.reset_diff_cache()
         if self.audio is not None:
             self.audio.vad_threshold = cfg.vad_threshold
             self.audio.silence_sec = cfg.vad_silence_sec

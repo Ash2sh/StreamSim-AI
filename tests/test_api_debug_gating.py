@@ -246,3 +246,41 @@ def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Pat
     ws_src = (Path(__file__).resolve().parent.parent / "core" / "ws_server.py").read_text(encoding="utf-8")
     assert "dante_btw" in ws_src
     assert "GigaWhale42" not in ws_src
+
+
+def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_data_dir: Path) -> None:
+    cfg = AppConfig(debug_mode=False)
+    assert cfg.exclude_overlay_from_capture is True
+
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    pacer = HypePacer(bus=bus, state=state)
+    overlay_ctrl = MagicMock()
+    overlay_ctrl.mode_payload.return_value = {"edit_mode": False, "visible": True, "scale": 1.0, "opacity": 0.95}
+    engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=MagicMock())
+    app = create_app(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        engine=engine,
+        overlay_ctrl=overlay_ctrl,
+        pacer=pacer,
+        media_queue=MagicMock(),
+    )
+    c = TestClient(app)
+
+    r = c.post("/api/config", json={"exclude_overlay_from_capture": False, "vad_silence_sec": 0.4})
+    assert r.status_code == 200
+    assert r.json()["exclude_overlay_from_capture"] is False
+    assert r.json()["vad_silence_sec"] == 0.4
+    overlay_ctrl.set_exclude_from_capture.assert_called_with(False)
+
+    dash = c.get("/dashboard").text
+    assert "exclude_overlay_from_capture" in dash
+    assert "vad_silence_sec" in dash
