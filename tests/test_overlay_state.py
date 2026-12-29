@@ -33,8 +33,9 @@ def test_disable_dwm_mica_sets_backdrop_none() -> None:
     assert args[3] == 4
 
 
-def test_win32_helper_applies_click_through_recursively() -> None:
-    styles: dict[int, int] = {100: 0, 101: 0, 102: 0}
+def test_win32_helper_click_through_preserves_child_d3d_styles() -> None:
+    # Child 102 simulates Chromium's Intermediate D3D Window with native 0x00280024 (includes WS_EX_TRANSPARENT)
+    styles: dict[int, int] = {100: 0, 101: 0x00200020, 102: 0x00280024}
     helper = Win32WindowHelper(
         get_ex_style=lambda hwnd: styles[hwnd],
         set_ex_style=lambda hwnd, val: styles.__setitem__(hwnd, val),
@@ -45,14 +46,14 @@ def test_win32_helper_applies_click_through_recursively() -> None:
     helper.set_click_through(100, enabled=True)
     parent_expected = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
     assert (styles[100] & parent_expected) == parent_expected
-    # Child HWNDs MUST only receive WS_EX_TRANSPARENT (never WS_EX_LAYERED, which turns WebView2 black)
-    for child in (101, 102):
-        assert (styles[child] & WS_EX_TRANSPARENT) == WS_EX_TRANSPARENT
-        assert (styles[child] & WS_EX_LAYERED) == 0
+    # Child HWNDs MUST remain completely untouched so Chromium DirectComposition never blanks
+    assert styles[101] == 0x00200020
+    assert styles[102] == 0x00280024
 
     helper.set_click_through(100, enabled=False)
-    for hwnd in (100, 101, 102):
-        assert (styles[hwnd] & WS_EX_TRANSPARENT) == 0
+    assert (styles[100] & WS_EX_TRANSPARENT) == 0
+    assert styles[101] == 0x00200020
+    assert styles[102] == 0x00280024
 
 
 def test_overlay_controller_edit_mode_and_geometry_persistence(tmp_data_dir: Path) -> None:

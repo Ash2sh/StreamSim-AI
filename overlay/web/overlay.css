@@ -22,7 +22,7 @@ html, body {
 }
 
 .overlay-root.edit-mode {
-  background: rgba(12, 12, 18, 0.22);
+  background: rgba(30, 22, 54, 0.32);
   pointer-events: auto;
 }
 

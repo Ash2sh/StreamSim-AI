@@ -86,6 +86,27 @@ async def test_hotkey_dispatcher_f7_to_f11() -> None:
     assert state.active_challenge is None
 
 
+async def test_hotkey_dispatcher_debounces_rapid_f8_presses() -> None:
+    loop = asyncio.get_running_loop()
+    bus = EventBus()
+    state = StreamState()
+    overlay_ctrl = MagicMock()
+    dispatcher = HotkeyDispatcher(
+        loop=loop,
+        bus=bus,
+        state=state,
+        challenges=ChallengesFeature(),
+        overlay_ctrl=overlay_ctrl,
+        debounce_sec=0.35,
+    )
+    from pynput.keyboard import Key
+
+    dispatcher.on_key_press(Key.f8)
+    dispatcher.on_key_press(Key.f8)
+    dispatcher.on_key_press(Key.f8)
+    assert overlay_ctrl.toggle_edit_mode.call_count == 1
+
+
 def test_static_repo_hygiene() -> None:
     root = Path(__file__).resolve().parent.parent
     css = (root / "overlay" / "web" / "overlay.css").read_text(encoding="utf-8").lower()

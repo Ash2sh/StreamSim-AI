@@ -181,7 +181,6 @@ window.OverlayWidgets = (() => {
     const toolbar = document.getElementById("edit-toolbar");
     if (root) {
       root.classList.toggle("edit-mode", Boolean(p.edit_mode));
-      root.style.opacity = String(Number(p.opacity ?? 0.95));
     }
     if (toolbar) {
       toolbar.classList.toggle("hidden", !p.edit_mode);

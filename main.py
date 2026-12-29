@@ -92,7 +92,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 
 
 class HotkeyDispatcher:
-    """Routes global F7-F11 hotkeys safely across threads."""
+    """Routes global F7-F11 hotkeys safely across threads with key-repeat debounce."""
 
     def __init__(
         self,
@@ -102,6 +102,7 @@ class HotkeyDispatcher:
         challenges: ChallengesFeature,
         overlay_ctrl: OverlayController,
         audio: Optional[AudioCapturer] = None,
+        debounce_sec: float = 0.35,
     ) -> None:
         self.loop = loop
         self.bus = bus
@@ -109,14 +110,27 @@ class HotkeyDispatcher:
         self.challenges = challenges
         self.overlay_ctrl = overlay_ctrl
         self.audio = audio
+        self.debounce_sec = debounce_sec
+        self._last_press: dict[Any, float] = {}
 
     def _schedule(self, coro: Any) -> None:
         if self.loop.is_closed():
             return
         asyncio.run_coroutine_threadsafe(coro, self.loop)
 
+    def _is_debounced(self, key: Any) -> bool:
+        now = time.monotonic()
+        last = self._last_press.get(key, 0.0)
+        if (now - last) < self.debounce_sec:
+            return True
+        self._last_press[key] = now
+        return False
+
     def on_key_press(self, key: Any) -> None:
         try:
+            if key in (keyboard.Key.f7, keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f10, keyboard.Key.f11):
+                if self._is_debounced(key):
+                    return
             if key == keyboard.Key.f7:
                 self.state.mic_muted = not self.state.mic_muted
                 if self.audio is not None:

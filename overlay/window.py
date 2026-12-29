@@ -15,12 +15,12 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
 
 HWND_TOPMOST = -1
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
-SWP_FRAMECHANGED = 0x0020
 
 DWMWA_SYSTEMBACKDROP_TYPE = 38
 DWMSBT_NONE = 1
@@ -120,7 +120,7 @@ class Win32WindowHelper:
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )
 
     @staticmethod
@@ -139,10 +139,10 @@ class Win32WindowHelper:
     def set_click_through(self, hwnd: int, enabled: bool) -> None:
         if not hwnd:
             return
-        # Top-level parent gets WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW
+        # Toggle WS_EX_TRANSPARENT ONLY on top-level HWND; never touch Chromium child D3D HWNDs.
         parent_base = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW
         try:
-            cur = self._get_ex_style(hwnd)
+            cur = self._get_ex_style(hwnd) & ~WS_EX_APPWINDOW
             if enabled:
                 new_style = cur | parent_base | WS_EX_TRANSPARENT
             else:
@@ -150,15 +150,6 @@ class Win32WindowHelper:
             self._set_ex_style(hwnd, new_style)
         except Exception as exc:
             logger.debug("Failed updating parent HWND %s style: %s", hwnd, exc)
-
-        # Child WebView2 HWNDs MUST ONLY toggle WS_EX_TRANSPARENT (never WS_EX_LAYERED -> black screen)
-        for child in self._enum_children(hwnd):
-            try:
-                cur = self._get_ex_style(child)
-                new_style = (cur | WS_EX_TRANSPARENT) if enabled else (cur & ~WS_EX_TRANSPARENT)
-                self._set_ex_style(child, new_style)
-            except Exception as exc:
-                logger.debug("Failed updating child HWND %s style: %s", child, exc)
 
         try:
             self._set_topmost(hwnd)
@@ -239,8 +230,31 @@ class OverlayController:
 
     def set_edit_mode(self, enabled: bool) -> bool:
         self.edit_mode = bool(enabled)
-        if self.hwnd:
-            self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
+
+        def _apply_native() -> None:
+            if self.hwnd:
+                self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
+            native = getattr(self.window, "native", None) if self.window is not None else None
+            if native is not None:
+                try:
+                    native.Visible = self.visible
+                    native.TopMost = True
+                    if self.edit_mode:
+                        native.Activate()
+                except Exception:
+                    pass
+
+        native = getattr(self.window, "native", None) if self.window is not None else None
+        if native is not None and getattr(native, "InvokeRequired", False):
+            try:
+                from System import Action  # type: ignore
+
+                native.Invoke(Action(_apply_native))
+            except Exception:
+                _apply_native()
+        else:
+            _apply_native()
+
         if not self.edit_mode:
             self._persist_geometry()
         self._notify()
