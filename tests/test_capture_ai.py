@@ -435,8 +435,17 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
     sys_p = build_system_prompt(reg, emotes=["KEKW"])
     assert "single" in sys_p.lower() or "compact" in sys_p.lower()
     assert "OUTPUT FORMAT: Respond with STRICT valid JSON" in sys_p
+    assert "SINGLE compact line" in sys_p
     assert "VISUAL GROUNDING" in sys_p
-    assert "button labels" in sys_p or "HUD values" in sys_p
+    assert "1-2 short sentences" not in sys_p
+    assert "1-sentence" not in sys_p
+    for visual_kw in ("characters", "objects", "environment", "layout", "what changed"):
+        assert visual_kw in sys_p.lower()
+    for text_kw in ("dialog lines", "choices", "button labels", "errors", "scores", "hud values", "without cutting them off"):
+        assert text_kw.lower() in sys_p.lower()
+    assert "do not truncate" in sys_p.lower() or "not truncating scene_summary" in sys_p.lower()
+    for omitted in ("tier", "archetype", "badges", "color", "opens_thread:false", "stream_context_update", "interaction_updates", "memorable_moment", "events"):
+        assert omitted in sys_p
 
     state = StreamState()
     state.add_message(
