@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import contextlib
+from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,6 +24,27 @@ class ChallengeEvent(BaseModel):
 
 class ChallengesFeature(BaseFeature):
     event_type = "challenge"
+
+    def __init__(self, auto_clear_sec: float = 5.0) -> None:
+        self.auto_clear_sec = auto_clear_sec
+        self._clear_task: Optional[asyncio.Task[None]] = None
+
+    def _cancel_clear_task(self) -> None:
+        if self._clear_task is not None and not self._clear_task.done():
+            self._clear_task.cancel()
+        self._clear_task = None
+
+    def _schedule_clear(self, bus: EventBus) -> None:
+        self._cancel_clear_task()
+
+        async def _clear() -> None:
+            await asyncio.sleep(self.auto_clear_sec)
+            await self._broadcast_challenge(bus, status="none")
+
+        try:
+            self._clear_task = asyncio.create_task(_clear())
+        except RuntimeError:
+            pass
 
     def prompt_instruction(self) -> str:
         return (
@@ -63,6 +86,7 @@ class ChallengesFeature(BaseFeature):
         if parsed.action == ChallengeAction.PROPOSE:
             if state.active_challenge is not None:
                 return
+            self._cancel_clear_task()
             state.active_challenge = ActiveChallenge(
                 title=parsed.title,
                 description=parsed.description,
@@ -97,12 +121,24 @@ class ChallengesFeature(BaseFeature):
             remaining_sec=0,
             reward_usd=chal.reward_usd,
         )
+        await bus.publish(
+            "donation.accepted",
+            {
+                "user": "Chat Bounty",
+                "amount": chal.reward_usd,
+                "tier": "tier2" if chal.reward_usd >= 15.0 else "tier1",
+                "voice_style": "female_hype",
+                "text": f"Challenge completed: {chal.title}! Enjoy the ${chal.reward_usd:.0f} bounty!",
+                "gif_url": "/assets/gifs/tier2_gigachad.webp",
+            },
+        )
         await bus.publish("sfx.play", {"file": "challenge_win.wav"})
         await bus.publish(
             "echo.burst",
             {"tokens": ["EZ", "Clap", "POGGERS", "GIGACHAD"], "count": 6},
         )
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
+        self._schedule_clear(bus)
 
     async def fail(self, state: StreamState, bus: EventBus) -> None:
         chal = state.active_challenge
@@ -121,6 +157,7 @@ class ChallengesFeature(BaseFeature):
         await bus.publish("sfx.play", {"file": "challenge_fail.wav"})
         await bus.publish("echo.burst", {"tokens": ["Sadge", "PepeHands", "LULW"], "count": 6})
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
+        self._schedule_clear(bus)
 
     async def on_tick(self, state: StreamState, bus: EventBus) -> None:
         chal = state.active_challenge

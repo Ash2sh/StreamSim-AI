@@ -45,9 +45,9 @@ Envelope: `{"type": "<event_type>", "payload": {...}}`
   - `GET /api/metrics`
   - `POST /api/test/{event}` (`donation`, `mega_donation`, `hype_spike`, `challenge`, `chat_burst`)
 
-## 6. Global Hotkeys
-- `F7`: Toggle Microphone Mute
-- `F8`: Toggle Overlay Edit Mode (Click-Through <-> Draggable/Scalable)
-- `F9`: Complete Active Challenge
-- `F10`: Fail Active Challenge
-- `F11`: Panic Toggle (Hide/Show Overlay)
+## 6. Global Hotkeys (Configurable via `config.json` / Dashboard, VK-code layout-independent)
+- `Ctrl+Alt+M`: Toggle Microphone Mute
+- `Ctrl+Alt+E`: Toggle Overlay Edit Mode (Click-Through <-> Draggable/Resizable)
+- `Ctrl+Alt+9`: Complete Active Challenge
+- `Ctrl+Alt+0`: Fail Active Challenge
+- `Ctrl+Alt+H`: Panic Toggle (Hide/Show Overlay)

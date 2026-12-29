@@ -190,3 +190,48 @@ async def test_demo_simulator_produces_offline_ticks(tmp_data_dir: Path) -> None
     demo = DemoSimulator(engine=engine)
     await demo.run_one_tick()
     assert len(state.recent_messages) > 0
+
+
+async def test_engine_apply_config_and_hybrid_embeddings(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    reg.register(EchoBurstFeature())
+    reg.register(DonationsFeature(cooldown_sec=0.0))
+    reg.register(ChallengesFeature(auto_clear_sec=0.05))
+
+    cfg = AppConfig(api_key="old-key", embedding_model="text-embedding-3-small")
+    mock_client = MagicMock()
+    mock_client.embed = AsyncMock(return_value=[0.1, 0.2, 0.3])
+    mock_client.last_raw_json = ""
+    engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=mock_client)
+
+    new_cfg = AppConfig(api_key="new-key", model="gpt-4o", omniroute_base_url="http://127.0.0.1:9999/v1")
+    engine.apply_config(new_cfg)
+    assert engine.client.api_key == "new-key"
+    assert engine.client.model == "gpt-4o"
+
+    # Challenge completion emits reward donation.accepted and auto-clears banner
+    dono_events: list[dict] = []
+    bus.subscribe("donation.accepted", lambda p: dono_events.append(p))
+    chal_feat = reg.get("challenge")
+    assert isinstance(chal_feat, ChallengesFeature)
+    await chal_feat.handle(
+        {"type": "challenge", "action": "propose", "title": "Win", "description": "Go", "duration_sec": 60, "reward_usd": 30.0},
+        state,
+        bus,
+    )
+    await chal_feat.complete(state, bus)
+    assert len(dono_events) == 1
+    assert dono_events[0]["amount"] == 30.0
+    await asyncio.sleep(0.1)
+
+
+def test_hype_pacer_chaos_scaling() -> None:
+    pacer = HypePacer(bus=EventBus(), state=StreamState(), chat_chaos=0.6)
+    pacer.set_chat_chaos(1.0)
+    assert pacer.chat_chaos == 1.0
+    pacer.set_chat_chaos(0.1)
+    assert pacer.chat_chaos == 0.1

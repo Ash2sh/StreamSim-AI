@@ -66,6 +66,30 @@ class StreamEngine:
         self._tick_task: Optional[asyncio.Task[None]] = None
         self._speech_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=4)
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._tick_counter: int = 0
+
+    def apply_config(self, cfg: AppConfig) -> None:
+        """Hot-reload OmniRoute, STT, and capture settings when config changes."""
+        self.config = cfg
+        self.state.demo_mode = cfg.demo_mode
+        if self.screen is not None:
+            self.screen.diff_threshold = cfg.frame_diff_threshold
+        if self.audio is not None:
+            self.audio.vad_threshold = cfg.vad_threshold
+            self.audio.silence_sec = cfg.vad_silence_sec
+            self.audio.device = cfg.mic_device
+        self.client = OmniRouteClient(
+            base_url=cfg.omniroute_base_url,
+            api_key=cfg.api_key,
+            model=cfg.model,
+            embedding_model=cfg.embedding_model,
+            cooldown_sec=cfg.api_cooldown_sec,
+        )
+        self.stt = SpeechToText(
+            base_url=cfg.omniroute_base_url,
+            api_key=cfg.api_key,
+            stt_model=cfg.stt_model,
+        )
 
     async def start(self) -> None:
         if self.state.is_live:
@@ -110,7 +134,16 @@ class StreamEngine:
     async def _feature_tick_loop(self) -> None:
         while self.state.is_live:
             await asyncio.sleep(1.0)
+            self._tick_counter += 1
             await self.registry.tick_all(self.state, self.bus)
+            # Gentle natural hype decay toward baseline 20 every 6 seconds
+            if self._tick_counter % 6 == 0 and self.state.hype != 20:
+                step = -1 if self.state.hype > 20 else 1
+                self.state.adjust_hype(step)
+                await self.bus.publish(
+                    "ws.broadcast",
+                    {"type": "state_update", "payload": self.state.to_ws_payload()},
+                )
 
     async def _main_loop(self) -> None:
         while self.state.is_live:
@@ -145,12 +178,18 @@ class StreamEngine:
                     await asyncio.sleep(1.0)
                     continue
 
+                query_emb = None
+                if self.config.embedding_model:
+                    q_text = speech_text or f"{self.state.stream_context.category} {self.state.stream_context.topic}"
+                    query_emb = await self.client.embed(q_text)
+
                 user_ctx = build_user_context(
                     state=self.state,
                     cast=self.cast,
                     memory=self.memory,
                     registry=self.registry,
                     query=speech_text,
+                    query_embedding=query_emb,
                 )
                 resp = await self.client.analyze(self.system_prompt, user_ctx, jpeg_bytes=jpeg_bytes)
                 await self.apply_llm_response(
@@ -195,15 +234,18 @@ class StreamEngine:
             )
             self.state.resolve_thread(iu.user)
             if iu.also_save_global_memory and iu.global_summary.strip():
+                emb = await self.client.embed(iu.global_summary) if self.config.embedding_model else None
                 self.memory.add_memory(
                     summary=iu.global_summary,
                     tags=iu.global_tags,
                     importance=iu.importance,
+                    embedding=emb,
                 )
 
         if resp.memorable_moment.should_save and resp.memorable_moment.summary.strip():
             mm = resp.memorable_moment
-            self.memory.add_memory(summary=mm.summary, tags=mm.tags, importance=mm.importance)
+            emb = await self.client.embed(mm.summary) if self.config.embedding_model else None
+            self.memory.add_memory(summary=mm.summary, tags=mm.tags, importance=mm.importance, embedding=emb)
 
         queued_msgs: list[dict[str, Any]] = []
         for m in resp.messages:
@@ -233,6 +275,9 @@ class StreamEngine:
             await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})
 
         dispatched = await self.registry.dispatch(resp.events, self.state, self.bus)
+        await asyncio.to_thread(self.cast.save)
+        if resp.memorable_moment.should_save or any(u.also_save_global_memory for u in resp.interaction_updates):
+            await asyncio.to_thread(self.memory.save)
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
 
         if self.config.debug_mode:

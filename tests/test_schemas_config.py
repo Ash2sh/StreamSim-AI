@@ -11,7 +11,7 @@ from ai.schemas import (
     ViewerTier,
     WSMessage,
 )
-from config import AppConfig, OverlayGeometry, load_config, save_config
+from config import AppConfig, HotkeyConfig, OverlayGeometry, load_config, save_config
 
 
 def test_config_defaults_and_debug_false(tmp_data_dir: Path) -> None:
@@ -127,3 +127,19 @@ def test_widget_layout_defaults_and_persistence(tmp_data_dir: Path) -> None:
     save_config(cfg)
     reloaded = load_config()
     assert reloaded.widget_layout.chat.left_pct == 68.5
+
+
+def test_hotkey_config_and_server_defaults(tmp_data_dir: Path) -> None:
+    cfg = load_config()
+    assert cfg.hotkeys.mic_mute == "ctrl+alt+m"
+    assert cfg.hotkeys.edit_mode == "ctrl+alt+e"
+    assert cfg.hotkeys.challenge_win == "ctrl+alt+9"
+    assert cfg.hotkeys.challenge_fail == "ctrl+alt+0"
+    assert cfg.hotkeys.panic_hide == "ctrl+alt+h"
+    assert cfg.server_host == "127.0.0.1"
+    assert cfg.server_port == 8765
+
+    cfg.hotkeys = HotkeyConfig(edit_mode="ctrl+shift+f8")
+    save_config(cfg)
+    reloaded = load_config()
+    assert reloaded.hotkeys.edit_mode == "ctrl+shift+f8"

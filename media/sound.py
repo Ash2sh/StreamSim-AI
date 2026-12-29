@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -16,16 +17,19 @@ from media.tts import TTSGenerator
 logger = logging.getLogger(__name__)
 
 
+_MIXER_LOCK = threading.Lock()
+
+
 def _default_mixer_init() -> None:
-    if not pygame.mixer.get_init():
-        pygame.mixer.init()
+    with _MIXER_LOCK:
+        if not pygame.mixer.get_init():
+            pygame.mixer.init()
 
 
 def _play_audio_blocking(path: Path, volume: float) -> None:
     if not path.exists():
         return
-    if not pygame.mixer.get_init():
-        pygame.mixer.init()
+    _default_mixer_init()
     snd = pygame.mixer.Sound(str(path))
     snd.set_volume(max(0.0, min(1.0, volume)))
     channel = snd.play()
@@ -38,8 +42,7 @@ def _play_audio_blocking(path: Path, volume: float) -> None:
 def _play_music_blocking(path: Path, volume: float) -> None:
     if not path.exists():
         return
-    if not pygame.mixer.get_init():
-        pygame.mixer.init()
+    _default_mixer_init()
     pygame.mixer.music.load(str(path))
     pygame.mixer.music.set_volume(max(0.0, min(1.0, volume)))
     pygame.mixer.music.play()

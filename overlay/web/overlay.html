@@ -8,11 +8,11 @@
 </head>
 <body>
   <div id="overlay-root" class="overlay-root">
-    <!-- Edit Mode Toolbar -->
+    <!-- Edit Mode Toolbar (bottom-anchored so it never overlaps Challenge banner) -->
     <div id="edit-toolbar" class="edit-toolbar hidden">
       <span>EDIT MODE — Drag any widget or its bottom-right corner to resize</span>
       <button type="button" onclick="window.OverlayWidgets.resetLayout()">Reset Layout</button>
-      <button type="button" class="primary" onclick="window.OverlayWidgets.lockEditMode()">Lock &amp; Save (F8)</button>
+      <button type="button" id="btn-lock-edit" class="primary" onclick="window.OverlayWidgets.lockEditMode()">Lock &amp; Save (Ctrl+Alt+E)</button>
     </div>
 
     <!-- Live Stats Widget -->

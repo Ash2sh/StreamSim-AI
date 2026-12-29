@@ -100,3 +100,18 @@ def test_overlay_controller_panic_visibility_toggle(tmp_data_dir: Path) -> None:
     ctrl.toggle_visible()
     assert ctrl.visible is True
     window.show.assert_called_once()
+
+
+def test_overlay_controller_switches_transparency_key_in_edit_mode(tmp_data_dir: Path) -> None:
+    cfg = AppConfig()
+    win32 = MagicMock()
+    calls: list[tuple[str, bool]] = []
+    ctrl = OverlayController(
+        config=cfg,
+        win32=win32,
+        edit_transparency_hook=lambda _win, _hwnd, edit: calls.append(("hook", edit)),
+    )
+    ctrl.attach_window(MagicMock(), hwnd=777)
+    ctrl.set_edit_mode(True)
+    ctrl.set_edit_mode(False)
+    assert calls == [("hook", True), ("hook", False)]

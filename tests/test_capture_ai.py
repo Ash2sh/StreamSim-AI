@@ -136,11 +136,16 @@ def test_prompts_static_system_and_dynamic_user_context(tmp_data_dir: Path) -> N
     assert "pushups" in user_ctx["long_term_memories"][0]["summary"]
 
 
-def test_defensive_json_parser_handles_fences_and_garbage() -> None:
+def test_defensive_json_parser_handles_fences_prose_and_garbage() -> None:
     fenced = '```json\n{"scene_summary": "boss fight", "hype_delta": 10, "messages": []}\n```'
     parsed = parse_llm_response(fenced)
     assert parsed.scene_summary == "boss fight"
     assert parsed.hype_delta == 10
+
+    prose = 'Sure! Here is the response:\n{"scene_summary": "clutch win", "hype_delta": 15, "messages": []}\nHope that helps!'
+    parsed_prose = parse_llm_response(prose)
+    assert parsed_prose.scene_summary == "clutch win"
+    assert parsed_prose.hype_delta == 15
 
     broken = parse_llm_response("not valid json at all {{{")
     assert isinstance(broken, LLMResponse)

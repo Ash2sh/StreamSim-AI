@@ -18,17 +18,30 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
 def parse_llm_response(raw_text: str) -> LLMResponse:
-    """Defensively strip markdown fences and validate into LLMResponse."""
+    """Defensively strip markdown fences, extract outermost JSON object, and validate."""
     if not raw_text or not raw_text.strip():
         return LLMResponse()
     cleaned = _FENCE_RE.sub("", raw_text.strip()).strip()
     try:
         data = json.loads(cleaned)
-        if not isinstance(data, dict):
+    except Exception:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end <= start:
+            logger.warning("Defensive JSON parse fallback triggered (no JSON object found).")
             return LLMResponse()
+        try:
+            data = json.loads(cleaned[start : end + 1])
+        except Exception as exc:
+            logger.warning("Defensive JSON parse fallback triggered: %s", exc)
+            return LLMResponse()
+
+    if not isinstance(data, dict):
+        return LLMResponse()
+    try:
         return LLMResponse.model_validate(data)
     except Exception as exc:
-        logger.warning("Defensive JSON parse fallback triggered: %s", exc)
+        logger.warning("Defensive LLMResponse validation fallback triggered: %s", exc)
         return LLMResponse()
 
 

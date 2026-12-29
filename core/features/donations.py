@@ -66,7 +66,8 @@ class DonationsFeature(BaseFeature):
 
     async def handle(self, event: dict[str, Any], state: StreamState, bus: EventBus) -> None:
         now = time.time()
-        if state.last_donation_at and (now - state.last_donation_at) < self.cooldown_sec:
+        force = bool(event.get("_force", False))
+        if not force and state.last_donation_at and (now - state.last_donation_at) < self.cooldown_sec:
             return
         parsed = DonationEvent.model_validate(event)
         tier = tier_for_amount(parsed.amount)

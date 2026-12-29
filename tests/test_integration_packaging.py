@@ -16,17 +16,19 @@ from main import HotkeyDispatcher, build_uvicorn_config, parse_args, wait_for_se
 
 
 def test_cli_arg_parsing() -> None:
-    args = parse_args(["--debug", "--demo", "--no-overlay", "--check"])
+    args = parse_args(["--debug", "--demo", "--no-overlay", "--check", "--port", "9001"])
     assert args.debug is True
     assert args.demo is True
     assert args.no_overlay is True
     assert args.check is True
+    assert args.port == 9001
 
     default_args = parse_args([])
     assert default_args.debug is False
     assert default_args.demo is False
     assert default_args.no_overlay is False
     assert default_args.check is False
+    assert default_args.port is None
 
 
 def test_frozen_resource_and_user_data_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,7 +48,7 @@ def test_frozen_resource_and_user_data_paths(tmp_path: Path, monkeypatch: pytest
     assert config.user_data_path("config.json") == exe_dir / "config.json"
 
 
-async def test_hotkey_dispatcher_f7_to_f11() -> None:
+async def test_hotkey_dispatcher_combo_and_cyrillic_vk_layout() -> None:
     loop = asyncio.get_running_loop()
     bus = EventBus()
     state = StreamState()
@@ -62,49 +64,43 @@ async def test_hotkey_dispatcher_f7_to_f11() -> None:
         challenges=challenges,
         overlay_ctrl=overlay_ctrl,
         audio=audio,
+        debounce_sec=0.35,
     )
 
-    from pynput.keyboard import Key
+    from pynput.keyboard import Key, KeyCode
 
-    dispatcher.on_key_press(Key.f7)
+    # Hold Ctrl + Alt
+    dispatcher.on_key_press(Key.ctrl_l)
+    dispatcher.on_key_press(Key.alt_l)
+
+    # Russian layout: physical 'E' key has vk=ord('E')=69, char='у'
+    dispatcher.on_key_press(KeyCode(vk=ord("E"), char="у"))
+    # Rapid repeat should be debounced
+    dispatcher.on_key_press(KeyCode(vk=ord("E"), char="у"))
+    assert overlay_ctrl.toggle_edit_mode.call_count == 1
+
+    # Ctrl+Alt+M -> mic mute
+    dispatcher.on_key_press(KeyCode(vk=ord("M"), char="ь"))
     assert state.mic_muted is True
     assert audio.muted is True
 
-    dispatcher.on_key_press(Key.f8)
-    overlay_ctrl.toggle_edit_mode.assert_called_once()
-
-    dispatcher.on_key_press(Key.f11)
+    # Ctrl+Alt+H -> panic hide/show
+    dispatcher.on_key_press(KeyCode(vk=ord("H"), char="р"))
     overlay_ctrl.toggle_visible.assert_called_once()
 
-    dispatcher.on_key_press(Key.f9)
+    # Ctrl+Alt+9 -> complete challenge
+    dispatcher.on_key_press(KeyCode(vk=ord("9"), char="9"))
     await asyncio.sleep(0.05)
     assert state.active_challenge is None
 
+    # Ctrl+Alt+0 -> fail challenge
     state.active_challenge = ActiveChallenge("Fail", "Oops", 60, 20.0)
-    dispatcher.on_key_press(Key.f10)
+    dispatcher.on_key_press(KeyCode(vk=ord("0"), char="0"))
     await asyncio.sleep(0.05)
     assert state.active_challenge is None
 
-
-async def test_hotkey_dispatcher_debounces_rapid_f8_presses() -> None:
-    loop = asyncio.get_running_loop()
-    bus = EventBus()
-    state = StreamState()
-    overlay_ctrl = MagicMock()
-    dispatcher = HotkeyDispatcher(
-        loop=loop,
-        bus=bus,
-        state=state,
-        challenges=ChallengesFeature(),
-        overlay_ctrl=overlay_ctrl,
-        debounce_sec=0.35,
-    )
-    from pynput.keyboard import Key
-
-    dispatcher.on_key_press(Key.f8)
-    dispatcher.on_key_press(Key.f8)
-    dispatcher.on_key_press(Key.f8)
-    assert overlay_ctrl.toggle_edit_mode.call_count == 1
+    dispatcher.on_key_release(Key.ctrl_l)
+    dispatcher.on_key_release(Key.alt_l)
 
 
 def test_static_repo_hygiene() -> None:

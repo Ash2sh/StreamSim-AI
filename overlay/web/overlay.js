@@ -134,12 +134,15 @@ window.OverlayWidgets = (() => {
       }
     });
 
-    document.addEventListener("pointerup", async () => {
+    function endPointer() {
       if (!active) return;
       const { key, el } = active;
       active = null;
-      await saveWidgetRect(key, el);
-    });
+      saveWidgetRect(key, el);
+    }
+
+    document.addEventListener("pointerup", endPointer);
+    document.addEventListener("pointercancel", endPointer);
   }
 
   function dispatch(msg) {
@@ -179,11 +182,15 @@ window.OverlayWidgets = (() => {
   register("overlay_mode", (p) => {
     const root = document.getElementById("overlay-root");
     const toolbar = document.getElementById("edit-toolbar");
+    const lockBtn = document.getElementById("btn-lock-edit");
     if (root) {
       root.classList.toggle("edit-mode", Boolean(p.edit_mode));
     }
     if (toolbar) {
       toolbar.classList.toggle("hidden", !p.edit_mode);
+    }
+    if (lockBtn && p.hotkeys && p.hotkeys.edit_mode) {
+      lockBtn.textContent = `Lock & Save (${String(p.hotkeys.edit_mode).toUpperCase()})`;
     }
   });
 

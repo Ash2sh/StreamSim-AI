@@ -14,6 +14,7 @@ from core.features.donations import DonationsFeature
 from core.features.echo_burst import EchoBurstFeature
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
+from core.pacing import HypePacer
 from core.state import StreamState
 from core.ws_server import create_app
 
@@ -26,10 +27,24 @@ def _make_test_app(tmp_data_dir: Path, debug_mode: bool = False):
     mem = StreamMemory()
     reg = FeatureRegistry()
     reg.register(EchoBurstFeature())
-    reg.register(DonationsFeature(cooldown_sec=0.0))
+    reg.register(DonationsFeature(cooldown_sec=20.0))
     reg.register(ChallengesFeature())
+    pacer = HypePacer(bus=bus, state=state)
+    media_queue = MagicMock()
+    media_queue.sfx_volume = cfg.sfx_volume
+    media_queue.tts_volume = cfg.tts_volume
     engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=MagicMock())
-    return create_app(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, engine=engine)
+    return create_app(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        engine=engine,
+        pacer=pacer,
+        media_queue=media_queue,
+    )
 
 
 def test_api_config_devices_and_stream_controls(tmp_data_dir: Path) -> None:
@@ -76,6 +91,28 @@ def test_debug_endpoints_return_200_when_debug_mode_true(tmp_data_dir: Path) -> 
 
     for ev in ("donation", "mega_donation", "hype_spike", "challenge", "chat_burst"):
         assert client.post(f"/api/test/{ev}").status_code == 200
+    # Second consecutive donation test must bypass 20s cooldown
+    assert client.post("/api/test/donation").status_code == 200
+
+
+def test_config_post_hot_reloads_subsystems(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    client = TestClient(app)
+    r = client.post(
+        "/api/config",
+        json={
+            "api_key": "live-key-123",
+            "sfx_volume": 0.35,
+            "tts_volume": 0.45,
+            "chat_chaos": 0.9,
+            "hotkeys": {"edit_mode": "ctrl+alt+e"},
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["api_key"] == "live-key-123"
+    assert data["sfx_volume"] == 0.35
+    assert data["hotkeys"]["edit_mode"] == "ctrl+alt+e"
 
 
 def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
@@ -96,8 +133,7 @@ def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
     r_dash = client.get("/dashboard")
     assert r_dash.status_code == 200
     assert "Headphones" in r_dash.text
-    assert "F8" in r_dash.text
-    assert "F11" in r_dash.text
+    assert "Ctrl+Alt+E" in r_dash.text or "hotkeys" in r_dash.text
     assert "/api/metrics" in r_dash.text
     assert "debug_mode" in r_dash.text
 

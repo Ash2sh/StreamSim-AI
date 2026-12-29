@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import time
 from pathlib import Path
@@ -67,7 +68,9 @@ class StreamMemory:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         store = MemoryStore(schema_version=1, entries=self.entries)
-        self.path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
+        tmp_path = self.path.with_suffix(".json.tmp")
+        tmp_path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(tmp_path, self.path)
 
     def _rebuild_index(self) -> None:
         vecs: list[list[float]] = []

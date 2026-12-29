@@ -18,7 +18,7 @@ import pystray
 
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer
-from config import AppConfig, load_config, resource_path, user_data_path
+from config import AppConfig, HotkeyConfig, load_config, resource_path, user_data_path
 from core.cast import CastManager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -88,20 +88,60 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--demo", action="store_true", help="Start in offline Demo Mode (no API key)")
     parser.add_argument("--no-overlay", action="store_true", help="Run backend & dashboard without overlay window")
     parser.add_argument("--check", action="store_true", help="Verify bundled resources and exit 0")
+    parser.add_argument("--port", type=int, default=None, help="Override local HTTP/WS server port")
     return parser.parse_args(argv)
 
 
+_MODIFIER_MAP: dict[Any, str] = {
+    keyboard.Key.ctrl: "ctrl",
+    keyboard.Key.ctrl_l: "ctrl",
+    keyboard.Key.ctrl_r: "ctrl",
+    keyboard.Key.alt: "alt",
+    keyboard.Key.alt_l: "alt",
+    keyboard.Key.alt_r: "alt",
+    keyboard.Key.alt_gr: "alt",
+    keyboard.Key.shift: "shift",
+    keyboard.Key.shift_l: "shift",
+    keyboard.Key.shift_r: "shift",
+}
+
+
+def _parse_combo(combo_str: str) -> tuple[frozenset[str], str]:
+    parts = [p.strip().lower() for p in combo_str.split("+") if p.strip()]
+    mods = frozenset(p for p in parts[:-1] if p in ("ctrl", "alt", "shift"))
+    key_name = parts[-1] if parts else ""
+    return mods, key_name
+
+
+def _key_identifier(key: Any) -> str:
+    """Layout-independent key identifier using Windows VK code first, then char/Key name."""
+    vk = getattr(key, "vk", None)
+    if isinstance(vk, int):
+        if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
+            return chr(vk).lower()
+        if 0x70 <= vk <= 0x7B:
+            return f"f{vk - 0x6F}"
+    name = getattr(key, "name", None)
+    if isinstance(name, str) and name:
+        return name.lower()
+    ch = getattr(key, "char", None)
+    if isinstance(ch, str) and ch:
+        return ch.lower()
+    return ""
+
+
 class HotkeyDispatcher:
-    """Routes global F7-F11 hotkeys safely across threads with key-repeat debounce."""
+    """Routes configurable, layout-independent global hotkeys safely across threads."""
 
     def __init__(
         self,
-        loop: asyncio.AbstractEventLoop,
+        loop: Optional[asyncio.AbstractEventLoop],
         bus: EventBus,
         state: StreamState,
         challenges: ChallengesFeature,
         overlay_ctrl: OverlayController,
         audio: Optional[AudioCapturer] = None,
+        hotkeys: Optional[HotkeyConfig] = None,
         debounce_sec: float = 0.35,
     ) -> None:
         self.loop = loop
@@ -111,27 +151,55 @@ class HotkeyDispatcher:
         self.overlay_ctrl = overlay_ctrl
         self.audio = audio
         self.debounce_sec = debounce_sec
-        self._last_press: dict[Any, float] = {}
+        self._last_press: dict[str, float] = {}
+        self._held_mods: set[str] = set()
+        self._bindings: dict[tuple[frozenset[str], str], str] = {}
+        self.set_hotkeys(hotkeys or HotkeyConfig())
+
+    def set_hotkeys(self, hotkeys: HotkeyConfig) -> None:
+        self._bindings = {
+            _parse_combo(hotkeys.mic_mute): "mic_mute",
+            _parse_combo(hotkeys.edit_mode): "edit_mode",
+            _parse_combo(hotkeys.challenge_win): "challenge_win",
+            _parse_combo(hotkeys.challenge_fail): "challenge_fail",
+            _parse_combo(hotkeys.panic_hide): "panic_hide",
+        }
 
     def _schedule(self, coro: Any) -> None:
-        if self.loop.is_closed():
+        if self.loop is None or self.loop.is_closed():
             return
         asyncio.run_coroutine_threadsafe(coro, self.loop)
 
-    def _is_debounced(self, key: Any) -> bool:
+    def _is_debounced(self, action: str) -> bool:
         now = time.monotonic()
-        last = self._last_press.get(key, 0.0)
+        last = self._last_press.get(action, 0.0)
         if (now - last) < self.debounce_sec:
             return True
-        self._last_press[key] = now
+        self._last_press[action] = now
         return False
+
+    def on_key_release(self, key: Any) -> None:
+        mod = _MODIFIER_MAP.get(key)
+        if mod:
+            self._held_mods.discard(mod)
 
     def on_key_press(self, key: Any) -> None:
         try:
-            if key in (keyboard.Key.f7, keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f10, keyboard.Key.f11):
-                if self._is_debounced(key):
-                    return
-            if key == keyboard.Key.f7:
+            mod = _MODIFIER_MAP.get(key)
+            if mod:
+                self._held_mods.add(mod)
+                return
+
+            ident = _key_identifier(key)
+            if not ident:
+                return
+            action = self._bindings.get((frozenset(self._held_mods), ident))
+            if not action:
+                return
+            if self._is_debounced(action):
+                return
+
+            if action == "mic_mute":
                 self.state.mic_muted = not self.state.mic_muted
                 if self.audio is not None:
                     self.audio.muted = self.state.mic_muted
@@ -141,13 +209,13 @@ class HotkeyDispatcher:
                         {"type": "state_update", "payload": self.state.to_ws_payload()},
                     )
                 )
-            elif key == keyboard.Key.f8:
+            elif action == "edit_mode":
                 self.overlay_ctrl.toggle_edit_mode()
-            elif key == keyboard.Key.f9:
+            elif action == "challenge_win":
                 self._schedule(self.challenges.complete(self.state, self.bus))
-            elif key == keyboard.Key.f10:
+            elif action == "challenge_fail":
                 self._schedule(self.challenges.fail(self.state, self.bus))
-            elif key == keyboard.Key.f11:
+            elif action == "panic_hide":
                 self.overlay_ctrl.toggle_visible()
         except Exception:
             logger.exception("Hotkey handler error")
@@ -190,6 +258,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         cfg.debug_mode = True
     if args.demo:
         cfg.demo_mode = True
+    if args.port is not None:
+        cfg.server_port = args.port
+    host = cfg.server_host
+    port = cfg.server_port
 
     bus = EventBus()
     state = StreamState()
@@ -221,7 +293,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         screen=screen,
         audio=audio,
     )
-    pacer = HypePacer(bus=bus, state=state)
+    pacer = HypePacer(bus=bus, state=state, chat_chaos=cfg.chat_chaos)
     media_queue = MediaQueue(bus=bus, sfx_volume=cfg.sfx_volume, tts_volume=cfg.tts_volume)
 
     backend_ready = threading.Event()
@@ -237,16 +309,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
 
     overlay_ctrl = OverlayController(config=cfg, on_mode_change=_on_overlay_mode_change)
-    app = create_app(
-        config=cfg,
-        state=state,
-        cast=cast,
-        memory=memory,
-        registry=registry,
-        bus=bus,
-        engine=engine,
-        overlay_ctrl=overlay_ctrl,
-    )
+    dispatcher_holder: dict[str, Any] = {"dispatcher": None}
 
     def _backend_thread() -> None:
         loop = asyncio.new_event_loop()
@@ -259,7 +322,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             if cfg.demo_mode:
                 await engine.start()
 
-            uv_cfg = build_uvicorn_config(app, host=HOST, port=PORT)
+            uv_cfg = build_uvicorn_config(app, host=host, port=port)
             server = uvicorn.Server(uv_cfg)
             server.install_signal_handlers = lambda: None
             loop_holder["server"] = server
@@ -279,21 +342,43 @@ def main(argv: Optional[list[str]] = None) -> int:
             backend_ready.set()
             loop.close()
 
-    t_backend = threading.Thread(target=_backend_thread, daemon=True, name="StreamSimBackend")
-    t_backend.start()
-    backend_ready.wait(timeout=10.0)
-    if not wait_for_server_ready(HOST, PORT, timeout=10.0):
-        logger.error("Backend server did not bind %s:%s within 10s.", HOST, PORT)
-
+    # Create dispatcher before app so /api/config can hot-reload hotkeys
     dispatcher = HotkeyDispatcher(
-        loop=loop_holder["loop"],
+        loop=None,
         bus=bus,
         state=state,
         challenges=chal_feat,
         overlay_ctrl=overlay_ctrl,
         audio=audio,
+        hotkeys=cfg.hotkeys,
     )
-    hk_listener = keyboard.Listener(on_press=dispatcher.on_key_press, daemon=True)
+    app = create_app(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=memory,
+        registry=registry,
+        bus=bus,
+        engine=engine,
+        overlay_ctrl=overlay_ctrl,
+        pacer=pacer,
+        media_queue=media_queue,
+        hotkey_dispatcher=dispatcher,
+    )
+
+    t_backend = threading.Thread(target=_backend_thread, daemon=True, name="StreamSimBackend")
+    t_backend.start()
+    backend_ready.wait(timeout=10.0)
+    if loop_holder["loop"] is not None:
+        dispatcher.loop = loop_holder["loop"]
+    if not wait_for_server_ready(host, port, timeout=10.0):
+        logger.error("Backend server did not bind %s:%s within 10s.", host, port)
+
+    hk_listener = keyboard.Listener(
+        on_press=dispatcher.on_key_press,
+        on_release=dispatcher.on_key_release,
+        daemon=True,
+    )
     hk_listener.start()
 
     def _shutdown(_icon: Any = None, _item: Any = None) -> None:
@@ -322,9 +407,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         _make_tray_icon_image(),
         "StreamSim-AI",
         menu=pystray.Menu(
-            pystray.MenuItem("Open Dashboard", lambda: webbrowser.open(f"http://{HOST}:{PORT}/dashboard")),
-            pystray.MenuItem("Toggle Edit Mode (F8)", lambda: overlay_ctrl.toggle_edit_mode()),
-            pystray.MenuItem("Show/Hide Overlay (F11)", lambda: overlay_ctrl.toggle_visible()),
+            pystray.MenuItem("Open Dashboard", lambda: webbrowser.open(f"http://{host}:{port}/dashboard")),
+            pystray.MenuItem(f"Toggle Edit Mode ({cfg.hotkeys.edit_mode.upper()})", lambda: overlay_ctrl.toggle_edit_mode()),
+            pystray.MenuItem(f"Show/Hide Overlay ({cfg.hotkeys.panic_hide.upper()})", lambda: overlay_ctrl.toggle_visible()),
             pystray.MenuItem("Quit", _shutdown),
         ),
     )
@@ -339,7 +424,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     else:
         import webview
 
-        win = create_overlay_window(f"http://{HOST}:{PORT}/overlay", overlay_ctrl)
+        win = create_overlay_window(f"http://{host}:{port}/overlay", overlay_ctrl)
         loop_holder["window"] = win
         webview.start(gui="edgechromium")
         _shutdown()

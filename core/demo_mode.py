@@ -141,6 +141,85 @@ _DEMO_SCENES: list[LLMResponse] = [
         ],
         events=[{"type": "echo_burst", "tokens": ["GIGACHAD", "Clap"], "count": 4}],
     ),
+    LLMResponse(
+        scene_summary="Funny fail — walked straight into an obvious trap",
+        hype_delta=14,
+        memorable_moment=MemorableMoment(
+            should_save=True,
+            summary="Walked straight into the most obvious spike trap on stream",
+            tags=["fail", "trap", "kekw"],
+            importance=3,
+        ),
+        messages=[
+            ChatMessageOut(
+                user="GigaWhale42",
+                tier=ViewerTier.REGULAR,
+                archetype=Archetype.TROLL,
+                badges=["founder", "sub"],
+                color="#FF4500",
+                text="AIN'T NO WAY BRO WALKED RIGHT INTO THAT KEKW",
+            ),
+            ChatMessageOut(
+                user="pixel_aria",
+                tier=ViewerTier.REGULAR,
+                archetype=Archetype.WHOLESOME,
+                badges=["vip", "sub"],
+                color="#FF69B4",
+                text="it happens to the best of us PepeHands",
+            ),
+        ],
+        events=[{"type": "echo_burst", "tokens": ["KEKW", "OMEGALUL", "LULW", "ICANT"], "count": 6}],
+    ),
+    LLMResponse(
+        scene_summary="Clutch clear — beat the challenge with 2 seconds left",
+        hype_delta=20,
+        messages=[
+            ChatMessageOut(
+                user="frame_perfect",
+                tier=ViewerTier.REGULAR,
+                archetype=Archetype.BACKSEATER,
+                badges=["sub"],
+                color="#1E90FF",
+                text="CLEANEST CLEAR ALL WEEK EZ Clap",
+            ),
+            ChatMessageOut(
+                user="snack_gremlin",
+                tier=ViewerTier.REGULAR,
+                archetype=Archetype.HYPE,
+                badges=["prime", "sub"],
+                color="#DAA520",
+                text="PAY UP CHAT POGGERS",
+            ),
+        ],
+        events=[
+            {"type": "challenge", "action": "complete"},
+            {"type": "echo_burst", "tokens": ["EZ", "Clap", "POGGERS"], "count": 6},
+        ],
+    ),
+    LLMResponse(
+        scene_summary="Chill post-boss cooldown banter with chat",
+        hype_delta=-12,
+        messages=[
+            ChatMessageOut(
+                user="late_night_dev",
+                tier=ViewerTier.NEWCOMER,
+                archetype=Archetype.CURIOUS,
+                badges=[],
+                color="#00FF7F",
+                text="just tuned in while coding, vibes are immaculate here",
+                opens_thread=True,
+            ),
+            ChatMessageOut(
+                user="pixel_aria",
+                tier=ViewerTier.REGULAR,
+                archetype=Archetype.WHOLESOME,
+                badges=["vip", "sub"],
+                color="#FF69B4",
+                text="hydrate check!! take a sip of water catJAM",
+            ),
+        ],
+        events=[],
+    ),
 ]
 
 

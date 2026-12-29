@@ -45,10 +45,12 @@ class HypePacer:
         bus: EventBus,
         state: StreamState,
         delay_scale: float = 1.0,
+        chat_chaos: float = 0.6,
     ) -> None:
         self.bus = bus
         self.state = state
         self.delay_scale = delay_scale
+        self.chat_chaos = max(0.1, min(1.0, float(chat_chaos)))
         self._buffer: deque[dict[str, Any]] = deque()
         self._has_items = asyncio.Event()
         self._drained = asyncio.Event()
@@ -77,9 +79,14 @@ class HypePacer:
         if msgs:
             await self.enqueue_batch(msgs)
 
+    def set_chat_chaos(self, chat_chaos: float) -> None:
+        self.chat_chaos = max(0.1, min(1.0, float(chat_chaos)))
+
     async def _on_echo_burst(self, payload: dict[str, Any]) -> None:
         tokens = [str(t).strip() for t in payload.get("tokens", []) if str(t).strip()]
-        count = max(1, min(10, int(payload.get("count", 4))))
+        raw_count = int(payload.get("count", 4))
+        scaled_count = int(round(raw_count * (0.5 + self.chat_chaos)))
+        count = max(1, min(12, scaled_count))
         if not tokens:
             return
         echo_msgs = [
@@ -125,9 +132,10 @@ class HypePacer:
                 msg = self._buffer.popleft()
                 await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})
                 low, high = delay_range_for_hype(self.state.hype)
-                # Smoothly accelerate drain if > 5 messages remain
+                # Smoothly accelerate drain if > 5 messages remain; scale by chat_chaos
                 accel = 0.5 if len(self._buffer) > 5 else 1.0
-                delay = random.uniform(low, high) * accel * self.delay_scale
+                chaos_factor = 1.35 - (0.65 * self.chat_chaos)
+                delay = random.uniform(low, high) * accel * chaos_factor * self.delay_scale
                 await asyncio.sleep(max(0.002, delay))
             self._has_items.clear()
             self._drained.set()

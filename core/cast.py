@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import time
 from pathlib import Path
@@ -145,7 +146,9 @@ class CastManager:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         store = ViewersStore(schema_version=1, viewers=self.viewers)
-        self.path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
+        tmp_path = self.path.with_suffix(".json.tmp")
+        tmp_path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(tmp_path, self.path)
 
     def _find_key(self, username: str) -> Optional[str]:
         if username in self.viewers:

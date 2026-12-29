@@ -8,10 +8,10 @@
     :root { --bg: #0e0e10; --card: #18181b; --border: #2c2c34; --accent: #9147ff; --text: #efeff1; --muted: #adadb8; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
-    .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
+    .wrap { max-width: 940px; margin: 0 auto; display: grid; gap: 16px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
-    .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     input, select { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: #111114; color: var(--text); }
     button { padding: 9px 14px; border-radius: 6px; border: 0; font-weight: 600; cursor: pointer; background: var(--accent); color: #fff; }
@@ -19,19 +19,25 @@
     button.danger { background: #c53030; }
     .banner { background: rgba(145, 71, 255, 0.14); border: 1px solid var(--accent); border-radius: 8px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .pill { display: inline-flex; align-items: center; gap: 8px; background: #24242b; padding: 6px 12px; border-radius: 99px; font-size: 13px; }
-    .hotkeys { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; font-size: 12.5px; }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #71717a; display: inline-block; }
+    .status-dot.live { background: #eb0400; }
+    .hotkeys { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; font-size: 12.5px; }
     .hk { background: #1f1f25; padding: 8px; border-radius: 6px; border: 1px solid var(--border); }
     .hidden { display: none !important; }
     pre { background: #111114; padding: 10px; border-radius: 6px; overflow: auto; max-height: 200px; font-size: 11.5px; }
+    #save-toast { color: #00f593; font-size: 12.5px; font-weight: 600; opacity: 0; transition: opacity 0.2s; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="row" style="justify-content: space-between;">
-      <h2 style="margin:0;">StreamSim-AI Control Panel</h2>
+      <div class="row">
+        <h2 style="margin:0;">StreamSim-AI Control Panel</h2>
+        <span class="pill"><span id="status-dot" class="status-dot"></span><span id="status-text">OFFLINE</span></span>
+      </div>
       <div class="row">
         <span class="pill" id="context-pill">Context: Just Chatting</span>
-        <button class="secondary" onclick="toggleOverlayEdit()">Edit Overlay (F8)</button>
+        <button class="secondary" onclick="toggleOverlayEdit()">Edit Overlay</button>
         <button class="secondary" onclick="resetOverlayLayout()">Reset Layout</button>
         <button class="secondary" onclick="resetContext()">Reset Context</button>
       </div>
@@ -51,7 +57,10 @@
           Demo Mode (Offline, no API key)
         </label>
       </div>
-      <button class="secondary" onclick="saveSettings()">Save Settings</button>
+      <div class="row">
+        <span id="save-toast">Saved!</span>
+        <button class="secondary" onclick="saveSettings()">Save Settings</button>
+      </div>
     </div>
 
     <div class="card grid2">
@@ -71,13 +80,17 @@
     </div>
 
     <div class="card">
-      <div style="font-weight:700;margin-bottom:8px;">Global Hotkeys</div>
+      <div style="font-weight:700;margin-bottom:8px;">Global Hotkeys (Conflict-Free Defaults — Editable)</div>
       <div class="hotkeys">
-        <div class="hk"><b>F7</b> — Mute / Unmute Mic</div>
-        <div class="hk"><b>F8</b> — Edit / Click-Through</div>
-        <div class="hk"><b>F9</b> — Win Challenge</div>
-        <div class="hk"><b>F10</b> — Fail Challenge</div>
-        <div class="hk"><b>F11</b> — Hide / Show Overlay</div>
+        <div class="hk"><label>Mute Mic</label><input id="hk-mic" value="Ctrl+Alt+M" /></div>
+        <div class="hk"><label>Edit / Click-Through</label><input id="hk-edit" value="Ctrl+Alt+E" /></div>
+        <div class="hk"><label>Win Challenge</label><input id="hk-win" value="Ctrl+Alt+9" /></div>
+        <div class="hk"><label>Fail Challenge</label><input id="hk-fail" value="Ctrl+Alt+0" /></div>
+        <div class="hk"><label>Hide / Show Overlay</label><input id="hk-hide" value="Ctrl+Alt+H" /></div>
+      </div>
+      <div class="row" style="margin-top:10px;font-size:12px;color:var(--muted);">
+        <span>OBS Browser Source URL: <code id="obs-url">http://127.0.0.1:8765/overlay</code></span>
+        <button class="secondary" style="padding:4px 10px;font-size:12px;" onclick="copyObsUrl()">Copy URL</button>
       </div>
     </div>
 
@@ -116,6 +129,7 @@
     }
 
     async function loadAll() {
+      document.getElementById("obs-url").textContent = `${location.origin}/overlay`;
       const [cfgRes, devRes] = await Promise.all([fetch("/api/config"), fetch("/api/devices")]);
       const cfg = await cfgRes.json();
       const devs = await devRes.json();
@@ -130,6 +144,15 @@
       document.getElementById("chat_chaos").value = cfg.chat_chaos;
       document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity;
       document.getElementById("debug_mode").checked = Boolean(cfg.debug_mode);
+
+      if (cfg.hotkeys) {
+        document.getElementById("hk-mic").value = cfg.hotkeys.mic_mute || "ctrl+alt+m";
+        document.getElementById("hk-edit").value = cfg.hotkeys.edit_mode || "ctrl+alt+e";
+        document.getElementById("hk-win").value = cfg.hotkeys.challenge_win || "ctrl+alt+9";
+        document.getElementById("hk-fail").value = cfg.hotkeys.challenge_fail || "ctrl+alt+0";
+        document.getElementById("hk-hide").value = cfg.hotkeys.panic_hide || "ctrl+alt+h";
+      }
+
       if (cfg.headphones_tip_dismissed) {
         document.getElementById("headphones-banner").classList.add("hidden");
       }
@@ -184,13 +207,29 @@
         chat_chaos: Number(document.getElementById("chat_chaos").value),
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),
         debug_mode: document.getElementById("debug_mode").checked,
+        hotkeys: {
+          mic_mute: document.getElementById("hk-mic").value.trim().toLowerCase(),
+          edit_mode: document.getElementById("hk-edit").value.trim().toLowerCase(),
+          challenge_win: document.getElementById("hk-win").value.trim().toLowerCase(),
+          challenge_fail: document.getElementById("hk-fail").value.trim().toLowerCase(),
+          panic_hide: document.getElementById("hk-hide").value.trim().toLowerCase(),
+        },
       };
-      await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      const res = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      if (res.ok) {
+        const toast = document.getElementById("save-toast");
+        toast.style.opacity = "1";
+        setTimeout(() => { toast.style.opacity = "0"; }, 1800);
+      }
     }
 
     async function dismissTip() {
       document.getElementById("headphones-banner").classList.add("hidden");
       await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ headphones_tip_dismissed: true }) });
+    }
+
+    function copyObsUrl() {
+      navigator.clipboard?.writeText(document.getElementById("obs-url").textContent);
     }
 
     async function startStream() { await saveSettings(); await fetch("/api/stream/start", { method: "POST" }); }
@@ -205,9 +244,15 @@
       const ws = new WebSocket(`${proto}//${location.host}/ws`);
       ws.onmessage = (e) => {
         const msg = JSON.parse(e.data);
-        if (msg.type === "state_update" && msg.payload.stream_context) {
-          const ctx = msg.payload.stream_context;
-          document.getElementById("context-pill").textContent = `Context: ${ctx.category} — ${ctx.topic}`;
+        if (msg.type === "state_update") {
+          const p = msg.payload || {};
+          const dot = document.getElementById("status-dot");
+          const txt = document.getElementById("status-text");
+          if (dot) dot.classList.toggle("live", Boolean(p.is_live));
+          if (txt) txt.textContent = p.is_live ? (p.demo_mode ? "DEMO LIVE" : "LIVE") : "OFFLINE";
+          if (p.stream_context) {
+            document.getElementById("context-pill").textContent = `Context: ${p.stream_context.category} — ${p.stream_context.topic}`;
+          }
         }
         if (msg.type === "debug_event") {
           document.getElementById("debug-event-out").textContent = JSON.stringify(msg.payload, null, 2);

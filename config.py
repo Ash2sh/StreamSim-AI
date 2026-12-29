@@ -68,6 +68,16 @@ class WidgetLayout(BaseModel):
     )
 
 
+class HotkeyConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mic_mute: str = "ctrl+alt+m"
+    edit_mode: str = "ctrl+alt+e"
+    challenge_win: str = "ctrl+alt+9"
+    challenge_fail: str = "ctrl+alt+0"
+    panic_hide: str = "ctrl+alt+h"
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -97,6 +107,11 @@ class AppConfig(BaseModel):
     hype_sensitivity: float = Field(default=1.0, ge=0.2, le=2.5)
     headphones_tip_dismissed: bool = False
 
+    # Server & Hotkeys
+    server_host: str = "127.0.0.1"
+    server_port: int = Field(default=8765, ge=1024, le=65535)
+    hotkeys: HotkeyConfig = Field(default_factory=HotkeyConfig)
+
     # Overlay Window & Widget Layout
     overlay_geometry: OverlayGeometry = Field(default_factory=OverlayGeometry)
     widget_layout: WidgetLayout = Field(default_factory=WidgetLayout)
@@ -117,5 +132,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
 def save_config(cfg: AppConfig, path: Optional[Path] = None) -> Path:
     cfg_path = path or user_data_path("config.json")
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg_path.write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
+    tmp_path = cfg_path.with_suffix(".json.tmp")
+    tmp_path.write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
+    os.replace(tmp_path, cfg_path)
     return cfg_path

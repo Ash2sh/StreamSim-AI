@@ -58,8 +58,8 @@ def disable_dwm_backdrop(hwnd: int, dwmapi: Any = None) -> bool:
         return False
 
 
-def apply_winforms_transparency(window: Any, hwnd: int) -> None:
-    """Apply WinForms TransparencyKey + chroma BackColor + transparent WebView2 on Windows."""
+def apply_winforms_transparency(window: Any, hwnd: int, edit_mode: bool = False) -> None:
+    """Switch between LWA_COLORKEY (click-through) and LWA_ALPHA (clickable Edit Mode)."""
     if sys.platform != "win32":
         return
     try:
@@ -72,11 +72,19 @@ def apply_winforms_transparency(window: Any, hwnd: int) -> None:
         import System.Windows.Forms as WinForms  # type: ignore
 
         def _apply() -> None:
-            chroma = Color.FromArgb(255, 1, 0, 1)
             form.SetStyle(WinForms.ControlStyles.SupportsTransparentBackColor, True)
             form.AllowTransparency = True
-            form.BackColor = chroma
-            form.TransparencyKey = chroma
+            if edit_mode:
+                # Clearing TransparencyKey switches Win32 layered mode from LWA_COLORKEY to LWA_ALPHA
+                # so mouse clicks & drags hit WebView2 across the entire monitor instead of passing through.
+                form.TransparencyKey = Color.Empty
+                form.BackColor = Color.FromArgb(255, 16, 14, 24)
+                form.Opacity = 0.85
+            else:
+                chroma = Color.FromArgb(255, 1, 0, 1)
+                form.Opacity = 1.0
+                form.BackColor = chroma
+                form.TransparencyKey = chroma
             if getattr(form, "browser", None) is not None and getattr(form.browser, "webview", None) is not None:
                 form.browser.webview.DefaultBackgroundColor = Color.Transparent
 
@@ -184,10 +192,12 @@ class OverlayController:
         config: AppConfig,
         win32: Optional[Win32WindowHelper] = None,
         on_mode_change: Optional[Callable[[dict[str, Any]], Any]] = None,
+        edit_transparency_hook: Optional[Callable[[Any, int, bool], Any]] = None,
     ) -> None:
         self.config = config
         self.win32 = win32 or Win32WindowHelper()
         self.on_mode_change = on_mode_change
+        self._edit_transparency_hook = edit_transparency_hook or apply_winforms_transparency
         self.window: Any = None
         self.hwnd: int = 0
         self.edit_mode: bool = False
@@ -226,10 +236,24 @@ class OverlayController:
             "visible": self.visible,
             "scale": self.config.overlay_geometry.scale,
             "opacity": self.config.overlay_geometry.opacity,
+            "hotkeys": self.config.hotkeys.model_dump(),
         }
+
+    def move_to_monitor(self, monitor_index: int) -> None:
+        if self.window is None:
+            return
+        mx, my, mw, mh = _get_monitor_rect(monitor_index)
+        try:
+            self.window.move(mx, my)
+            self.window.resize(mw, mh)
+        except Exception as exc:
+            logger.debug("move_to_monitor skipped: %s", exc)
 
     def set_edit_mode(self, enabled: bool) -> bool:
         self.edit_mode = bool(enabled)
+
+        if self.window is not None:
+            self._edit_transparency_hook(self.window, self.hwnd, self.edit_mode)
 
         def _apply_native() -> None:
             if self.hwnd:
@@ -311,7 +335,7 @@ def create_overlay_window(
                 hwnd = 0
         if not hwnd:
             hwnd = find_hwnd_by_title(title)
-        apply_winforms_transparency(win, hwnd)
+        apply_winforms_transparency(win, hwnd, edit_mode=controller.edit_mode)
         controller.attach_window(win, hwnd=hwnd)
 
     win.events.shown += _sync_native

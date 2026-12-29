@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from capture.audio import list_microphones
-from config import AppConfig, WidgetLayout, resource_path, save_config
+from config import AppConfig, HotkeyConfig, WidgetLayout, resource_path, save_config
 from core.cast import CastManager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -52,6 +52,9 @@ def create_app(
     bus: EventBus,
     engine: StreamEngine,
     overlay_ctrl: Any = None,
+    pacer: Any = None,
+    media_queue: Any = None,
+    hotkey_dispatcher: Any = None,
 ) -> FastAPI:
     app = FastAPI(title="StreamSim-AI", version="1.0.0")
     ws_mgr = ConnectionManager()
@@ -101,13 +104,32 @@ def create_app(
 
     @app.post("/api/config")
     async def update_config(patch: dict[str, Any]) -> dict[str, Any]:
+        prev_monitor = config.monitor_index
         merged = config.model_dump()
-        merged.update(patch)
+        for k, v in patch.items():
+            if k in ("hotkeys", "overlay_geometry", "widget_layout") and isinstance(v, dict) and isinstance(merged.get(k), dict):
+                merged[k].update(v)
+            else:
+                merged[k] = v
         updated = AppConfig.model_validate(merged)
         for field_name in AppConfig.model_fields:
             setattr(config, field_name, getattr(updated, field_name))
         save_config(config)
-        state.demo_mode = config.demo_mode
+
+        # Hot-reload live subsystems
+        engine.apply_config(config)
+        if pacer is not None and hasattr(pacer, "set_chat_chaos"):
+            pacer.set_chat_chaos(config.chat_chaos)
+        if media_queue is not None:
+            media_queue.sfx_volume = config.sfx_volume
+            media_queue.tts_volume = config.tts_volume
+        if hotkey_dispatcher is not None and hasattr(hotkey_dispatcher, "set_hotkeys"):
+            hotkey_dispatcher.set_hotkeys(config.hotkeys)
+        if overlay_ctrl is not None:
+            if config.monitor_index != prev_monitor and hasattr(overlay_ctrl, "move_to_monitor"):
+                overlay_ctrl.move_to_monitor(config.monitor_index)
+            await bus.publish("ws.broadcast", {"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
+
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
         return config.model_dump()
 
@@ -203,13 +225,13 @@ def create_app(
         _require_debug()
         if event == "donation":
             await registry.dispatch(
-                [{"type": "donation", "user": "GigaWhale42", "amount": 15.0, "voice_style": "male_energetic", "text": "Test tier 2 donation!"}],
+                [{"type": "donation", "_force": True, "user": "GigaWhale42", "amount": 15.0, "voice_style": "male_energetic", "text": "Test tier 2 donation!"}],
                 state,
                 bus,
             )
         elif event == "mega_donation":
             await registry.dispatch(
-                [{"type": "donation", "user": "GigaWhale42", "amount": 100.0, "voice_style": "male_deep", "text": "MEGA WHALE INCOMING!"}],
+                [{"type": "donation", "_force": True, "user": "GigaWhale42", "amount": 100.0, "voice_style": "male_deep", "text": "MEGA WHALE INCOMING!"}],
                 state,
                 bus,
             )
@@ -218,6 +240,7 @@ def create_app(
             await registry.dispatch([{"type": "echo_burst", "tokens": ["POGGERS", "KEKW", "Clap"], "count": 8}], state, bus)
             await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
         elif event == "challenge":
+            state.active_challenge = None
             await registry.dispatch(
                 [{"type": "challenge", "action": "propose", "title": "Debug Challenge", "description": "Win in 60s", "duration_sec": 60, "reward_usd": 25.0}],
                 state,
