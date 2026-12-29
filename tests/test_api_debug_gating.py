@@ -201,5 +201,7 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     dash = c_open.get("/dashboard").text
     assert "stt_mode" in dash
     assert "tts_voice" in dash
+    assert "chat_language" in dash
+    assert "include_streamers" in dash
     assert "/api/debug/memory" in dash
     assert "/api/debug/state" in dash

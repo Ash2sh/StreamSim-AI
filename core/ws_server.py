@@ -137,6 +137,8 @@ def create_app(
         engine.apply_config(config)
         if pacer is not None and hasattr(pacer, "set_chat_chaos"):
             pacer.set_chat_chaos(config.chat_chaos)
+        if pacer is not None and hasattr(pacer, "set_include_streamers"):
+            pacer.set_include_streamers(config.include_streamers)
         if media_queue is not None:
             media_queue.sfx_volume = config.sfx_volume
             media_queue.tts_volume = config.tts_volume

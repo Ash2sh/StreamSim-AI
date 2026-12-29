@@ -121,6 +121,8 @@ class AppConfig(BaseModel):
     donation_cooldown_sec: float = Field(default=20.0, ge=0.0, le=300.0)
     chat_chaos: float = Field(default=0.6, ge=0.1, le=1.0)
     hype_sensitivity: float = Field(default=1.0, ge=0.2, le=2.5)
+    include_streamers: bool = True
+    chat_language: str = "en"
     headphones_tip_dismissed: bool = False
 
     # Server & Hotkeys

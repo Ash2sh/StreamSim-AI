@@ -135,6 +135,12 @@ def test_zero_vendor_mentions_in_repo() -> None:
     assert offenders == [], f"Vendor-specific mentions found in: {offenders}"
 
 
+def test_build_script_bundles_usernames_csv() -> None:
+    root = Path(__file__).resolve().parent.parent
+    ps1 = (root / "scripts" / "build_exe.ps1").read_text(encoding="utf-8")
+    assert "usernames.csv" in ps1
+
+
 def test_uvicorn_config_works_when_stdio_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)

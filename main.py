@@ -237,6 +237,7 @@ def _run_check() -> int:
         resource_path("overlay/web/overlay.css"),
         resource_path("overlay/web/overlay.js"),
         resource_path("overlay/web/assets/emotes/emotes_manifest.json"),
+        resource_path("data/usernames.csv"),
     ]
     missing = [str(p) for p in required if not p.exists()]
     if missing:
@@ -271,7 +272,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     registry = FeatureRegistry()
     echo_feat = EchoBurstFeature()
-    dono_feat = DonationsFeature(cooldown_sec=cfg.donation_cooldown_sec)
+    dono_feat = DonationsFeature(cooldown_sec=cfg.donation_cooldown_sec, cast=cast)
     chal_feat = ChallengesFeature()
     registry.register(echo_feat)
     registry.register(dono_feat)
@@ -293,7 +294,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         screen=screen,
         audio=audio,
     )
-    pacer = HypePacer(bus=bus, state=state, chat_chaos=cfg.chat_chaos)
+    pacer = HypePacer(
+        bus=bus,
+        state=state,
+        chat_chaos=cfg.chat_chaos,
+        include_streamers=cfg.include_streamers,
+    )
     media_queue = MediaQueue(
         bus=bus,
         sfx_volume=cfg.sfx_volume,

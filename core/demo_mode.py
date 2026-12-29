@@ -29,7 +29,7 @@ _DEMO_SCENES: list[LLMResponse] = [
         ),
         messages=[
             ChatMessageOut(
-                user="pixel_aria",
+                user="ariavibes",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.WHOLESOME,
                 badges=["vip", "sub"],
@@ -47,7 +47,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 opens_thread=True,
             ),
             ChatMessageOut(
-                user="ModBot_Kai",
+                user="kaizer_mod",
                 tier=ViewerTier.MOD,
                 archetype=Archetype.MOD,
                 badges=["mod", "founder"],
@@ -68,7 +68,7 @@ _DEMO_SCENES: list[LLMResponse] = [
         ),
         messages=[
             ChatMessageOut(
-                user="GigaWhale42",
+                user="dante_btw",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.TROLL,
                 badges=["founder", "sub"],
@@ -76,7 +76,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 text="NO SHOT YOU LIVED THAT OMEGALUL",
             ),
             ChatMessageOut(
-                user="frame_perfect",
+                user="ryuu_fps",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.BACKSEATER,
                 badges=["sub"],
@@ -84,7 +84,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 text="frame perfect dodge PogChamp",
             ),
             ChatMessageOut(
-                user="snack_gremlin",
+                user="mochi_irl",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.HYPE,
                 badges=["prime", "sub"],
@@ -131,7 +131,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 text="thanks for the shoutout! locking in for this run Clap",
             ),
             ChatMessageOut(
-                user="ModBot_Kai",
+                user="kaizer_mod",
                 tier=ViewerTier.MOD,
                 archetype=Archetype.MOD,
                 badges=["mod", "founder"],
@@ -152,7 +152,7 @@ _DEMO_SCENES: list[LLMResponse] = [
         ),
         messages=[
             ChatMessageOut(
-                user="GigaWhale42",
+                user="dante_btw",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.TROLL,
                 badges=["founder", "sub"],
@@ -160,7 +160,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 text="AIN'T NO WAY BRO WALKED RIGHT INTO THAT KEKW",
             ),
             ChatMessageOut(
-                user="pixel_aria",
+                user="ariavibes",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.WHOLESOME,
                 badges=["vip", "sub"],
@@ -175,7 +175,7 @@ _DEMO_SCENES: list[LLMResponse] = [
         hype_delta=20,
         messages=[
             ChatMessageOut(
-                user="frame_perfect",
+                user="ryuu_fps",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.BACKSEATER,
                 badges=["sub"],
@@ -183,7 +183,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 text="CLEANEST CLEAR ALL WEEK EZ Clap",
             ),
             ChatMessageOut(
-                user="snack_gremlin",
+                user="mochi_irl",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.HYPE,
                 badges=["prime", "sub"],
@@ -210,7 +210,7 @@ _DEMO_SCENES: list[LLMResponse] = [
                 opens_thread=True,
             ),
             ChatMessageOut(
-                user="pixel_aria",
+                user="ariavibes",
                 tier=ViewerTier.REGULAR,
                 archetype=Archetype.WHOLESOME,
                 badges=["vip", "sub"],

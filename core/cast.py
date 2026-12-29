@@ -51,7 +51,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
     now = time.time()
     seeds = [
         ViewerProfile(
-            username="ModBot_Kai",
+            username="kaizer_mod",
             tier=ViewerTier.MOD,
             archetype=Archetype.MOD,
             color="#00AD03",
@@ -64,7 +64,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
             last_seen=now,
         ),
         ViewerProfile(
-            username="GigaWhale42",
+            username="dante_btw",
             tier=ViewerTier.REGULAR,
             archetype=Archetype.TROLL,
             color="#FF4500",
@@ -78,7 +78,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
             last_seen=now,
         ),
         ViewerProfile(
-            username="pixel_aria",
+            username="ariavibes",
             tier=ViewerTier.REGULAR,
             archetype=Archetype.WHOLESOME,
             color="#FF69B4",
@@ -91,7 +91,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
             last_seen=now,
         ),
         ViewerProfile(
-            username="frame_perfect",
+            username="ryuu_fps",
             tier=ViewerTier.REGULAR,
             archetype=Archetype.BACKSEATER,
             color="#1E90FF",
@@ -104,7 +104,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
             last_seen=now,
         ),
         ViewerProfile(
-            username="snack_gremlin",
+            username="mochi_irl",
             tier=ViewerTier.REGULAR,
             archetype=Archetype.HYPE,
             color="#DAA520",
@@ -159,6 +159,10 @@ class CastManager:
             if k.lower() == low:
                 return k
         return None
+
+    def get_viewer(self, username: str) -> Optional[ViewerProfile]:
+        key = self._find_key(username)
+        return self.viewers.get(key) if key is not None else None
 
     def _evaluate_promotion(self, v: ViewerProfile) -> None:
         if v.tier == ViewerTier.MOD:
@@ -264,7 +268,8 @@ class CastManager:
         if not user or amount <= 0:
             return
         key = self._find_key(user)
-        v = self.viewers[key] if key else self.upsert_from_message(user)
+        voice_style = str(payload.get("voice_style", "male_energetic"))
+        v = self.viewers[key] if key else self.upsert_from_message(user, voice_style=voice_style)
         v.total_donated += amount
         v.loyalty += 4
         v.last_seen = time.time()
@@ -288,8 +293,16 @@ class CastManager:
             random.sample(familiars, k=min(familiar_count, len(familiars))) if familiars else []
         )
 
+        now = time.time()
         out: list[dict[str, Any]] = []
         for v in picked_regs + picked_fams:
+            ago_sec = max(0, int(now - v.last_seen))
+            if ago_sec < 120:
+                presence = "active"
+            elif ago_sec < 1800:
+                presence = "returning"
+            else:
+                presence = "long_time_no_see"
             out.append(
                 {
                     "user": v.username,
@@ -297,6 +310,13 @@ class CastManager:
                     "archetype": v.archetype.value,
                     "badges": v.badges,
                     "color": v.color,
+                    "voice_style": v.voice_style,
+                    "messages_seen": v.messages_seen,
+                    "streamer_replies": v.streamer_replies,
+                    "total_donated": round(v.total_donated, 2),
+                    "last_seen_ago_sec": ago_sec,
+                    "presence": presence,
+                    "can_use_long_term_memories": v.tier in (ViewerTier.REGULAR, ViewerTier.MOD),
                     "personal_notes": v.personal_notes,
                 }
             )

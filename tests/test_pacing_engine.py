@@ -241,3 +241,88 @@ def test_hype_pacer_chaos_scaling() -> None:
     assert pacer.chat_chaos == 1.0
     pacer.set_chat_chaos(0.1)
     assert pacer.chat_chaos == 0.1
+
+
+async def test_donation_uses_stored_viewer_voice_style(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    cast.upsert_from_message("steady_donor", voice_style="female_warm")
+    dono = DonationsFeature(cooldown_sec=0.0, cast=cast)
+
+    seen: list[dict] = []
+    bus.subscribe("donation.accepted", lambda p: seen.append(p))
+    await dono.handle(
+        {"type": "donation", "user": "steady_donor", "amount": 10.0, "voice_style": "male_deep", "text": "hey!"},
+        state,
+        bus,
+    )
+    assert len(seen) == 1
+    assert seen[0]["voice_style"] == "female_warm"
+
+
+async def test_engine_deduplicates_identical_and_near_duplicate_messages(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig()
+    engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=MagicMock())
+
+    queued: list[list[dict]] = []
+    bus.subscribe("chat.queued", lambda p: queued.append(p["messages"]))
+
+    resp1 = LLMResponse(
+        messages=[
+            ChatMessageOut(user="user_a", text="that boss dodge was insane bro"),
+            ChatMessageOut(user="user_b", text="KEKW"),
+        ]
+    )
+    await engine.apply_llm_response(resp1, retrieved_memories=[])
+    assert len(queued[0]) == 2
+
+    # Same user repeats exact line; another user posts near-duplicate multi-word line; short emote still passes
+    resp2 = LLMResponse(
+        messages=[
+            ChatMessageOut(user="user_a", text="that boss dodge was insane bro"),
+            ChatMessageOut(user="user_c", text="that boss dodge was insane bro!"),
+            ChatMessageOut(user="user_d", text="KEKW"),
+        ]
+    )
+    await engine.apply_llm_response(resp2, retrieved_memories=[])
+    assert len(queued[1]) == 1
+    assert queued[1][0]["user"] == "user_d"
+
+
+async def test_high_hype_supplements_echo_and_quiet_ambient(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    state.hype = 92
+    delivered: list[dict] = []
+    bus.subscribe("ws.broadcast", lambda p: delivered.append(p["payload"]) if p["type"] == "chat_message" else None)
+
+    pacer = HypePacer(bus=bus, state=state, delay_scale=0.01, include_streamers=False)
+    await pacer.start()
+    await bus.publish(
+        "chat.queued",
+        {"messages": [{"user": "real_chatter", "tier": "regular", "badges": [], "color": "#fff", "text": "LET'S GO", "is_echo": False}]},
+    )
+    await pacer.join()
+    await pacer.stop()
+    assert any(m.get("is_echo") for m in delivered)
+
+    # Quiet ambient message when idle without LLM calls
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    engine = StreamEngine(config=AppConfig(chat_language="ru"), state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=MagicMock())
+    assert "Russian" in engine.system_prompt
+    ambient_batches: list[list[dict]] = []
+    bus.subscribe("chat.queued", lambda p: ambient_batches.append(p["messages"]))
+    emitted = await engine.maybe_emit_quiet_ambient(force=True)
+    assert emitted is True
+    assert len(ambient_batches) == 1
+
+    engine.apply_config(AppConfig(chat_language="es"))
+    assert "Spanish" in engine.system_prompt

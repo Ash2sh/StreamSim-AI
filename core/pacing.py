@@ -9,22 +9,12 @@ from typing import Any, Optional
 
 from core.event_bus import EventBus
 from core.state import StreamState
+from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
 
-_ECHO_NAMES = (
-    "pixel_wave",
-    "turbo_lurk",
-    "cafe_latte",
-    "neon_owl",
-    "retro_byte",
-    "glitch_cat",
-    "snack_time",
-    "chill_fox",
-    "moon_drifter",
-    "cobalt_gg",
-)
 _ECHO_COLORS = ("#9147FF", "#1E90FF", "#00FF7F", "#FF69B4", "#DAA520", "#FF4500")
+_HYPE_TOKENS = ("PogChamp", "POGGERS", "KEKW", "OMEGALUL", "Clap", "catJAM", "LULW", "GIGACHAD")
 
 
 def delay_range_for_hype(hype: int) -> tuple[float, float]:
@@ -46,11 +36,13 @@ class HypePacer:
         state: StreamState,
         delay_scale: float = 1.0,
         chat_chaos: float = 0.6,
+        include_streamers: bool = True,
     ) -> None:
         self.bus = bus
         self.state = state
         self.delay_scale = delay_scale
         self.chat_chaos = max(0.1, min(1.0, float(chat_chaos)))
+        self.include_streamers = include_streamers
         self._buffer: deque[dict[str, Any]] = deque()
         self._has_items = asyncio.Event()
         self._drained = asyncio.Event()
@@ -74,13 +66,43 @@ class HypePacer:
     async def join(self) -> None:
         await self._drained.wait()
 
-    async def _on_chat_queued(self, payload: dict[str, Any]) -> None:
-        msgs = payload.get("messages", [])
-        if msgs:
-            await self.enqueue_batch(msgs)
-
     def set_chat_chaos(self, chat_chaos: float) -> None:
         self.chat_chaos = max(0.1, min(1.0, float(chat_chaos)))
+
+    def set_include_streamers(self, include_streamers: bool) -> None:
+        self.include_streamers = bool(include_streamers)
+
+    def _build_echo_messages(self, tokens: list[str], count: int) -> list[dict[str, Any]]:
+        handles = get_username_pool().sample_many(count, include_streamers=self.include_streamers)
+        return [
+            {
+                "user": handles[i] if i < len(handles) else f"chatter_{i}",
+                "tier": "newcomer",
+                "badges": [],
+                "color": random.choice(_ECHO_COLORS),
+                "text": random.choice(tokens),
+                "is_echo": True,
+            }
+            for i in range(count)
+        ]
+
+    async def _on_chat_queued(self, payload: dict[str, Any]) -> None:
+        msgs = payload.get("messages", [])
+        if not msgs:
+            return
+        batch = list(msgs)
+        # Supplement high-hype (>80) batches with free hype-train echo items (zero extra LLM tokens)
+        if self.state.hype > 80 and not all(m.get("is_echo") for m in batch):
+            sup_count = max(2, min(5, int(round(3 * (0.5 + self.chat_chaos)))))
+            echo_items = self._build_echo_messages(list(_HYPE_TOKENS), sup_count)
+            interleaved: list[dict[str, Any]] = []
+            for idx, m in enumerate(batch):
+                interleaved.append(m)
+                if idx < len(echo_items):
+                    interleaved.append(echo_items[idx])
+            interleaved.extend(echo_items[len(batch) :])
+            batch = interleaved
+        await self.enqueue_batch(batch)
 
     async def _on_echo_burst(self, payload: dict[str, Any]) -> None:
         tokens = [str(t).strip() for t in payload.get("tokens", []) if str(t).strip()]
@@ -89,18 +111,7 @@ class HypePacer:
         count = max(1, min(12, scaled_count))
         if not tokens:
             return
-        echo_msgs = [
-            {
-                "user": f"{random.choice(_ECHO_NAMES)}{random.randint(10, 99)}",
-                "tier": "newcomer",
-                "badges": [],
-                "color": random.choice(_ECHO_COLORS),
-                "text": random.choice(tokens),
-                "is_echo": True,
-            }
-            for _ in range(count)
-        ]
-        await self.enqueue_batch(echo_msgs)
+        await self.enqueue_batch(self._build_echo_messages(tokens, count))
 
     def _apply_backpressure(self) -> None:
         if len(self._buffer) <= 8:

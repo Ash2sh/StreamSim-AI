@@ -161,3 +161,12 @@ def test_stt_tts_llm_extended_config_defaults(tmp_data_dir: Path) -> None:
     assert cfg.llm_temperature == 0.85
     assert cfg.llm_max_tokens == 900
     assert cfg.custom_instructions == ""
+    assert cfg.include_streamers is True
+    assert cfg.chat_language == "en"
+
+    cfg.include_streamers = False
+    cfg.chat_language = "ru"
+    save_config(cfg)
+    reloaded = load_config()
+    assert reloaded.include_streamers is False
+    assert reloaded.chat_language == "ru"

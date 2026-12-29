@@ -188,6 +188,25 @@
         <div><label>Frame-Diff Threshold (<span id="lbl-diff">0.018</span>)</label><input id="frame_diff_threshold" type="range" min="0.005" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
         <div><label>Chat Chaos (<span id="lbl-chaos">60%</span>)</label><input id="chat_chaos" type="range" min="0.1" max="1" step="0.05" oninput="updateRangeLabels()" /></div>
         <div><label>Hype Sensitivity (<span id="lbl-hype">1.0x</span>)</label><input id="hype_sensitivity" type="range" min="0.2" max="2.5" step="0.1" oninput="updateRangeLabels()" /></div>
+        <div>
+          <label>Chat Language</label>
+          <select id="chat_language">
+            <option value="en">English (en)</option>
+            <option value="ru">Russian (ru)</option>
+            <option value="es">Spanish (es)</option>
+            <option value="de">German (de)</option>
+            <option value="fr">French (fr)</option>
+            <option value="pt">Portuguese (pt)</option>
+            <option value="ja">Japanese (ja)</option>
+            <option value="ko">Korean (ko)</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+            <input type="checkbox" id="include_streamers" style="width:auto;" />
+            Include Real Twitch Streamer Handles in Chat
+          </label>
+        </div>
       </div>
       <div class="grid3" style="margin-top:12px;">
         <div><label>Manual Category</label><input id="ctx-category" placeholder="Just Chatting" /></div>
@@ -342,6 +361,8 @@
       document.getElementById("frame_diff_threshold").value = cfg.frame_diff_threshold ?? 0.018;
       document.getElementById("chat_chaos").value = cfg.chat_chaos ?? 0.6;
       document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity ?? 1.0;
+      document.getElementById("chat_language").value = cfg.chat_language || "en";
+      document.getElementById("include_streamers").checked = cfg.include_streamers !== false;
       document.getElementById("demo_mode").checked = Boolean(cfg.demo_mode);
       document.getElementById("debug_mode").checked = Boolean(cfg.debug_mode);
 
@@ -488,6 +509,8 @@
         frame_diff_threshold: Number(document.getElementById("frame_diff_threshold").value),
         chat_chaos: Number(document.getElementById("chat_chaos").value),
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),
+        chat_language: document.getElementById("chat_language").value || "en",
+        include_streamers: document.getElementById("include_streamers").checked,
         debug_mode: document.getElementById("debug_mode").checked,
         hotkeys: {
           mic_mute: document.getElementById("hk-mic").value.trim().toLowerCase(),

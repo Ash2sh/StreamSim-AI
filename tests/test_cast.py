@@ -87,17 +87,17 @@ async def test_cast_donation_event_updates_loyalty_and_promotes(tmp_data_dir: Pa
 
 def test_cast_existing_profile_preserves_archetype_and_color(tmp_data_dir: Path) -> None:
     cast = CastManager()
-    # Seeded regular GigaWhale42 has TROLL + #FF4500
-    orig_arch = cast.viewers["GigaWhale42"].archetype
-    orig_color = cast.viewers["GigaWhale42"].color
-    v = cast.upsert_from_message("GigaWhale42", archetype=Archetype.WHOLESOME, color="#000000")
+    reg_key = next(k for k, v in cast.viewers.items() if v.tier == ViewerTier.REGULAR)
+    orig_arch = cast.viewers[reg_key].archetype
+    orig_color = cast.viewers[reg_key].color
+    v = cast.upsert_from_message(reg_key, archetype=Archetype.WHOLESOME, color="#000000")
     assert v.archetype == orig_arch
     assert v.color == orig_color
 
-    # Seeded mod ModBot_Kai
-    mod_arch = cast.viewers["ModBot_Kai"].archetype
-    mod_color = cast.viewers["ModBot_Kai"].color
-    vm = cast.upsert_from_message("ModBot_Kai", archetype=Archetype.SPAMMER, color="#FFFFFF")
+    mod_key = next(k for k, v in cast.viewers.items() if v.tier == ViewerTier.MOD)
+    mod_arch = cast.viewers[mod_key].archetype
+    mod_color = cast.viewers[mod_key].color
+    vm = cast.upsert_from_message(mod_key, archetype=Archetype.SPAMMER, color="#FFFFFF")
     assert vm.archetype == mod_arch
     assert vm.color == mod_color
 
@@ -139,3 +139,47 @@ def test_cast_passive_messages_cap_at_familiar_without_engagement(tmp_data_dir: 
     # Genuine engagement promotes to regular
     cast.record_interaction("quiet_chatter", viewer_note="Loves synthwave", loyalty_boost=5)
     assert cast.viewers["quiet_chatter"].tier == ViewerTier.REGULAR
+
+
+def test_cast_preserves_existing_viewers_json_untouched(tmp_data_dir: Path) -> None:
+    existing = {
+        "schema_version": 1,
+        "viewers": {
+            "my_custom_regular": {
+                "username": "my_custom_regular",
+                "tier": "regular",
+                "archetype": "wholesome",
+                "color": "#123ABC",
+                "badges": ["sub"],
+                "voice_style": "female_warm",
+                "loyalty": 15,
+                "messages_seen": 20,
+                "streamer_replies": 4,
+                "personal_notes": ["Custom saved note"],
+            }
+        },
+    }
+    (tmp_data_dir / "viewers.json").write_text(json.dumps(existing), encoding="utf-8")
+    cast = CastManager()
+    assert list(cast.viewers.keys()) == ["my_custom_regular"]
+    assert cast.viewers["my_custom_regular"].personal_notes == ["Custom saved note"]
+
+
+def test_cast_sample_known_viewers_includes_presence_and_memory_flags(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    for _ in range(3):
+        cast.upsert_from_message("fam_recency", archetype=Archetype.CURIOUS, color="#DAA520")
+
+    sampled = cast.sample_known_viewers()
+    assert len(sampled) >= 4
+    for entry in sampled:
+        assert "last_seen_ago_sec" in entry
+        assert entry["presence"] in ("active", "returning", "long_time_no_see")
+        assert "messages_seen" in entry
+        assert "streamer_replies" in entry
+        assert "total_donated" in entry
+        assert "voice_style" in entry
+        if entry["tier"] in ("regular", "mod"):
+            assert entry["can_use_long_term_memories"] is True
+        else:
+            assert entry["can_use_long_term_memories"] is False

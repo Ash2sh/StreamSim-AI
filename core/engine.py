@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import random
+import time
 from typing import Any, Optional
 
 from ai.client import LLMClient
@@ -19,8 +20,12 @@ from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.state import StreamState
+from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
+
+_AMBIENT_EMOTES = ("catJAM", "pepeJAM", "Clap", "modCheck", "monkaS", "KEKW")
+_AMBIENT_COLORS = ("#9147FF", "#1E90FF", "#00FF7F", "#FF69B4", "#DAA520")
 
 
 class StreamEngine:
@@ -66,7 +71,11 @@ class StreamEngine:
         )
         self.screen = screen
         self.audio = audio
-        self.system_prompt = build_system_prompt(self.registry, custom_instructions=config.custom_instructions)
+        self.system_prompt = build_system_prompt(
+            self.registry,
+            custom_instructions=config.custom_instructions,
+            chat_language=config.chat_language,
+        )
         self.demo = DemoSimulator(self)
 
         self._loop_task: Optional[asyncio.Task[None]] = None
@@ -74,6 +83,8 @@ class StreamEngine:
         self._speech_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=4)
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
         self._tick_counter: int = 0
+        self._last_activity_at: float = time.monotonic()
+        self.quiet_ambient_sec: float = 18.0
 
     def apply_config(self, cfg: AppConfig) -> None:
         """Hot-reload AI provider, STT, feature, and capture settings when config changes."""
@@ -88,7 +99,11 @@ class StreamEngine:
         dono_feat = self.registry.get("donation")
         if dono_feat is not None and hasattr(dono_feat, "cooldown_sec"):
             dono_feat.cooldown_sec = cfg.donation_cooldown_sec
-        self.system_prompt = build_system_prompt(self.registry, custom_instructions=cfg.custom_instructions)
+        self.system_prompt = build_system_prompt(
+            self.registry,
+            custom_instructions=cfg.custom_instructions,
+            chat_language=cfg.chat_language,
+        )
         self.client = LLMClient(
             base_url=cfg.api_base_url,
             api_key=cfg.api_key,
@@ -197,6 +212,7 @@ class StreamEngine:
                     )
 
                 if skipped and not has_voice:
+                    await self.maybe_emit_quiet_ambient()
                     await asyncio.sleep(1.0)
                     continue
 
@@ -212,6 +228,7 @@ class StreamEngine:
                     registry=self.registry,
                     query=speech_text,
                     query_embedding=query_emb,
+                    include_streamers=self.config.include_streamers,
                 )
                 resp = await self.client.analyze(
                     self.system_prompt,
@@ -230,12 +247,31 @@ class StreamEngine:
                 logger.exception("StreamEngine loop error")
                 await asyncio.sleep(2.0)
 
+    async def maybe_emit_quiet_ambient(self, force: bool = False) -> bool:
+        """Keep chat softly alive during extended quiet periods without making LLM API calls."""
+        now = time.monotonic()
+        if not force and (now - self._last_activity_at) < self.quiet_ambient_sec:
+            return False
+        self._last_activity_at = now
+        user = get_username_pool().sample_one(include_streamers=self.config.include_streamers)
+        msg = {
+            "user": user,
+            "tier": "newcomer",
+            "badges": [],
+            "color": random.choice(_AMBIENT_COLORS),
+            "text": random.choice(_AMBIENT_EMOTES),
+            "is_echo": True,
+        }
+        await self.bus.publish("chat.queued", {"messages": [msg], "hype": self.state.hype})
+        return True
+
     async def apply_llm_response(
         self,
         resp: LLMResponse,
         retrieved_memories: list[dict[str, Any]],
         frame_diff_skipped: bool = False,
     ) -> None:
+        self._last_activity_at = time.monotonic()
         if resp.scene_summary:
             self.state.add_scene(resp.scene_summary)
 
@@ -276,6 +312,8 @@ class StreamEngine:
 
         queued_msgs: list[dict[str, Any]] = []
         for m in resp.messages:
+            if self.state.is_duplicate_message(m.user, m.text):
+                continue
             profile = self.cast.upsert_from_message(
                 m.user,
                 archetype=m.archetype,

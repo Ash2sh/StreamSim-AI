@@ -16,6 +16,7 @@ Write-Host "Building StreamSim-AI (--onedir)..."
     --windowed `
     --name "StreamSim-AI" `
     --add-data "overlay\web;overlay\web" `
+    --add-data "data\usernames.csv;data" `
     --collect-data webview `
     --hidden-import webview.platforms.edgechromium `
     --hidden-import clr_loader `

@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ai.schemas import StreamContext
+
+_DEDUP_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+
+
+def _norm_tokens(text: str) -> list[str]:
+    return _DEDUP_TOKEN_RE.findall(text.casefold())
 
 
 @dataclass
@@ -59,6 +66,29 @@ class StreamState:
 
     def add_message(self, msg: dict[str, Any]) -> None:
         self.recent_messages.append(msg)
+
+    def is_duplicate_message(self, user: str, text: str) -> bool:
+        """Detect exact same-user repeats and near-duplicate multi-word lines in recent chat."""
+        clean = text.strip()
+        if not clean:
+            return True
+        norm_text = clean.casefold()
+        user_low = user.strip().casefold()
+        toks = _norm_tokens(clean)
+        tok_set = frozenset(toks)
+
+        for prev in self.recent_messages:
+            prev_text = str(prev.get("text", "")).strip()
+            prev_user = str(prev.get("user", "")).strip().casefold()
+            if prev_user == user_low and prev_text.casefold() == norm_text:
+                return True
+            if len(toks) >= 4:
+                prev_toks = frozenset(_norm_tokens(prev_text))
+                if len(prev_toks) >= 4:
+                    union_len = len(tok_set | prev_toks)
+                    if union_len > 0 and (len(tok_set & prev_toks) / union_len) >= 0.85:
+                        return True
+        return False
 
     def add_pending_thread(self, user: str, text: str) -> None:
         self.prune_expired_threads()

@@ -9,6 +9,29 @@ from core.cast import CastManager
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.state import StreamState
+from core.usernames import get_username_pool
+
+_LANGUAGE_NAMES: dict[str, str] = {
+    "en": "English",
+    "ru": "Russian",
+    "es": "Spanish",
+    "de": "German",
+    "fr": "French",
+    "pt": "Portuguese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "zh": "Chinese",
+    "uk": "Ukrainian",
+    "pl": "Polish",
+    "tr": "Turkish",
+}
+
+
+def resolve_language_name(code_or_name: str) -> str:
+    clean = (code_or_name or "en").strip()
+    if not clean:
+        return "English"
+    return _LANGUAGE_NAMES.get(clean.lower(), clean)
 
 
 def load_available_emotes() -> list[str]:
@@ -27,24 +50,34 @@ def build_system_prompt(
     registry: FeatureRegistry,
     emotes: Optional[list[str]] = None,
     custom_instructions: str = "",
+    chat_language: str = "en",
 ) -> str:
     """Assemble 100% static, prompt-cache-friendly system prompt once at startup."""
     emote_list = ", ".join(emotes if emotes is not None else load_available_emotes())
     feature_blocks = registry.build_prompt_instructions()
+    lang_name = resolve_language_name(chat_language)
     custom_block = f"\nCUSTOM STREAMER INSTRUCTIONS:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
 
     return (
-        "You are simulating a hyper-realistic English-language Twitch livestream chat reacting in real time "
+        f"You are simulating a hyper-realistic {lang_name}-language Twitch livestream chat reacting in real time "
         "to the streamer's screen and microphone.\n\n"
         "CORE REALISM RULES:\n"
-        "- Generate 3 to 7 authentic Twitch chat messages matching the current hype and stream_context.\n"
-        "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
-        "- Use real Twitch slang and ONLY emotes from this list: "
+        f"- Write chat messages naturally in {lang_name} using authentic Twitch slang and ONLY emotes from this list: "
         f"[{emote_list}].\n"
-        "- Respect viewer tiers:\n"
-        "  * 'newcomer': first-time or casual chatter. Reacts ONLY to live screen/speech. NEVER reference long_term_memories.\n"
-        "  * 'familiar': returning viewer who may reference their own personal_notes.\n"
-        "  * 'regular' / 'mod': loyal community members who know inside jokes and CAN reference long_term_memories.\n"
+        "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
+        "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
+        "- USERNAMES: Prefer handles from 'known_viewers' for regulars/familiars and pick newcomers from "
+        "'suggested_newcomer_handles' (or similar varied lowercase/leetspeak Twitch handles). NEVER invent generic "
+        "AI-cliché usernames like 'PixelGamer42', 'CyberNinja99', or 'NeonDragon'.\n"
+        "- CHATTER-TO-CHATTER CONVERSATIONS: Chatters are a living community—when natural, let 1-2 messages reply to "
+        "or @mention someone in 'recent_messages' (agreeing, roasting a backseater, laughing at a troll, or welcoming "
+        "a returning regular). Do not force @mentions on every line.\n"
+        "- STRICT MEMORY ACCESS POLICY:\n"
+        "  * 'newcomer': Reacts ONLY to live screen/speech/chat. NEVER reference 'personal_notes' or 'long_term_memories'.\n"
+        "  * 'familiar': Listed in 'memory_access_policy.personal_notes_allowed_users'. May reference their own 'personal_notes', "
+        "but NEVER 'long_term_memories'.\n"
+        "  * 'regular' / 'mod': Listed in 'memory_access_policy.long_term_memories_allowed_users'. Only these viewers may "
+        "reference 'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally.\n"
         "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
         "(set opens_thread: true).\n"
         "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
@@ -73,6 +106,7 @@ def build_user_context(
     registry: FeatureRegistry,
     query: str = "",
     query_embedding: Optional[list[float]] = None,
+    include_streamers: bool = True,
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -92,6 +126,17 @@ def build_user_context(
         for t in state.pending_threads
     ]
 
+    known_viewers = cast.sample_known_viewers()
+    known_names = {v["user"] for v in known_viewers}
+    suggested_newcomers = get_username_pool().sample_many(
+        5,
+        include_streamers=include_streamers,
+        exclude=known_names,
+    )
+
+    ltm_allowed = [v["user"] for v in known_viewers if v.get("can_use_long_term_memories")]
+    notes_allowed = [v["user"] for v in known_viewers]
+
     effective_query = query.strip() or " ".join(
         [state.stream_context.category, state.stream_context.topic]
         + [s["summary"] for s in scenes[-2:]]
@@ -105,7 +150,13 @@ def build_user_context(
         "recent_speeches": speeches,
         "recent_messages": messages,
         "pending_threads": pending,
-        "known_viewers": cast.sample_known_viewers(),
+        "known_viewers": known_viewers,
+        "suggested_newcomer_handles": suggested_newcomers,
+        "memory_access_policy": {
+            "long_term_memories_allowed_users": ltm_allowed,
+            "personal_notes_allowed_users": notes_allowed,
+            "newcomers_forbidden_from_memories": True,
+        },
         "long_term_memories": memories,
         "feature_states": registry.collect_context_states(state),
     }

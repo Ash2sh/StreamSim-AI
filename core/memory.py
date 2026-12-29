@@ -79,7 +79,13 @@ class StreamMemory:
         token_cache: list[tuple[frozenset[str], frozenset[str]]] = []
         dim: Optional[int] = None
         for i, entry in enumerate(self.entries):
-            tag_set = frozenset(t.casefold().strip() for t in entry.tags if t.strip())
+            tag_tokens: list[str] = []
+            for tag in entry.tags:
+                clean = tag.casefold().strip()
+                if clean:
+                    tag_tokens.append(clean)
+                    tag_tokens.extend(_tokenize(clean))
+            tag_set = frozenset(tag_tokens)
             doc_set = frozenset(_tokenize(entry.summary)) | tag_set
             token_cache.append((doc_set, tag_set))
             if entry.embedding:

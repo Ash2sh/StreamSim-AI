@@ -1,0 +1,27 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from core.usernames import UsernamePool
+
+
+def test_username_pool_loads_real_csv_and_filters_streamers() -> None:
+    pool = UsernamePool()
+    assert len(pool.all_handles) >= 40000
+    assert len(pool.streamer_handles) >= 25000
+    assert len(pool.non_streamer_handles) >= 9000
+
+    for _ in range(30):
+        h = pool.sample_one(include_streamers=False)
+        assert h
+        assert pool.is_streamer(h) is False
+
+    many = pool.sample_many(10, include_streamers=True, exclude={"xqc", "shroud"})
+    assert len(many) == 10
+    assert len(set(many)) == 10
+
+
+def test_username_pool_missing_csv_falls_back_cleanly(tmp_path: Path) -> None:
+    pool = UsernamePool(csv_path=tmp_path / "does_not_exist.csv")
+    h = pool.sample_one(include_streamers=False)
+    assert isinstance(h, str) and len(h) > 0

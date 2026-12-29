@@ -85,3 +85,13 @@ def test_memory_local_retrieval_matches_cyrillic_and_unicode(tmp_data_dir: Path)
     hits_uni = mem.retrieve("café", top_k=1)
     assert len(hits_uni) == 1
     assert "Café" in hits_uni[0]["summary"]
+
+
+def test_memory_compound_tags_match_individual_tokens(tmp_data_dir: Path) -> None:
+    mem = StreamMemory()
+    mem.add_memory(summary="Unrelated filler", tags=["misc"], importance=5)
+    mem.add_memory(summary="Cleared Malenia", tags=["no-hit", "boss fight", "без урона"], importance=2)
+
+    assert "Malenia" in mem.retrieve("hit", top_k=1)[0]["summary"]
+    assert "Malenia" in mem.retrieve("fight", top_k=1)[0]["summary"]
+    assert "Malenia" in mem.retrieve("урона", top_k=1)[0]["summary"]

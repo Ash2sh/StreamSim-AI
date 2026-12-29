@@ -46,8 +46,9 @@ def _pick_gif_for_tier(tier: str) -> str:
 class DonationsFeature(BaseFeature):
     event_type = "donation"
 
-    def __init__(self, cooldown_sec: float = 20.0) -> None:
+    def __init__(self, cooldown_sec: float = 20.0, cast: Any = None) -> None:
         self.cooldown_sec = cooldown_sec
+        self.cast = cast
 
     def prompt_instruction(self) -> str:
         return (
@@ -70,6 +71,12 @@ class DonationsFeature(BaseFeature):
         if not force and state.last_donation_at and (now - state.last_donation_at) < self.cooldown_sec:
             return
         parsed = DonationEvent.model_validate(event)
+        voice_style = parsed.voice_style
+        if self.cast is not None and hasattr(self.cast, "get_viewer"):
+            existing = self.cast.get_viewer(parsed.user)
+            if existing is not None and existing.voice_style:
+                voice_style = existing.voice_style
+
         tier = tier_for_amount(parsed.amount)
         state.last_donation_at = now
         state.donations_total += parsed.amount
@@ -81,7 +88,7 @@ class DonationsFeature(BaseFeature):
                 "user": parsed.user,
                 "amount": parsed.amount,
                 "tier": tier,
-                "voice_style": parsed.voice_style,
+                "voice_style": voice_style,
                 "text": parsed.text,
                 "gif_url": _pick_gif_for_tier(tier),
             },

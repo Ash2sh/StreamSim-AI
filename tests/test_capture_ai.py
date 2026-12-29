@@ -12,7 +12,7 @@ from PIL import Image
 
 from ai.client import LLMClient, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context
-from ai.schemas import LLMResponse
+from ai.schemas import Archetype, LLMResponse
 from ai.stt import SpeechToText
 from capture.audio import AudioCapturer, compute_rms
 from capture.screen import ScreenCapturer
@@ -134,6 +134,30 @@ def test_prompts_static_system_and_dynamic_user_context(tmp_data_dir: Path) -> N
     assert len(user_ctx["pending_threads"]) == 1
     assert len(user_ctx["known_viewers"]) >= 3
     assert "pushups" in user_ctx["long_term_memories"][0]["summary"]
+
+
+def test_prompts_chatter_conversations_memory_scoping_and_language(tmp_data_dir: Path) -> None:
+    reg = FeatureRegistry()
+    ru_1 = build_system_prompt(reg, emotes=["KEKW", "PogChamp"], chat_language="ru")
+    ru_2 = build_system_prompt(reg, emotes=["KEKW", "PogChamp"], chat_language="ru")
+    assert ru_1 == ru_2
+    assert "Russian" in ru_1
+    assert "@mention" in ru_1
+
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+    mem.add_memory("Inside joke", tags=["lore"], importance=5)
+
+    for _ in range(3):
+        cast.upsert_from_message("only_familiar", archetype=Archetype.CURIOUS, color="#DAA520")
+
+    ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg, include_streamers=False)
+    assert "suggested_newcomer_handles" in ctx
+    assert len(ctx["suggested_newcomer_handles"]) >= 3
+    policy = ctx["memory_access_policy"]
+    assert "only_familiar" in policy["personal_notes_allowed_users"]
+    assert "only_familiar" not in policy["long_term_memories_allowed_users"]
 
 
 def test_defensive_json_parser_handles_fences_prose_and_garbage() -> None:
