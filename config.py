@@ -112,6 +112,7 @@ class AppConfig(BaseModel):
     model: str = "gpt-4o-mini"
     embedding_model: str = ""
     api_cooldown_sec: float = Field(default=4.5, ge=4.0, le=30.0)
+    llm_timeout_sec: float = Field(default=20.0, ge=5.0, le=120.0)
     llm_temperature: float = Field(default=0.85, ge=0.0, le=2.0)
     llm_max_tokens: int = Field(default=900, ge=200, le=4096)
     custom_instructions: str = ""

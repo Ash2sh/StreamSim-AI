@@ -7,7 +7,7 @@ import random
 import time
 from typing import Any, Optional
 
-from ai.client import LLMClient
+from ai.client import LLMClient, is_local_api_url
 from ai.prompts import build_system_prompt, build_user_context
 from ai.schemas import LLMResponse
 from ai.stt import SpeechToText, build_stt_initial_prompt
@@ -58,6 +58,7 @@ class StreamEngine:
             model=config.model,
             embedding_model=config.embedding_model,
             cooldown_sec=config.api_cooldown_sec,
+            timeout_sec=config.llm_timeout_sec,
             temperature=config.llm_temperature,
             max_tokens=config.llm_max_tokens,
         )
@@ -123,6 +124,7 @@ class StreamEngine:
             model=cfg.model,
             embedding_model=cfg.embedding_model,
             cooldown_sec=cfg.api_cooldown_sec,
+            timeout_sec=cfg.llm_timeout_sec,
             temperature=cfg.llm_temperature,
             max_tokens=cfg.llm_max_tokens,
         )
@@ -282,10 +284,17 @@ class StreamEngine:
         )
         return 0.0
 
+    def _should_run_demo(self) -> bool:
+        if self.config.demo_mode:
+            return True
+        if self.config.api_key.strip():
+            return False
+        return not is_local_api_url(self.config.api_base_url)
+
     async def _main_loop(self) -> None:
         while self.state.is_live:
             try:
-                if self.config.demo_mode or not self.config.api_key:
+                if self._should_run_demo():
                     await self.demo.run_one_tick()
                     await asyncio.sleep(4.5)
                     continue
@@ -429,6 +438,8 @@ class StreamEngine:
                         "promoted_viewers": list(self.cast.promoted_recent[-5:]),
                         "raw_json": self.client.last_raw_json,
                         "frame_diff_skipped": frame_diff_skipped,
+                        "llm_error": getattr(self.client, "last_error", ""),
+                        "llm_timed_out": bool(getattr(self.client, "last_timed_out", False)),
                     },
                 },
             )

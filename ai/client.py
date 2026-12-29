@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import json
 import logging
 import re
 import time
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from openai import AsyncOpenAI
 
@@ -15,6 +17,27 @@ from ai.schemas import LLMResponse
 logger = logging.getLogger(__name__)
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+
+def is_local_api_url(url: str) -> bool:
+    """Return True when url points to localhost / loopback / local bind address."""
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+        host = (parsed.hostname or "").strip().lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost") or host == "0.0.0.0":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_unspecified
+    except ValueError:
+        return False
 
 
 def parse_llm_response(raw_text: str) -> LLMResponse:
@@ -55,7 +78,7 @@ class LLMClient:
         model: str,
         embedding_model: str = "",
         cooldown_sec: float = 4.5,
-        timeout_sec: float = 12.0,
+        timeout_sec: float = 20.0,
         temperature: float = 0.85,
         max_tokens: int = 900,
         sdk_client: Optional[Any] = None,
@@ -65,7 +88,7 @@ class LLMClient:
         self.model = model
         self.embedding_model = embedding_model.strip()
         self.cooldown_sec = max(4.0, float(cooldown_sec))
-        self.timeout_sec = timeout_sec
+        self.timeout_sec = max(0.05, float(timeout_sec))
         self.temperature = temperature
         self.max_tokens = max_tokens
         self._client = sdk_client or AsyncOpenAI(
@@ -76,6 +99,20 @@ class LLMClient:
         self._last_call_at: float = 0.0
         self.last_raw_json: str = ""
         self.latencies_ms: list[float] = []
+        self.last_error: str = ""
+        self.last_timed_out: bool = False
+        self.last_latency_ms: float = 0.0
+
+    def get_debug_status(self) -> dict[str, Any]:
+        return {
+            "model": self.model,
+            "base_url": self.base_url,
+            "timeout_sec": self.timeout_sec,
+            "cooldown_sec": self.cooldown_sec,
+            "last_latency_ms": round(self.last_latency_ms, 1),
+            "last_timed_out": self.last_timed_out,
+            "last_error": self.last_error,
+        }
 
     def can_call(self) -> bool:
         return (time.monotonic() - self._last_call_at) >= self.cooldown_sec
@@ -87,7 +124,6 @@ class LLMClient:
         jpeg_bytes: Optional[bytes] = None,
         wav_bytes: Optional[bytes] = None,
     ) -> LLMResponse:
-        self._last_call_at = time.monotonic()
         content_parts: list[dict[str, Any]] = [
             {"type": "text", "text": json.dumps(user_context, ensure_ascii=False)}
         ]
@@ -123,13 +159,27 @@ class LLMClient:
                 timeout=self.timeout_sec,
             )
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.last_latency_ms = elapsed_ms
             self.latencies_ms = (self.latencies_ms + [elapsed_ms])[-20:]
+            self.last_error = ""
+            self.last_timed_out = False
             raw = resp.choices[0].message.content or ""
             self.last_raw_json = raw
             return parse_llm_response(raw)
+        except asyncio.TimeoutError:
+            self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
+            self.last_timed_out = True
+            self.last_error = f"timeout after {self.timeout_sec:.1f}s"
+            logger.warning("LLM analyze timed out after %.1fs; returning empty response.", self.timeout_sec)
+            return LLMResponse()
         except Exception as exc:
+            self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
+            self.last_timed_out = False
+            self.last_error = f"{type(exc).__name__}: {exc}"
             logger.warning("LLM analyze failed (%s); returning empty response.", exc)
             return LLMResponse()
+        finally:
+            self._last_call_at = time.monotonic()
 
     async def test_connection(self) -> tuple[bool, str]:
         try:
@@ -141,7 +191,7 @@ class LLMClient:
                     max_tokens=10,
                     temperature=0.0,
                 ),
-                timeout=8.0,
+                timeout=self.timeout_sec,
             )
             ms = int((time.perf_counter() - t0) * 1000)
             reply = (resp.choices[0].message.content or "").strip()

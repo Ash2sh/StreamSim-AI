@@ -580,3 +580,88 @@ async def test_slow_inflight_llm_fills_dead_air_and_stops_on_response(tmp_data_d
     assert len(chat_broadcasts) == 0
 
     await pacer.stop()
+
+
+async def test_local_api_url_allows_live_mode_without_api_key(
+    tmp_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai.client import is_local_api_url
+
+    assert is_local_api_url("http://127.0.0.1:11434/v1") is True
+    assert is_local_api_url("http://localhost:1234/v1") is True
+    assert is_local_api_url("http://[::1]:11434/v1") is True
+    assert is_local_api_url("http://0.0.0.0:8000/v1") is True
+    assert is_local_api_url("https://api.openai.com/v1") is False
+    assert is_local_api_url("https://openrouter.ai/api/v1") is False
+    assert is_local_api_url("https://evil-localhost.com/v1") is False
+    assert is_local_api_url("") is False
+
+    orig_sleep = asyncio.sleep
+    ticks = {"n": 0}
+
+    async def fast_sleep(_sec: float) -> None:
+        ticks["n"] += 1
+        if ticks["n"] >= 6:
+            state.is_live = False
+        await orig_sleep(0)
+
+    monkeypatch.setattr("core.engine.asyncio.sleep", fast_sleep)
+
+    bus = EventBus()
+    state = StreamState()
+    state.is_live = True
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig(demo_mode=False, api_key="", api_base_url="http://127.0.0.1:11434/v1")
+
+    called = {"n": 0}
+    client = MagicMock()
+    client.can_call.return_value = True
+
+    async def fake_analyze(system_prompt: str, user_ctx: dict, jpeg_bytes=None, wav_bytes=None):
+        called["n"] += 1
+        state.is_live = False
+        return LLMResponse()
+
+    client.analyze = AsyncMock(side_effect=fake_analyze)
+    screen = MagicMock()
+    screen.capture_if_changed.return_value = (b"\xff\xd8frame", False)
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+        screen=screen,
+    )
+    assert engine._should_run_demo() is False
+    await asyncio.wait_for(engine._main_loop(), timeout=2.0)
+    assert called["n"] == 1
+
+    # Remote cloud URL with empty key still falls back to demo
+    engine_remote = StreamEngine(
+        config=AppConfig(demo_mode=False, api_key="", api_base_url="https://api.openai.com/v1"),
+        state=StreamState(),
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+    )
+    assert engine_remote._should_run_demo() is True
+
+    # Explicit demo_mode=True stays in demo even with local URL
+    engine_demo = StreamEngine(
+        config=AppConfig(demo_mode=True, api_key="", api_base_url="http://127.0.0.1:11434/v1"),
+        state=StreamState(),
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+    )
+    assert engine_demo._should_run_demo() is True

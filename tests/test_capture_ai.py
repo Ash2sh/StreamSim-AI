@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from ai.client import LLMClient, parse_llm_response
+from ai.client import LLMClient, is_local_api_url, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
 from ai.schemas import Archetype, LLMResponse
 from config import AppConfig, PromptOverrides, WidgetLayout
@@ -354,6 +354,80 @@ async def test_faster_whisper_auto_language_initial_prompt_and_vad_filter(tmp_da
     await engine._run_live_tick()
     assert "Elden Ring" in mock_stt.transcribe_or_wav.call_args.kwargs["initial_prompt"]
     assert "NovaLive" in mock_stt.transcribe_or_wav.call_args.kwargs["initial_prompt"]
+
+
+async def test_llm_client_configurable_timeout_and_post_completion_cooldown(
+    tmp_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic import ValidationError
+
+    assert AppConfig().llm_timeout_sec == 20.0
+    assert AppConfig(llm_timeout_sec=60.0).llm_timeout_sec == 60.0
+    with pytest.raises(ValidationError):
+        AppConfig(llm_timeout_sec=2.0)
+    with pytest.raises(ValidationError):
+        AppConfig(llm_timeout_sec=150.0)
+
+    bus = EventBus()
+    engine = StreamEngine(
+        config=AppConfig(llm_timeout_sec=35.0),
+        state=StreamState(),
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+    )
+    assert engine.client.timeout_sec == 35.0
+    engine.apply_config(AppConfig(llm_timeout_sec=75.0))
+    assert engine.client.timeout_sec == 75.0
+
+    # Controlled monotonic clock to verify post-completion cooldown after slow response
+    now = [100.0]
+    monkeypatch.setattr("ai.client.time.monotonic", lambda: now[0])
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat = MagicMock()
+    mock_sdk.chat.completions = MagicMock()
+
+    async def slow_create(**_kwargs):
+        now[0] += 8.0  # 8s response > 4.5s cooldown
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"scene_summary": "ok", "messages": []}'))]
+        )
+
+    mock_sdk.chat.completions.create = AsyncMock(side_effect=slow_create)
+    client = LLMClient(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="",
+        model="llava",
+        cooldown_sec=4.5,
+        timeout_sec=30.0,
+        sdk_client=mock_sdk,
+    )
+    await client.analyze("sys", {})
+    # At t=108.0 (immediately after completion), cooldown must STILL block!
+    assert client.can_call() is False
+    assert client.last_error == ""
+    assert client.last_timed_out is False
+
+    now[0] += 4.4
+    assert client.can_call() is False
+    now[0] += 0.2
+    assert client.can_call() is True
+
+    # Timeout path also sets cooldown at completion and records telemetry
+    async def timeout_create(**_kwargs):
+        now[0] += 20.0
+        raise asyncio.TimeoutError()
+
+    mock_sdk.chat.completions.create = AsyncMock(side_effect=timeout_create)
+    await client.analyze("sys", {})
+    assert client.can_call() is False
+    assert client.last_timed_out is True
+    assert "timeout" in client.last_error.lower()
+    dbg = client.get_debug_status()
+    assert dbg["last_timed_out"] is True
+    assert dbg["timeout_sec"] == 30.0
 
 
 def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_prespeech() -> None:

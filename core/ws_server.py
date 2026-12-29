@@ -408,6 +408,22 @@ def create_app(
         _require_debug()
         stt_status = getattr(engine.stt, "last_status", {})
         stt_log = engine.stt.get_activity_log() if hasattr(engine.stt, "get_activity_log") else []
+        raw_llm_status = (
+            engine.client.get_debug_status()
+            if hasattr(engine.client, "get_debug_status")
+            else None
+        )
+        if isinstance(raw_llm_status, dict):
+            llm_status = raw_llm_status
+        else:
+            raw_to = getattr(engine.client, "timeout_sec", config.llm_timeout_sec)
+            raw_err = getattr(engine.client, "last_error", "")
+            raw_timed = getattr(engine.client, "last_timed_out", False)
+            llm_status = {
+                "timeout_sec": raw_to if isinstance(raw_to, (int, float)) else config.llm_timeout_sec,
+                "last_error": raw_err if isinstance(raw_err, str) else "",
+                "last_timed_out": raw_timed if isinstance(raw_timed, bool) else False,
+            }
         return {
             "is_live": state.is_live,
             "demo_mode": state.demo_mode,
@@ -431,6 +447,7 @@ def create_app(
             "recent_messages": list(state.recent_messages),
             "stt_status": stt_status,
             "stt_log": stt_log,
+            "llm_status": llm_status,
         }
 
     @app.get("/api/debug/memory")

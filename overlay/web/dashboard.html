@@ -214,10 +214,11 @@
             </select>
           </div>
           <div><label>API Base URL</label><input id="api_base_url" placeholder="https://api.openai.com/v1" /></div>
-          <div><label>API Key</label><input id="api_key" type="password" placeholder="sk-..." /></div>
+          <div><label>API Key</label><input id="api_key" type="password" placeholder="sk-... (optional for local Ollama / LM Studio)" /></div>
           <div><label>Vision / Chat Model</label><input id="model" /></div>
           <div><label>Embedding Model (Optional)</label><input id="embedding_model" placeholder="blank = zero-cost BM25" /></div>
           <div><label>Cooldown (sec, min 4s)</label><input id="api_cooldown_sec" type="number" min="4" max="30" step="0.5" /></div>
+          <div><label>Request Timeout (sec, 5–120s)</label><input id="llm_timeout_sec" type="number" min="5" max="120" step="1" /></div>
           <div><label>Temperature (<span id="lbl-temp">0.85</span>)</label><input id="llm_temperature" type="range" min="0" max="1.5" step="0.05" oninput="updateRangeLabels()" /></div>
           <div><label>Max Tokens</label><input id="llm_max_tokens" type="number" min="200" max="4096" step="50" /></div>
         </div>
@@ -577,6 +578,7 @@
       document.getElementById("model").value = cfg.model || "";
       document.getElementById("embedding_model").value = cfg.embedding_model || "";
       document.getElementById("api_cooldown_sec").value = cfg.api_cooldown_sec ?? 4.5;
+      document.getElementById("llm_timeout_sec").value = cfg.llm_timeout_sec ?? 20;
       document.getElementById("llm_temperature").value = cfg.llm_temperature ?? 0.85;
       document.getElementById("llm_max_tokens").value = cfg.llm_max_tokens ?? 900;
       document.getElementById("custom_instructions").value = cfg.custom_instructions || "";
@@ -810,6 +812,7 @@
         model: document.getElementById("model").value.trim(),
         embedding_model: document.getElementById("embedding_model").value.trim(),
         api_cooldown_sec: Number(document.getElementById("api_cooldown_sec").value || 4.5),
+        llm_timeout_sec: Number(document.getElementById("llm_timeout_sec").value || 20),
         llm_temperature: Number(document.getElementById("llm_temperature").value || 0.85),
         llm_max_tokens: Number(document.getElementById("llm_max_tokens").value || 900),
         custom_instructions: document.getElementById("custom_instructions").value,

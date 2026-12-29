@@ -200,7 +200,12 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     c_open = TestClient(app_open)
     r_dbg_state = c_open.get("/api/debug/state")
     assert r_dbg_state.status_code == 200
-    assert isinstance(r_dbg_state.json().get("stt_log"), list)
+    dbg_json = r_dbg_state.json()
+    assert isinstance(dbg_json.get("stt_log"), list)
+    assert "llm_status" in dbg_json
+    assert "timeout_sec" in dbg_json["llm_status"]
+    assert "last_error" in dbg_json["llm_status"]
+    assert "last_timed_out" in dbg_json["llm_status"]
     r_add = c_open.post("/api/debug/memory", json={"summary": "Test memory item", "tags": ["test"], "importance": 4})
     assert r_add.status_code == 200
     assert len(c_open.get("/api/debug/memory").json()["entries"]) == 1
@@ -294,6 +299,7 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
             "capture_jpeg_quality": 85,
             "vad_adaptive": False,
             "stt_language": "auto",
+            "llm_timeout_sec": 45.0,
         },
     )
     assert r.status_code == 200
@@ -303,6 +309,7 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     assert r.json()["capture_jpeg_quality"] == 85
     assert r.json()["vad_adaptive"] is False
     assert r.json()["stt_language"] == "auto"
+    assert r.json()["llm_timeout_sec"] == 45.0
     overlay_ctrl.set_exclude_from_capture.assert_called_with(False)
 
     dash = c.get("/dashboard").text
@@ -311,6 +318,7 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     assert "capture_resolution" in dash
     assert "capture_jpeg_quality" in dash
     assert "vad_adaptive" in dash
+    assert 'id="llm_timeout_sec"' in dash
     assert 'value="auto"' in dash
     assert 'value="large-v3-turbo"' in dash
     assert 'value="medium"' in dash
