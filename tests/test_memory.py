@@ -95,3 +95,22 @@ def test_memory_compound_tags_match_individual_tokens(tmp_data_dir: Path) -> Non
     assert "Malenia" in mem.retrieve("hit", top_k=1)[0]["summary"]
     assert "Malenia" in mem.retrieve("fight", top_k=1)[0]["summary"]
     assert "Malenia" in mem.retrieve("урона", top_k=1)[0]["summary"]
+
+
+def test_memory_deduplicates_english_and_cyrillic_preserving_higher_importance(tmp_data_dir: Path) -> None:
+    mem = StreamMemory()
+
+    mem.add_memory("Streamer beat Malenia on first try", tags=["malenia", "boss"], importance=3)
+    mem.add_memory("Streamer finally beat Malenia on the first try", tags=["malenia", "win"], importance=5)
+    assert len(mem.entries) == 1
+    assert mem.entries[0].importance == 5
+    assert "win" in mem.entries[0].tags
+
+    mem.add_memory("Стример прошёл босса без урона", tags=["босс", "без урона"], importance=2)
+    mem.add_memory("Стример прошёл босса без урона с первой попытки", tags=["босс", "победа"], importance=4)
+    assert len(mem.entries) == 2
+    assert mem.entries[1].importance == 4
+    assert "победа" in mem.entries[1].tags
+
+    mem.add_memory("Streamer beat Radahn on first try", tags=["radahn", "boss"], importance=3)
+    assert len(mem.entries) == 3

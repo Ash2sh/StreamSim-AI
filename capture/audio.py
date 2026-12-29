@@ -73,7 +73,7 @@ class AudioCapturer:
         self,
         sample_rate: int = 16000,
         chunk_samples: int = 1600,
-        vad_threshold: float = 0.010,
+        vad_threshold: float = 0.005,
         silence_sec: float = 0.8,
         max_utterance_sec: float = 15.0,
         pre_speech_chunks: int = 4,

@@ -206,9 +206,15 @@ def create_app(
     @app.get("/api/audio/level")
     async def get_audio_level() -> dict[str, Any]:
         if engine.audio is None:
-            return {"rms": 0.0, "speaking": False, "muted": state.mic_muted}
+            return {
+                "rms": 0.0,
+                "threshold": round(float(config.vad_threshold), 4),
+                "speaking": False,
+                "muted": state.mic_muted,
+            }
         return {
             "rms": round(float(engine.audio.last_rms), 4),
+            "threshold": round(float(engine.audio.vad_threshold), 4),
             "speaking": bool(engine.audio.is_speaking),
             "muted": bool(state.mic_muted),
         }
@@ -392,6 +398,7 @@ def create_app(
     async def get_debug_state() -> dict[str, Any]:
         _require_debug()
         stt_status = getattr(engine.stt, "last_status", {})
+        stt_log = engine.stt.get_activity_log() if hasattr(engine.stt, "get_activity_log") else []
         return {
             "is_live": state.is_live,
             "demo_mode": state.demo_mode,
@@ -414,6 +421,7 @@ def create_app(
             "pending_threads": [{"user": t.user, "text": t.text} for t in state.pending_threads],
             "recent_messages": list(state.recent_messages),
             "stt_status": stt_status,
+            "stt_log": stt_log,
         }
 
     @app.get("/api/debug/memory")

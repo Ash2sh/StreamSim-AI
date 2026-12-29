@@ -390,6 +390,7 @@ async def test_speech_not_dropped_during_cooldown_stt_text_mode_static_screen(
     screen.capture_if_changed.assert_called_with(cfg.monitor_index, False)
     assert analyze_calls[0]["jpeg_bytes"] is None
     assert analyze_calls[0]["user_ctx"].get("screen_unchanged") is True
+    assert analyze_calls[0]["user_ctx"].get("streamer_just_spoke") == "did you see that clutch?"
     assert any(s.get("text") == "did you see that clutch?" for s in analyze_calls[0]["user_ctx"]["recent_speeches"])
 
 
@@ -457,6 +458,7 @@ async def test_speech_not_dropped_during_cooldown_direct_llm_wav_static_screen(
     assert analyze_calls[0]["wav_bytes"] == b"RIFFfakeWAVE"
     assert analyze_calls[0]["jpeg_bytes"] is None
     assert analyze_calls[0]["user_ctx"].get("screen_unchanged") is True
+    assert analyze_calls[0]["user_ctx"].get("streamer_just_spoke") == "[voice clip attached]"
     assert any(s.get("text") == "[voice clip attached]" for s in analyze_calls[0]["user_ctx"]["recent_speeches"])
 
 

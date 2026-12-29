@@ -234,6 +234,7 @@
           <div class="row">
             <span style="font-size:12px;color:var(--muted);">Mic Level:</span>
             <div class="mic-meter"><div id="mic-fill" class="mic-fill"></div></div>
+            <span id="mic-rms" style="font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;">RMS 0.0000 / Thr 0.0050</span>
             <span id="mic-status" style="font-size:12px;color:var(--muted);">Idle</span>
           </div>
         </div>
@@ -266,7 +267,7 @@
           <div><label>External STT Base URL</label><input id="stt_base_url" placeholder="blank = AI Base URL" /></div>
           <div><label>External STT API Key</label><input id="stt_api_key" type="password" placeholder="blank = AI Key" /></div>
           <div><label>External STT Model</label><input id="stt_model" placeholder="whisper-1" /></div>
-          <div><label>VAD Sensitivity (<span id="lbl-vad">0.010</span>)</label><input id="vad_threshold" type="range" min="0.001" max="0.08" step="0.001" oninput="updateRangeLabels()" /></div>
+          <div><label>VAD Sensitivity (<span id="lbl-vad">0.0050</span>)</label><input id="vad_threshold" type="range" min="0.0005" max="0.08" step="0.0005" oninput="updateRangeLabels()" /></div>
           <div><label>VAD Silence Hangover (<span id="lbl-vad-sil">0.8s</span>)</label><input id="vad_silence_sec" type="range" min="0.2" max="3.0" step="0.1" oninput="updateRangeLabels()" /></div>
         </div>
       </div>
@@ -445,6 +446,8 @@
 
         <div id="dbg-state" class="dbg-tab hidden">
           <div class="row" style="margin-bottom:8px;"><button class="secondary" onclick="refreshDebugState()">Refresh State</button></div>
+          <h4 style="margin:6px 0;font-size:12.5px;color:var(--muted);">STT Activity Log (Last 25)</h4>
+          <div id="stt-log-list" style="margin-bottom:10px;"></div>
           <pre id="state-out">Loading state...</pre>
         </div>
 
@@ -487,7 +490,7 @@
       document.getElementById("lbl-chaos").textContent = Math.round(document.getElementById("chat_chaos").value * 100) + "%";
       document.getElementById("lbl-hype").textContent = Number(document.getElementById("hype_sensitivity").value).toFixed(1) + "x";
       document.getElementById("lbl-temp").textContent = Number(document.getElementById("llm_temperature").value).toFixed(2);
-      document.getElementById("lbl-vad").textContent = Number(document.getElementById("vad_threshold").value).toFixed(3);
+      document.getElementById("lbl-vad").textContent = Number(document.getElementById("vad_threshold").value).toFixed(4);
       document.getElementById("lbl-vad-sil").textContent = Number(document.getElementById("vad_silence_sec").value).toFixed(1) + "s";
       document.getElementById("lbl-diff").textContent = Number(document.getElementById("frame_diff_threshold").value).toFixed(3);
     }
@@ -554,7 +557,7 @@
       document.getElementById("stt_base_url").value = cfg.stt_base_url || "";
       document.getElementById("stt_api_key").value = cfg.stt_api_key || "";
       document.getElementById("stt_model").value = cfg.stt_model || "whisper-1";
-      document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.010;
+      document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.005;
       document.getElementById("vad_silence_sec").value = cfg.vad_silence_sec ?? 0.8;
 
       document.getElementById("tts_enabled").checked = cfg.tts_enabled !== false;
@@ -664,7 +667,10 @@
         const res = await fetch("/api/audio/level");
         if (!res.ok) return;
         const d = await res.json();
-        document.getElementById("mic-fill").style.width = Math.min(100, Math.round(d.rms * 600)) + "%";
+        const rms = Number(d.rms || 0);
+        const thr = Number(d.threshold || document.getElementById("vad_threshold").value || 0.005);
+        document.getElementById("mic-fill").style.width = Math.min(100, Math.round(rms * 1500)) + "%";
+        document.getElementById("mic-rms").textContent = `RMS ${rms.toFixed(4)} / Thr ${thr.toFixed(4)}`;
         document.getElementById("mic-status").textContent = d.muted ? "Muted" : (d.speaking ? "Speaking" : "Idle");
       } catch (_e) {}
     }
@@ -695,7 +701,20 @@
 
     async function refreshDebugState() {
       const res = await fetch("/api/debug/state");
-      if (res.ok) document.getElementById("state-out").textContent = JSON.stringify(await res.json(), null, 2);
+      if (!res.ok) return;
+      const data = await res.json();
+      const logBox = document.getElementById("stt-log-list");
+      const sttLog = data.stt_log || [];
+      if (!sttLog.length) {
+        logBox.innerHTML = `<div style="color:var(--muted);font-size:12px;">No speech utterances logged yet.</div>`;
+      } else {
+        logBox.innerHTML = sttLog.map(item => `
+          <div class="mem-row" style="font-size:12px;">
+            <div><b>[${item.timestamp}]</b> <code>${item.mode}</code> · ${item.duration_sec}s · ${item.latency_ms}ms — ${item.text || "<em style='color:var(--muted)'>empty</em>"} ${item.error ? `<span style="color:#ff6b6b">(${item.error})</span>` : ""}</div>
+          </div>
+        `).join("");
+      }
+      document.getElementById("state-out").textContent = JSON.stringify(data, null, 2);
     }
 
     async function refreshDebugMemory() {

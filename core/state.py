@@ -49,6 +49,8 @@ class StreamState:
         self.hype: int = 20
         self.donations_total: float = 0.0
         self.last_donation_at: float = 0.0
+        self.last_donation_user: str = ""
+        self.last_challenge_ended_at: float = 0.0
 
         self.stream_context: StreamContext = StreamContext()
         self.recent_scenes: deque[tuple[float, str]] = deque(maxlen=5)
@@ -120,6 +122,8 @@ class StreamState:
         self.recent_messages.clear()
         self.pending_threads.clear()
         self.active_challenge = None
+        self.last_donation_user = ""
+        self.last_challenge_ended_at = 0.0
         self.hype = 20
 
     def to_ws_payload(self) -> dict[str, Any]:

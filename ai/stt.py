@@ -3,13 +3,17 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import time
 import wave
+from collections import deque
 from typing import Any, Optional
 
 import numpy as np
 from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
+
+MAX_STT_LOG = 25
 
 SUPPORTED_LOCAL_WHISPER_MODELS: tuple[str, ...] = (
     "tiny",
@@ -66,12 +70,47 @@ class SpeechToText:
             timeout=8.0,
         )
         self._local_model = local_model
+        self.activity_log: deque[dict[str, Any]] = deque(maxlen=MAX_STT_LOG)
         self.last_status: dict[str, Any] = {
             "mode": self.stt_mode,
             "local_whisper_model": self.local_whisper_model,
             "last_transcript": "",
             "last_error": "",
+            "last_duration_sec": 0.0,
+            "last_latency_ms": 0.0,
         }
+
+    def get_activity_log(self) -> list[dict[str, Any]]:
+        return list(reversed(self.activity_log))
+
+    def _record_log(
+        self,
+        mode: str,
+        duration_sec: float,
+        t0: float,
+        text: str,
+        error: str = "",
+    ) -> None:
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        dur = round(duration_sec, 2)
+        entry = {
+            "timestamp": time.strftime("%H:%M:%S"),
+            "mode": mode,
+            "duration_sec": dur,
+            "latency_ms": latency_ms,
+            "text": text,
+            "error": error,
+        }
+        self.activity_log.append(entry)
+        self.last_status.update(
+            {
+                "mode": mode,
+                "last_transcript": text,
+                "last_error": error,
+                "last_duration_sec": dur,
+                "last_latency_ms": latency_ms,
+            }
+        )
 
     def set_local_whisper_model(self, model_name: str) -> None:
         clean = (model_name or "tiny.en").strip()
@@ -139,21 +178,28 @@ class SpeechToText:
         if audio.size == 0 or self.stt_mode == "disabled":
             return "", None
 
+        duration_sec = float(audio.size) / float(max(1, sample_rate))
+        t0 = time.perf_counter()
+
         if self.stt_mode == "direct_llm":
             wav_bytes = await asyncio.to_thread(_float32_to_wav_bytes, audio, sample_rate)
-            self.last_status.update({"mode": "direct_llm", "last_error": ""})
+            self._record_log("direct_llm", duration_sec, t0, "direct_llm WAV")
             return "", wav_bytes
 
         if self.stt_mode == "local":
+            self.last_status["last_error"] = ""
             text = await asyncio.to_thread(self._transcribe_local_sync, audio)
-            self.last_status.update({"mode": "local", "last_transcript": text})
+            err = self.last_status.get("last_error", "")
+            self._record_log("local", duration_sec, t0, text, error=err)
             return text, None
 
         wav_bytes = await asyncio.to_thread(_float32_to_wav_bytes, audio, sample_rate)
 
         if self.stt_mode == "api":
+            self.last_status["last_error"] = ""
             text = await self._transcribe_api(wav_bytes)
-            self.last_status.update({"mode": "api", "last_transcript": text})
+            err = self.last_status.get("last_error", "")
+            self._record_log("api", duration_sec, t0, text, error=err)
             return text, None
 
         # stt_mode == "auto":
@@ -161,17 +207,18 @@ class SpeechToText:
         if self.stt_base_url:
             text = await self._transcribe_api(wav_bytes)
             if text:
-                self.last_status.update({"mode": "auto:api", "last_transcript": text})
+                self._record_log("auto:api", duration_sec, t0, text)
                 return text, None
 
         # 2. Try local faster-whisper (zero API dependency)
         text = await asyncio.to_thread(self._transcribe_local_sync, audio)
         if text:
-            self.last_status.update({"mode": "auto:local", "last_transcript": text, "last_error": ""})
+            self._record_log("auto:local", duration_sec, t0, text)
             return text, None
 
         # 3. Fallback: pass raw WAV directly to multimodal chat LLM
-        self.last_status.update({"mode": "auto:direct_llm"})
+        err = self.last_status.get("last_error", "")
+        self._record_log("auto:direct_llm", duration_sec, t0, "direct_llm WAV", error=err)
         return "", wav_bytes
 
     async def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> str:

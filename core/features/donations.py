@@ -52,10 +52,11 @@ class DonationsFeature(BaseFeature):
 
     def prompt_instruction(self) -> str:
         return (
-            '- "donation": {"type": "donation", "user": "GigaWhale42", "amount": 15.0, '
+            '- "donation": {"type": "donation", "user": "<viewer_username>", "amount": 15.0, '
             '"voice_style": "male_energetic|male_deep|male_calm|female_warm|female_hype|female_sassy", '
-            '"text": "..."} — emit occasionally from regulars (~75-80%) when something big happens; '
-            "respect cooldown."
+            '"text": "..."} — emit occasionally when something big happens; pick a variety of donors '
+            'from known_viewers (~75-80% regulars/familiars, occasionally newcomers) and avoid picking '
+            'feature_states.donation.last_donor back-to-back; respect cooldown.'
         )
 
     def get_context_state(self, state: StreamState) -> dict[str, Any]:
@@ -63,6 +64,7 @@ class DonationsFeature(BaseFeature):
         return {
             "donations_total": round(state.donations_total, 2),
             "cooldown_ready": since >= self.cooldown_sec,
+            "last_donor": state.last_donation_user,
         }
 
     async def handle(self, event: dict[str, Any], state: StreamState, bus: EventBus) -> None:
@@ -79,6 +81,7 @@ class DonationsFeature(BaseFeature):
 
         tier = tier_for_amount(parsed.amount)
         state.last_donation_at = now
+        state.last_donation_user = parsed.user
         state.donations_total += parsed.amount
         state.adjust_hype(12 if tier == "tier3" else 6)
 

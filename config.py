@@ -131,7 +131,7 @@ class AppConfig(BaseModel):
     monitor_index: int = 1
     exclude_overlay_from_capture: bool = True
     mic_device: Optional[int] = None
-    vad_threshold: float = Field(default=0.010, ge=0.001, le=0.5)
+    vad_threshold: float = Field(default=0.005, ge=0.0005, le=0.5)
     vad_silence_sec: float = Field(default=0.8, ge=0.2, le=3.0)
     frame_diff_threshold: float = Field(default=0.018, ge=0.001, le=0.5)
 

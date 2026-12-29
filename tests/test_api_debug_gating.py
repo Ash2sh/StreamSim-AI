@@ -184,7 +184,9 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     assert c_closed.delete("/api/debug/viewers/foo").status_code == 403
 
     # Consumer audio level & stream context endpoints always work
-    assert c_closed.get("/api/audio/level").status_code == 200
+    r_lvl = c_closed.get("/api/audio/level")
+    assert r_lvl.status_code == 200
+    assert "threshold" in r_lvl.json()
     r_ctx = c_closed.post("/api/stream/context", json={"category": "Hollow Knight", "topic": "Pantheon 5", "vibe": "tryhard"})
     assert r_ctx.status_code == 200
     assert r_ctx.json()["stream_context"]["category"] == "Hollow Knight"
@@ -192,7 +194,9 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     # 2. debug_mode=True -> 200 on all /api/debug/* endpoints
     app_open = _make_test_app(tmp_data_dir, debug_mode=True)
     c_open = TestClient(app_open)
-    assert c_open.get("/api/debug/state").status_code == 200
+    r_dbg_state = c_open.get("/api/debug/state")
+    assert r_dbg_state.status_code == 200
+    assert isinstance(r_dbg_state.json().get("stt_log"), list)
     r_add = c_open.post("/api/debug/memory", json={"summary": "Test memory item", "tags": ["test"], "importance": 4})
     assert r_add.status_code == 200
     assert len(c_open.get("/api/debug/memory").json()["entries"]) == 1
@@ -290,7 +294,9 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     assert 'value="medium"' in dash
     assert 'value="small"' in dash
     assert 'value="base"' in dash
-    assert 'id="vad_threshold" type="range" min="0.001"' in dash
+    assert 'id="vad_threshold" type="range" min="0.0005"' in dash
+    assert "stt-log-list" in dash
+    assert "mic-rms" in dash
 
 
 def test_chat_widget_mention_highlighting_xss_safety_and_emotes(tmp_data_dir: Path) -> None:

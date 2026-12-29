@@ -28,8 +28,10 @@ _LANGUAGE_NAMES: dict[str, str] = {
 
 DEFAULT_CORE_REALISM = (
     "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
-    "- If an audio clip is attached in the user message, listen closely and react directly to what the streamer said.\n"
-    "- If 'screen_unchanged' is true, no new screenshot is attached—assume the screen still matches 'recent_scenes' and react directly to the streamer's speech.\n"
+    "- SPEECH PRIORITY: Whenever 'streamer_just_spoke' (or an attached voice clip) is present, 2-4 chatters MUST "
+    "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler.\n"
+    "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
+    "without hallucinating unrelated visual events, and focus on reacting to the streamer's speech.\n"
     "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
     "(set opens_thread: true).\n"
     "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
@@ -55,7 +57,8 @@ DEFAULT_MEMORY_RULES = (
     "  * 'familiar': Listed in 'memory_access_policy.personal_notes_allowed_users'. May reference their own 'personal_notes', "
     "but NEVER 'long_term_memories'.\n"
     "  * 'regular' / 'mod': Listed in 'memory_access_policy.long_term_memories_allowed_users'. Only these viewers may "
-    "reference 'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally."
+    "reference 'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally.\n"
+    "- MEMORY DEDUPLICATION: Do NOT set 'memorable_moment.should_save = true' for an event already captured in 'long_term_memories'."
 )
 
 
@@ -160,6 +163,8 @@ def build_user_context(
     query_embedding: Optional[list[float]] = None,
     include_streamers: bool = True,
     screen_unchanged: bool = False,
+    fresh_speech: str = "",
+    has_fresh_voice: bool = False,
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -213,7 +218,15 @@ def build_user_context(
         "long_term_memories": memories,
         "feature_states": registry.collect_context_states(state),
     }
+    if has_fresh_voice or fresh_speech.strip():
+        ctx["streamer_just_spoke"] = fresh_speech.strip() or "[voice clip attached]"
+        ctx["reply_priority"] = (
+            "Directly and specifically react to or answer streamer_just_spoke—do not give generic filler."
+        )
     if screen_unchanged:
         ctx["screen_unchanged"] = True
-        ctx["screen_note"] = "Screen unchanged since recent_scenes (no new screenshot attached); react to the streamer's speech."
+        ctx["screen_note"] = (
+            "Screen unchanged since recent_scenes (no new screenshot attached). "
+            "Keep using stream_context and recent_scenes without hallucinating new visual events; react to the streamer's speech."
+        )
     return ctx

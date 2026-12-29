@@ -24,6 +24,31 @@ def _tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall(text.casefold())
 
 
+def _is_near_duplicate(
+    new_norm: str,
+    new_tokens: frozenset[str],
+    new_tags: frozenset[str],
+    ex_norm: str,
+    ex_tokens: frozenset[str],
+    ex_tags: frozenset[str],
+) -> bool:
+    if not new_norm or not ex_norm:
+        return False
+    if new_norm == ex_norm:
+        return True
+    if not new_tokens or not ex_tokens:
+        return False
+    inter = len(new_tokens & ex_tokens)
+    union = len(new_tokens | ex_tokens)
+    jaccard = inter / float(union) if union > 0 else 0.0
+    if jaccard >= 0.80:
+        return True
+    min_len = min(len(new_tokens), len(ex_tokens))
+    containment = inter / float(min_len) if min_len > 0 else 0.0
+    tags_compatible = (not new_tags or not ex_tags) or bool(new_tags & ex_tags)
+    return tags_compatible and min_len >= 3 and (jaccard >= 0.65 or containment >= 0.85)
+
+
 class MemoryEntry(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -113,11 +138,35 @@ class StreamMemory:
         embedding: Optional[list[float]] = None,
     ) -> MemoryEntry:
         clean_summary = summary.strip()
+        clean_tags = [t.casefold().strip() for t in (tags or []) if t.strip()]
+        imp = max(1, min(5, int(importance)))
+
+        new_norm = " ".join(_tokenize(clean_summary))
+        new_tokens = frozenset(_tokenize(clean_summary))
+        new_tags = frozenset(clean_tags)
+        now = time.time()
+
+        for existing in self.entries:
+            ex_norm = " ".join(_tokenize(existing.summary))
+            ex_tokens = frozenset(_tokenize(existing.summary))
+            ex_tags = frozenset(existing.tags)
+            if _is_near_duplicate(new_norm, new_tokens, new_tags, ex_norm, ex_tokens, ex_tags):
+                existing.importance = max(existing.importance, imp)
+                merged_tags = list(dict.fromkeys([*existing.tags, *clean_tags]))
+                existing.tags = merged_tags
+                if len(clean_summary) > len(existing.summary):
+                    existing.summary = clean_summary
+                existing.created_at = now
+                if existing.embedding is None and embedding is not None:
+                    existing.embedding = embedding
+                self._rebuild_index()
+                return existing
+
         entry = MemoryEntry(
             summary=clean_summary,
-            tags=[t.casefold().strip() for t in (tags or []) if t.strip()],
-            importance=max(1, min(5, int(importance))),
-            created_at=time.time(),
+            tags=clean_tags,
+            importance=imp,
+            created_at=now,
             embedding=embedding,
         )
         self.entries.append(entry)

@@ -124,6 +124,7 @@ class StreamEngine:
             max_tokens=cfg.llm_max_tokens,
         )
         prev_local_model = self.stt._local_model if getattr(self.stt, "local_whisper_model", "") == cfg.local_whisper_model else None
+        prev_log = list(getattr(self.stt, "activity_log", []))
         self.stt = SpeechToText(
             base_url=cfg.api_base_url,
             api_key=cfg.api_key,
@@ -135,6 +136,8 @@ class StreamEngine:
             local_whisper_model=cfg.local_whisper_model,
             local_model=prev_local_model,
         )
+        if hasattr(self.stt, "activity_log"):
+            self.stt.activity_log.extend(prev_log)
 
     async def start(self) -> None:
         if self.state.is_live:
@@ -251,6 +254,8 @@ class StreamEngine:
             query_embedding=query_emb,
             include_streamers=self.config.include_streamers,
             screen_unchanged=skipped,
+            fresh_speech=speech_text,
+            has_fresh_voice=has_voice,
         )
         await self.bus.publish("llm.inflight", {"active": True})
         try:

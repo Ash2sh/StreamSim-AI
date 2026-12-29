@@ -15,7 +15,7 @@ from ai.client import LLMClient, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
 from ai.schemas import Archetype, LLMResponse
 from config import AppConfig, PromptOverrides, WidgetLayout
-from ai.stt import SUPPORTED_LOCAL_WHISPER_MODELS, SpeechToText
+from ai.stt import MAX_STT_LOG, SUPPORTED_LOCAL_WHISPER_MODELS, SpeechToText
 from capture.audio import AudioCapturer, compute_rms, compute_vad_rms
 from capture.screen import ScreenCapturer, widget_layout_to_rects
 from core.cast import CastManager
@@ -153,7 +153,8 @@ def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_presp
     voice = _make_tone(440.0, amp=0.35)
     sub_rumble = _make_tone(30.0, amp=0.12)  # raw RMS ~0.085, well above 0.010
 
-    assert AppConfig().vad_threshold == 0.010
+    assert AppConfig().vad_threshold == 0.005
+    assert AppConfig(vad_threshold=0.0005).vad_threshold == 0.0005
     assert AudioCapturer().highpass_hz == 70.0
     assert compute_vad_rms(sub_rumble) < 0.01
 
@@ -192,8 +193,8 @@ def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_presp
         vad.process_chunk(silence)
     assert emitted == []
 
-    # 4. Normal conversational male voice (100 Hz fundamental, amp=0.025 -> raw RMS ~0.0177) triggers reliably
-    male_voice = _make_tone(100.0, amp=0.025)
+    # 4. Quiet conversational male voice (100 Hz fundamental, amp=0.010 -> raw RMS ~0.0071) triggers reliably
+    male_voice = _make_tone(100.0, amp=0.010)
     assert compute_vad_rms(male_voice) >= 0.85 * compute_rms(male_voice)
     vad_male = AudioCapturer(
         sample_rate=16000,
@@ -460,6 +461,11 @@ async def test_stt_modes_api_local_direct_llm_disabled_auto() -> None:
 
 def test_prompts_screen_unchanged_indicator(tmp_data_dir: Path) -> None:
     reg = FeatureRegistry()
+    sys_prompt = build_system_prompt(reg, emotes=["KEKW"])
+    assert "long_term_memories" in sys_prompt
+    assert "streamer_just_spoke" in sys_prompt
+    assert "hallucinat" in sys_prompt.lower()
+
     state = StreamState()
     cast = CastManager()
     mem = StreamMemory()
@@ -469,10 +475,15 @@ def test_prompts_screen_unchanged_indicator(tmp_data_dir: Path) -> None:
         cast=cast,
         memory=mem,
         registry=reg,
+        fresh_speech="what boss is next?",
+        has_fresh_voice=True,
         screen_unchanged=True,
     )
+    assert ctx_unchanged.get("streamer_just_spoke") == "what boss is next?"
+    assert "reply_priority" in ctx_unchanged
     assert ctx_unchanged.get("screen_unchanged") is True
     assert "recent_scenes" in ctx_unchanged.get("screen_note", "")
+    assert "stream_context" in ctx_unchanged.get("screen_note", "")
 
     ctx_changed = build_user_context(
         state=state,
@@ -482,6 +493,39 @@ def test_prompts_screen_unchanged_indicator(tmp_data_dir: Path) -> None:
         screen_unchanged=False,
     )
     assert "screen_unchanged" not in ctx_changed
+    assert "streamer_just_spoke" not in ctx_changed
+
+
+async def test_stt_activity_log_records_history_and_caps_size() -> None:
+    audio = np.full(8000, 0.1, dtype=np.float32)  # 0.5s
+    fake_whisper = MagicMock()
+    fake_whisper.transcribe.return_value = ([SimpleNamespace(text="hello stream")], None)
+
+    stt_local = SpeechToText(stt_mode="local", local_model=fake_whisper)
+    await stt_local.transcribe_or_wav(audio, sample_rate=16000)
+    log_local = stt_local.get_activity_log()
+    assert len(log_local) == 1
+    assert log_local[0]["mode"] == "local"
+    assert log_local[0]["duration_sec"] == pytest.approx(0.5, abs=0.05)
+    assert log_local[0]["latency_ms"] >= 0.0
+    assert log_local[0]["text"] == "hello stream"
+    assert log_local[0]["error"] == ""
+    assert "timestamp" in log_local[0]
+
+    stt_direct = SpeechToText(stt_mode="direct_llm")
+    await stt_direct.transcribe_or_wav(audio, sample_rate=16000)
+    assert stt_direct.get_activity_log()[0]["text"] == "direct_llm WAV"
+
+    mock_sdk = MagicMock()
+    mock_sdk.audio = MagicMock()
+    mock_sdk.audio.transcriptions = MagicMock()
+    mock_sdk.audio.transcriptions.create = AsyncMock(side_effect=RuntimeError("api down"))
+    stt_api = SpeechToText(sdk_client=mock_sdk, stt_mode="api")
+    for _ in range(35):
+        await stt_api.transcribe_or_wav(audio, sample_rate=16000)
+    api_log = stt_api.get_activity_log()
+    assert len(api_log) == MAX_STT_LOG
+    assert "api down" in api_log[0]["error"]
 
 
 def test_stt_multilingual_models_and_hot_reload(tmp_data_dir: Path) -> None:

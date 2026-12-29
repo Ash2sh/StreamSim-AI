@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,8 +26,15 @@ class ChallengeEvent(BaseModel):
 class ChallengesFeature(BaseFeature):
     event_type = "challenge"
 
-    def __init__(self, auto_clear_sec: float = 5.0) -> None:
+    def __init__(
+        self,
+        auto_clear_sec: float = 5.0,
+        cooldown_sec: float = 45.0,
+        hype_trigger_threshold: int = 70,
+    ) -> None:
         self.auto_clear_sec = auto_clear_sec
+        self.cooldown_sec = cooldown_sec
+        self.hype_trigger_threshold = hype_trigger_threshold
         self._clear_task: Optional[asyncio.Task[None]] = None
 
     def _cancel_clear_task(self) -> None:
@@ -50,12 +58,33 @@ class ChallengesFeature(BaseFeature):
         return (
             '- "challenge": {"type": "challenge", "action": "propose|complete|fail", '
             '"title": "...", "description": "...", "duration_sec": 120, "reward_usd": 25.0} '
-            "— propose fun gameplay challenges when no challenge is active, or mark complete/fail."
+            "— when hype >= 70 or feature_states.challenge.proposal_encouraged is true and no challenge is active, "
+            "actively propose a fun, contextual gameplay challenge! Also mark active challenges complete/fail when clearly resolved."
         )
 
     def get_context_state(self, state: StreamState) -> dict[str, Any]:
         if state.active_challenge is None:
-            return {"status": "none"}
+            now = time.time()
+            since = round(now - state.last_challenge_ended_at, 1) if state.last_challenge_ended_at else 999.0
+            cooldown_ready = since >= self.cooldown_sec
+            high_hype = state.hype >= self.hype_trigger_threshold
+            idle_window = state.hype >= 45 and since >= (self.cooldown_sec * 2.0)
+            encouraged = cooldown_ready and (high_hype or idle_window)
+            if not cooldown_ready:
+                reason = "cooldown"
+            elif high_hype:
+                reason = "high_hype"
+            elif idle_window:
+                reason = "idle_window"
+            else:
+                reason = "calm"
+            return {
+                "status": "none",
+                "seconds_since_last": since,
+                "cooldown_ready": cooldown_ready,
+                "proposal_encouraged": encouraged,
+                "reason": reason,
+            }
         return {
             "status": "active",
             "title": state.active_challenge.title,
@@ -111,6 +140,7 @@ class ChallengesFeature(BaseFeature):
         if chal is None:
             return
         state.active_challenge = None
+        state.last_challenge_ended_at = time.time()
         state.adjust_hype(18)
         state.donations_total += chal.reward_usd
         await self._broadcast_challenge(
@@ -145,6 +175,7 @@ class ChallengesFeature(BaseFeature):
         if chal is None:
             return
         state.active_challenge = None
+        state.last_challenge_ended_at = time.time()
         state.adjust_hype(-12)
         await self._broadcast_challenge(
             bus,
