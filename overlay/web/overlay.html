@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StreamSim-AI Overlay</title>
+  <link rel="stylesheet" href="/overlay.css" />
+</head>
+<body>
+  <div id="overlay-root" class="overlay-root">
+    <!-- Top Live Stats + Hype Meter -->
+    <header id="live-bar" class="live-bar">
+      <div class="live-pill">
+        <span id="live-dot" class="live-dot"></span>
+        <span id="live-label">OFFLINE</span>
+      </div>
+      <div class="stat-item" title="Viewers">
+        <span class="stat-icon">👁</span>
+        <span id="stat-viewers">128</span>
+      </div>
+      <div class="stat-item" title="Donations">
+        <span class="stat-icon">💎</span>
+        <span id="stat-donos">$0.00</span>
+      </div>
+      <div class="hype-wrap">
+        <span id="hype-label">HYPE 20%</span>
+        <div class="hype-track"><div id="hype-fill" class="hype-fill" style="transform: scaleX(0.2);"></div></div>
+      </div>
+    </header>
+
+    <!-- Challenge Bounty Slot -->
+    <section id="challenge-slot" class="challenge-slot hidden"></section>
+
+    <!-- Donation Alert Slot -->
+    <section id="donation-slot" class="donation-slot hidden"></section>
+
+    <!-- Chat Feed (Capped to 40 DOM nodes) -->
+    <main id="chat-feed" class="chat-feed" aria-live="polite"></main>
+
+    <!-- Extensible Toast / Mode Banner -->
+    <div id="edit-banner" class="edit-banner hidden">EDIT MODE (F8 to lock click-through)</div>
+    <div id="toast-slot" class="toast-slot hidden"></div>
+  </div>
+
+  <script src="/overlay.js"></script>
+  <script src="/widgets/chat.js"></script>
+  <script src="/widgets/donations.js"></script>
+  <script src="/widgets/challenges.js"></script>
+</body>
+</html>

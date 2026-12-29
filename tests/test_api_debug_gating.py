@@ -85,7 +85,9 @@ def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
     r_ov = client.get("/overlay")
     assert r_ov.status_code == 200
     assert "chat-feed" in r_ov.text
-    assert "OverlayWidgets" in client.get("/overlay.js").text
+    overlay_js = client.get("/overlay.js").text
+    assert "OverlayWidgets" in overlay_js
+    assert "emotes_manifest.json" in overlay_js
 
     css_text = client.get("/overlay.css").text
     assert "backdrop-filter" not in css_text.lower()
@@ -101,4 +103,4 @@ def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
 
     chat_js = (Path(__file__).resolve().parent.parent / "overlay" / "web" / "widgets" / "chat.js").read_text(encoding="utf-8")
     assert "40" in chat_js
-    assert "emotes_manifest.json" in chat_js
+    assert "getEmotes" in chat_js
