@@ -16,3 +16,9 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirem
 .venv\Scripts\pytest.exe -q
 .venv\Scripts\python.exe main.py --demo
 ```
+
+## Build Windows Release (`--onedir`)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_exe.ps1
+dist\StreamSim-AI\StreamSim-AI.exe --demo
+```

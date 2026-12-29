@@ -63,16 +63,21 @@ class ScreenCapturer:
         w, h = shot.size
         bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape((h, w, 4))
 
-        # Fast strided 64x36 grayscale thumbnail via numpy (no full-res copy)
+        # Fast strided 64x36 grayscale thumbnail via integer luminance (0..255)
         step_y = max(1, h // 36)
         step_x = max(1, w // 64)
         sample = bgra[::step_y, ::step_x, :3][:36, :64]
         gray = (
-            0.114 * sample[:, :, 0] + 0.587 * sample[:, :, 1] + 0.299 * sample[:, :, 2]
-        ).astype(np.float32) / 255.0
+            (
+                sample[:, :, 0].astype(np.int16) * 29
+                + sample[:, :, 1].astype(np.int16) * 150
+                + sample[:, :, 2].astype(np.int16) * 77
+            )
+            >> 8
+        )
 
         if not force and self._prev_thumb is not None and self._prev_thumb.shape == gray.shape:
-            diff = float(np.mean(np.abs(gray - self._prev_thumb)))
+            diff = float(np.abs(gray - self._prev_thumb).mean()) / 255.0
             if diff < self.diff_threshold:
                 return None, True
 

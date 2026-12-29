@@ -19,13 +19,16 @@ def bench_capture_and_diff() -> tuple[float, float]:
     # Warm up single mss context
     cap.capture_if_changed(monitor_index=1, force=True)
 
-    tracemalloc.start()
-    snap_before = tracemalloc.take_snapshot()
     latencies_ms: list[float] = []
-    for _ in range(15):
+    for _ in range(25):
         t0 = time.perf_counter()
         cap.capture_if_changed(monitor_index=1, force=False)
         latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+
+    tracemalloc.start()
+    snap_before = tracemalloc.take_snapshot()
+    for _ in range(15):
+        cap.capture_if_changed(monitor_index=1, force=False)
     snap_after = tracemalloc.take_snapshot()
     tracemalloc.stop()
     cap.close()
