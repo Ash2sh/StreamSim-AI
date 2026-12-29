@@ -326,3 +326,132 @@ async def test_high_hype_supplements_echo_and_quiet_ambient(tmp_data_dir: Path) 
 
     engine.apply_config(AppConfig(chat_language="es"))
     assert "Spanish" in engine.system_prompt
+
+
+async def test_speech_not_dropped_during_cooldown_stt_text_mode_static_screen(
+    tmp_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orig_sleep = asyncio.sleep
+    ticks = {"n": 0}
+
+    async def fast_sleep(_sec: float) -> None:
+        ticks["n"] += 1
+        if ticks["n"] >= 8:
+            state.is_live = False
+        await orig_sleep(0)
+
+    monkeypatch.setattr("core.engine.asyncio.sleep", fast_sleep)
+
+    bus = EventBus()
+    state = StreamState()
+    state.is_live = True
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig(demo_mode=False, api_key="test-key")
+
+    can_call_seq = iter([False, True, True, True])
+    analyze_calls: list[dict] = []
+
+    client = MagicMock()
+    client.can_call.side_effect = lambda: next(can_call_seq, True)
+
+    async def fake_analyze(system_prompt: str, user_ctx: dict, jpeg_bytes=None, wav_bytes=None):
+        analyze_calls.append({"user_ctx": user_ctx, "jpeg_bytes": jpeg_bytes, "wav_bytes": wav_bytes})
+        state.is_live = False
+        return LLMResponse()
+
+    client.analyze = AsyncMock(side_effect=fake_analyze)
+
+    stt = MagicMock()
+    stt.transcribe_or_wav = AsyncMock(return_value=("did you see that clutch?", None))
+
+    screen = MagicMock()
+    screen.capture_if_changed.side_effect = lambda _mon, force=False: (
+        (b"\xff\xd8fake-jpeg", False) if force else (None, True)
+    )
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+        stt=stt,
+        screen=screen,
+    )
+    engine._speech_queue.put_nowait(MagicMock())
+
+    await asyncio.wait_for(engine._main_loop(), timeout=2.0)
+
+    assert len(analyze_calls) == 1
+    screen.capture_if_changed.assert_called_with(cfg.monitor_index, True)
+    assert analyze_calls[0]["jpeg_bytes"] == b"\xff\xd8fake-jpeg"
+    assert any(s.get("text") == "did you see that clutch?" for s in analyze_calls[0]["user_ctx"]["recent_speeches"])
+
+
+async def test_speech_not_dropped_during_cooldown_direct_llm_wav_static_screen(
+    tmp_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orig_sleep = asyncio.sleep
+    ticks = {"n": 0}
+
+    async def fast_sleep(_sec: float) -> None:
+        ticks["n"] += 1
+        if ticks["n"] >= 8:
+            state.is_live = False
+        await orig_sleep(0)
+
+    monkeypatch.setattr("core.engine.asyncio.sleep", fast_sleep)
+
+    bus = EventBus()
+    state = StreamState()
+    state.is_live = True
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig(demo_mode=False, api_key="test-key", stt_mode="direct_llm")
+
+    can_call_seq = iter([False, False, True, True])
+    analyze_calls: list[dict] = []
+
+    client = MagicMock()
+    client.can_call.side_effect = lambda: next(can_call_seq, True)
+
+    async def fake_analyze(system_prompt: str, user_ctx: dict, jpeg_bytes=None, wav_bytes=None):
+        analyze_calls.append({"user_ctx": user_ctx, "jpeg_bytes": jpeg_bytes, "wav_bytes": wav_bytes})
+        state.is_live = False
+        return LLMResponse()
+
+    client.analyze = AsyncMock(side_effect=fake_analyze)
+
+    stt = MagicMock()
+    stt.transcribe_or_wav = AsyncMock(return_value=("", b"RIFFfakeWAVE"))
+
+    screen = MagicMock()
+    screen.capture_if_changed.side_effect = lambda _mon, force=False: (
+        (b"\xff\xd8fake-jpeg", False) if force else (None, True)
+    )
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+        stt=stt,
+        screen=screen,
+    )
+    engine._speech_queue.put_nowait(MagicMock())
+
+    await asyncio.wait_for(engine._main_loop(), timeout=2.0)
+
+    assert stt.transcribe_or_wav.call_count == 1
+    assert len(analyze_calls) == 1
+    assert analyze_calls[0]["wav_bytes"] == b"RIFFfakeWAVE"
+    assert analyze_calls[0]["jpeg_bytes"] == b"\xff\xd8fake-jpeg"
+    assert any(s.get("text") == "[voice clip attached]" for s in analyze_calls[0]["user_ctx"]["recent_speeches"])

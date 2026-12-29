@@ -170,6 +170,9 @@ class StreamEngine:
         self._tick_task = None
         if self.audio is not None:
             self.audio.stop()
+        while not self._speech_queue.empty():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                self._speech_queue.get_nowait()
         self.cast.save()
         self.memory.save()
         recap = None
@@ -202,6 +205,63 @@ class StreamEngine:
                 self.progression.record_live_minute()
                 await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
+    async def _run_live_tick(self) -> float:
+        """Execute one live capture/speech/LLM tick; returns seconds to sleep before next check."""
+        if not self.client.can_call():
+            return 0.5
+
+        # Dequeue and transcribe pending speech only after API cooldown has elapsed
+        speech_text = ""
+        wav_bytes: Optional[bytes] = None
+        while not self._speech_queue.empty() and not (speech_text or wav_bytes):
+            audio_arr = self._speech_queue.get_nowait()
+            speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr)
+            if speech_text:
+                self.state.add_speech(speech_text)
+            elif wav_bytes is not None:
+                self.state.add_speech("[voice clip attached]")
+
+        has_voice = bool(speech_text or wav_bytes)
+        jpeg_bytes = None
+        skipped = False
+        if self.screen is not None:
+            jpeg_bytes, skipped = await asyncio.to_thread(
+                self.screen.capture_if_changed,
+                self.config.monitor_index,
+                has_voice,
+            )
+
+        if skipped and not has_voice:
+            await self.maybe_emit_quiet_ambient()
+            return 1.0
+
+        query_emb = None
+        if self.config.embedding_model:
+            q_text = speech_text or f"{self.state.stream_context.category} {self.state.stream_context.topic}"
+            query_emb = await self.client.embed(q_text)
+
+        user_ctx = build_user_context(
+            state=self.state,
+            cast=self.cast,
+            memory=self.memory,
+            registry=self.registry,
+            query=speech_text,
+            query_embedding=query_emb,
+            include_streamers=self.config.include_streamers,
+        )
+        resp = await self.client.analyze(
+            self.system_prompt,
+            user_ctx,
+            jpeg_bytes=jpeg_bytes,
+            wav_bytes=wav_bytes,
+        )
+        await self.apply_llm_response(
+            resp,
+            retrieved_memories=user_ctx.get("long_term_memories", []),
+            frame_diff_skipped=skipped,
+        )
+        return 0.0
+
     async def _main_loop(self) -> None:
         while self.state.is_live:
             try:
@@ -210,61 +270,9 @@ class StreamEngine:
                     await asyncio.sleep(4.5)
                     continue
 
-                # Check for pending speech utterance (transcript or direct WAV pass-through)
-                speech_text = ""
-                wav_bytes: Optional[bytes] = None
-                if not self._speech_queue.empty():
-                    audio_arr = self._speech_queue.get_nowait()
-                    speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr)
-                    if speech_text:
-                        self.state.add_speech(speech_text)
-                    elif wav_bytes is not None:
-                        self.state.add_speech("[voice clip attached]")
-
-                has_voice = bool(speech_text or wav_bytes)
-                if not self.client.can_call():
-                    await asyncio.sleep(0.5)
-                    continue
-
-                jpeg_bytes = None
-                skipped = False
-                if self.screen is not None:
-                    jpeg_bytes, skipped = await asyncio.to_thread(
-                        self.screen.capture_if_changed,
-                        self.config.monitor_index,
-                        has_voice,
-                    )
-
-                if skipped and not has_voice:
-                    await self.maybe_emit_quiet_ambient()
-                    await asyncio.sleep(1.0)
-                    continue
-
-                query_emb = None
-                if self.config.embedding_model:
-                    q_text = speech_text or f"{self.state.stream_context.category} {self.state.stream_context.topic}"
-                    query_emb = await self.client.embed(q_text)
-
-                user_ctx = build_user_context(
-                    state=self.state,
-                    cast=self.cast,
-                    memory=self.memory,
-                    registry=self.registry,
-                    query=speech_text,
-                    query_embedding=query_emb,
-                    include_streamers=self.config.include_streamers,
-                )
-                resp = await self.client.analyze(
-                    self.system_prompt,
-                    user_ctx,
-                    jpeg_bytes=jpeg_bytes,
-                    wav_bytes=wav_bytes,
-                )
-                await self.apply_llm_response(
-                    resp,
-                    retrieved_memories=user_ctx.get("long_term_memories", []),
-                    frame_diff_skipped=skipped,
-                )
+                sleep_sec = await self._run_live_tick()
+                if sleep_sec > 0:
+                    await asyncio.sleep(sleep_sec)
             except asyncio.CancelledError:
                 raise
             except Exception:
