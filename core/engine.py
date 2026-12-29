@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import random
+from typing import Any, Optional
+
+from ai.client import OmniRouteClient
+from ai.prompts import build_system_prompt, build_user_context
+from ai.schemas import LLMResponse
+from ai.stt import SpeechToText
+from capture.audio import AudioCapturer
+from capture.screen import ScreenCapturer
+from config import AppConfig
+from core.cast import CastManager
+from core.demo_mode import DemoSimulator
+from core.event_bus import EventBus
+from core.features.registry import FeatureRegistry
+from core.memory import StreamMemory
+from core.state import StreamState
+
+logger = logging.getLogger(__name__)
+
+
+class StreamEngine:
+    """Thin orchestrator connecting capture, memory, OmniRoute, features, and pacing."""
+
+    def __init__(
+        self,
+        config: AppConfig,
+        state: StreamState,
+        cast: CastManager,
+        memory: StreamMemory,
+        registry: FeatureRegistry,
+        bus: EventBus,
+        client: Optional[OmniRouteClient] = None,
+        stt: Optional[SpeechToText] = None,
+        screen: Optional[ScreenCapturer] = None,
+        audio: Optional[AudioCapturer] = None,
+    ) -> None:
+        self.config = config
+        self.state = state
+        self.cast = cast
+        self.memory = memory
+        self.registry = registry
+        self.bus = bus
+        self.client = client or OmniRouteClient(
+            base_url=config.omniroute_base_url,
+            api_key=config.api_key,
+            model=config.model,
+            embedding_model=config.embedding_model,
+            cooldown_sec=config.api_cooldown_sec,
+        )
+        self.stt = stt or SpeechToText(
+            base_url=config.omniroute_base_url,
+            api_key=config.api_key,
+            stt_model=config.stt_model,
+        )
+        self.screen = screen
+        self.audio = audio
+        self.system_prompt = build_system_prompt(self.registry)
+        self.demo = DemoSimulator(self)
+
+        self._loop_task: Optional[asyncio.Task[None]] = None
+        self._tick_task: Optional[asyncio.Task[None]] = None
+        self._speech_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=4)
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    async def start(self) -> None:
+        if self.state.is_live:
+            return
+        self._event_loop = asyncio.get_running_loop()
+        self.state.is_live = True
+        self.state.demo_mode = self.config.demo_mode
+
+        if not self.config.demo_mode and self.audio is not None:
+            self.audio.on_utterance = self._on_audio_utterance_threadsafe
+            self.audio.muted = self.state.mic_muted
+            try:
+                self.audio.start()
+            except Exception as exc:
+                logger.warning("Audio capture start failed: %s", exc)
+
+        self._loop_task = asyncio.create_task(self._main_loop())
+        self._tick_task = asyncio.create_task(self._feature_tick_loop())
+        await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+
+    async def stop(self) -> None:
+        self.state.is_live = False
+        for task in (self._loop_task, self._tick_task):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        self._loop_task = None
+        self._tick_task = None
+        if self.audio is not None:
+            self.audio.stop()
+        self.cast.save()
+        self.memory.save()
+        await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+
+    def _on_audio_utterance_threadsafe(self, audio_arr: Any) -> None:
+        if self._event_loop is None or self._event_loop.is_closed():
+            return
+        with contextlib.suppress(asyncio.QueueFull):
+            self._event_loop.call_soon_threadsafe(self._speech_queue.put_nowait, audio_arr)
+
+    async def _feature_tick_loop(self) -> None:
+        while self.state.is_live:
+            await asyncio.sleep(1.0)
+            await self.registry.tick_all(self.state, self.bus)
+
+    async def _main_loop(self) -> None:
+        while self.state.is_live:
+            try:
+                if self.config.demo_mode or not self.config.api_key:
+                    await self.demo.run_one_tick()
+                    await asyncio.sleep(4.5)
+                    continue
+
+                # Check for pending speech utterance
+                speech_text = ""
+                if not self._speech_queue.empty():
+                    audio_arr = self._speech_queue.get_nowait()
+                    speech_text = await self.stt.transcribe(audio_arr)
+                    if speech_text:
+                        self.state.add_speech(speech_text)
+
+                if not self.client.can_call():
+                    await asyncio.sleep(0.5)
+                    continue
+
+                jpeg_bytes = None
+                skipped = False
+                if self.screen is not None:
+                    jpeg_bytes, skipped = await asyncio.to_thread(
+                        self.screen.capture_if_changed,
+                        self.config.monitor_index,
+                        bool(speech_text),
+                    )
+
+                if skipped and not speech_text:
+                    await asyncio.sleep(1.0)
+                    continue
+
+                user_ctx = build_user_context(
+                    state=self.state,
+                    cast=self.cast,
+                    memory=self.memory,
+                    registry=self.registry,
+                    query=speech_text,
+                )
+                resp = await self.client.analyze(self.system_prompt, user_ctx, jpeg_bytes=jpeg_bytes)
+                await self.apply_llm_response(
+                    resp,
+                    retrieved_memories=user_ctx.get("long_term_memories", []),
+                    frame_diff_skipped=skipped,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("StreamEngine loop error")
+                await asyncio.sleep(2.0)
+
+    async def apply_llm_response(
+        self,
+        resp: LLMResponse,
+        retrieved_memories: list[dict[str, Any]],
+        frame_diff_skipped: bool = False,
+    ) -> None:
+        if resp.scene_summary:
+            self.state.add_scene(resp.scene_summary)
+
+        if resp.hype_delta:
+            self.state.adjust_hype(resp.hype_delta, sensitivity=self.config.hype_sensitivity)
+
+        if resp.stream_context_update.should_update:
+            upd = resp.stream_context_update
+            if upd.category:
+                self.state.stream_context.category = upd.category
+            if upd.topic:
+                self.state.stream_context.topic = upd.topic
+            self.state.stream_context.vibe = upd.vibe
+
+        # Process streamer reply -> viewer personal_notes + promotions
+        for iu in resp.interaction_updates:
+            if not iu.user.strip():
+                continue
+            self.cast.record_interaction(
+                iu.user,
+                viewer_note=iu.viewer_note,
+                loyalty_boost=iu.loyalty_boost,
+            )
+            self.state.resolve_thread(iu.user)
+            if iu.also_save_global_memory and iu.global_summary.strip():
+                self.memory.add_memory(
+                    summary=iu.global_summary,
+                    tags=iu.global_tags,
+                    importance=iu.importance,
+                )
+
+        if resp.memorable_moment.should_save and resp.memorable_moment.summary.strip():
+            mm = resp.memorable_moment
+            self.memory.add_memory(summary=mm.summary, tags=mm.tags, importance=mm.importance)
+
+        queued_msgs: list[dict[str, Any]] = []
+        for m in resp.messages:
+            profile = self.cast.upsert_from_message(
+                m.user,
+                archetype=m.archetype,
+                color=m.color,
+                badges=m.badges,
+            )
+            if m.opens_thread:
+                self.state.add_pending_thread(m.user, m.text)
+            msg_dict = {
+                "user": profile.username,
+                "tier": profile.tier.value,
+                "badges": profile.badges,
+                "color": profile.color,
+                "text": m.text,
+                "is_echo": False,
+            }
+            self.state.add_message(msg_dict)
+            queued_msgs.append(msg_dict)
+
+        # Organic viewer count drift scaled by hype
+        self.state.viewers = max(25, self.state.viewers + random.randint(-2, 4 if self.state.hype > 60 else 2))
+
+        if queued_msgs:
+            await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})
+
+        dispatched = await self.registry.dispatch(resp.events, self.state, self.bus)
+        await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+
+        if self.config.debug_mode:
+            await self.bus.publish(
+                "ws.broadcast",
+                {
+                    "type": "debug_event",
+                    "payload": {
+                        "scene_summary": resp.scene_summary,
+                        "dispatched_events": dispatched,
+                        "retrieved_memories": retrieved_memories,
+                        "promoted_viewers": list(self.cast.promoted_recent[-5:]),
+                        "raw_json": self.client.last_raw_json,
+                        "frame_diff_skipped": frame_diff_skipped,
+                    },
+                },
+            )

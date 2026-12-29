@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock
+
+from fastapi.testclient import TestClient
+
+from config import AppConfig
+from core.cast import CastManager
+from core.engine import StreamEngine
+from core.event_bus import EventBus
+from core.features.challenges import ChallengesFeature
+from core.features.donations import DonationsFeature
+from core.features.echo_burst import EchoBurstFeature
+from core.features.registry import FeatureRegistry
+from core.memory import StreamMemory
+from core.state import StreamState
+from core.ws_server import create_app
+
+
+def _make_test_app(tmp_data_dir: Path, debug_mode: bool = False):
+    cfg = AppConfig(debug_mode=debug_mode)
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    reg.register(EchoBurstFeature())
+    reg.register(DonationsFeature(cooldown_sec=0.0))
+    reg.register(ChallengesFeature())
+    engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=MagicMock())
+    return create_app(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, engine=engine)
+
+
+def test_api_config_devices_and_stream_controls(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    client = TestClient(app)
+
+    r = client.get("/api/config")
+    assert r.status_code == 200
+    assert r.json()["debug_mode"] is False
+
+    r2 = client.post("/api/config", json={"demo_mode": True, "sfx_volume": 0.5})
+    assert r2.status_code == 200
+    assert r2.json()["demo_mode"] is True
+
+    r_dev = client.get("/api/devices")
+    assert r_dev.status_code == 200
+    assert "microphones" in r_dev.json()
+    assert "monitors" in r_dev.json()
+
+    assert client.post("/api/stream/start").status_code == 200
+    assert client.post("/api/stream/reset-context").status_code == 200
+    assert client.post("/api/stream/stop").status_code == 200
+
+
+def test_debug_endpoints_return_403_when_debug_mode_false(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    client = TestClient(app)
+
+    assert client.get("/api/metrics").status_code == 403
+    for ev in ("donation", "mega_donation", "hype_spike", "challenge", "chat_burst"):
+        assert client.post(f"/api/test/{ev}").status_code == 403
+
+
+def test_debug_endpoints_return_200_when_debug_mode_true(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=True)
+    client = TestClient(app)
+
+    r = client.get("/api/metrics")
+    assert r.status_code == 200
+    data = r.json()
+    assert "rss_mb" in data
+    assert "viewer_tiers" in data
+    assert "loaded_features" in data
+
+    for ev in ("donation", "mega_donation", "hype_spike", "challenge", "chat_burst"):
+        assert client.post(f"/api/test/{ev}").status_code == 200
+
+
+def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    client = TestClient(app)
+
+    r_ov = client.get("/overlay")
+    assert r_ov.status_code == 200
+    assert "chat-feed" in r_ov.text
+    assert "OverlayWidgets" in client.get("/overlay.js").text
+
+    css_text = client.get("/overlay.css").text
+    assert "backdrop-filter" not in css_text.lower()
+    assert len(css_text) > 100
+
+    r_dash = client.get("/dashboard")
+    assert r_dash.status_code == 200
+    assert "Headphones" in r_dash.text
+    assert "F8" in r_dash.text
+    assert "F11" in r_dash.text
+    assert "/api/metrics" in r_dash.text
+    assert "debug_mode" in r_dash.text
+
+    chat_js = (Path(__file__).resolve().parent.parent / "overlay" / "web" / "widgets" / "chat.js").read_text(encoding="utf-8")
+    assert "40" in chat_js
+    assert "emotes_manifest.json" in chat_js
