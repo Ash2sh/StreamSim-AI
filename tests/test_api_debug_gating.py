@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -284,3 +286,92 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     dash = c.get("/dashboard").text
     assert "exclude_overlay_from_capture" in dash
     assert "vad_silence_sec" in dash
+
+
+def test_chat_widget_mention_highlighting_xss_safety_and_emotes(tmp_data_dir: Path) -> None:
+    root = Path(__file__).resolve().parent.parent
+    css_text = (root / "overlay" / "web" / "overlay.css").read_text(encoding="utf-8")
+    assert ".chat-mention" in css_text
+    assert "backdrop-filter" not in css_text.lower()
+
+    chat_js_path = (root / "overlay" / "web" / "widgets" / "chat.js").as_posix()
+    node_script = f"""
+const fs = require("fs");
+const feed = {{
+  children: [],
+  appendChild(el) {{ this.children.push(el); }},
+  removeChild(el) {{
+    const idx = this.children.indexOf(el);
+    if (idx >= 0) this.children.splice(idx, 1);
+  }},
+  get firstElementChild() {{ return this.children[0] || null; }},
+}};
+global.document = {{
+  getElementById(id) {{ return id === "chat-feed" ? feed : null; }},
+  createElement(tag) {{ return {{ tag, className: "", innerHTML: "" }}; }},
+}};
+let handler = null;
+global.window = {{
+  OverlayWidgets: {{
+    register(name, fn) {{ if (name === "chat_message") handler = fn; }},
+    getEmotes() {{ return {{ KEKW: "/assets/emotes/KEKW.webp" }}; }},
+    escapeHtml(str) {{
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }},
+  }},
+}};
+eval(fs.readFileSync({json.dumps(chat_js_path)}, "utf8"));
+
+handler({{ user: "dante_btw", color: "#FF4500", badges: ["sub"], text: "hello chat" }});
+handler({{ user: "ariavibes", color: "#FF69B4", badges: [], text: "yo @dante_btw, nice call KEKW" }});
+handler({{ user: "kaizer_mod", color: "#00AD03", badges: ["mod"], text: "welcome @brand_new_fan!" }});
+handler({{
+  user: "xss_troll",
+  color: "red;background:url(javascript:alert(1))",
+  badges: [],
+  text: "@<script>alert(1)</script> <img src=x onerror=alert(1)> @ok_user",
+}});
+for (let i = 0; i < 50; i++) {{
+  handler({{ user: "chatter_" + i, color: "#9147FF", badges: [], text: "msg " + i }});
+}}
+console.log(JSON.stringify({{
+  knownHtml: feed.children[0] ? null : null,
+  count: feed.children.length,
+}}));
+"""
+    # Let's capture the 3 test rows before the 50-message cap loop overwrites them!
+    node_script = node_script.replace(
+        'for (let i = 0; i < 50; i++) {',
+        'const saved = feed.children.slice(0, 4).map(c => c.innerHTML);\nfor (let i = 0; i < 50; i++) {',
+    ).replace(
+        'console.log(JSON.stringify({\n  knownHtml: feed.children[0] ? null : null,\n  count: feed.children.length,\n}));',
+        'console.log(JSON.stringify({ saved, count: feed.children.length }));',
+    )
+    proc = subprocess.run(
+        ["node", "-e", node_script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout)
+    saved = out["saved"]
+    assert out["count"] == 40
+
+    known_html = saved[1]
+    assert '<span class="chat-mention" style="color:#FF4500">@dante_btw</span>,' in known_html
+    assert '<img class="chat-emote" src="/assets/emotes/KEKW.webp" alt="KEKW" title="KEKW" />' in known_html
+
+    unknown_html = saved[2]
+    assert '<span class="chat-mention">@brand_new_fan</span>!' in unknown_html
+
+    xss_html = saved[3]
+    assert "<script>" not in xss_html
+    assert "onerror=" not in xss_html or "&lt;img" in xss_html
+    assert "javascript:alert" not in xss_html
+    assert "color:#9147FF" in xss_html
+    assert '<span class="chat-mention">@ok_user</span>' in xss_html

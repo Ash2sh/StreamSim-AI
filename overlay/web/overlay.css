@@ -317,6 +317,20 @@ html, body {
   margin: 0 2px;
 }
 
+.chat-mention {
+  font-weight: 800;
+  color: #bf94ff;
+  background: rgba(145, 71, 255, 0.24);
+  border-radius: 4px;
+  padding: 0 3px;
+  text-shadow:
+    -1px -1px 0 #000,
+     1px -1px 0 #000,
+    -1px  1px 0 #000,
+     1px  1px 0 #000,
+     0 2px 4px rgba(0, 0, 0, 0.9);
+}
+
 .toast-slot {
   position: fixed;
   bottom: 18px;
