@@ -10,9 +10,9 @@ from typing import Any, Optional
 from ai.client import LLMClient
 from ai.prompts import build_system_prompt, build_user_context
 from ai.schemas import LLMResponse
-from ai.stt import SpeechToText
+from ai.stt import SpeechToText, build_stt_initial_prompt
 from capture.audio import AudioCapturer
-from capture.screen import ScreenCapturer
+from capture.screen import ScreenCapturer, resolve_capture_size
 from config import AppConfig
 from core.cast import CastManager
 from core.demo_mode import DemoSimulator
@@ -98,9 +98,12 @@ class StreamEngine:
         self.state.demo_mode = cfg.demo_mode
         if self.screen is not None:
             self.screen.diff_threshold = cfg.frame_diff_threshold
+            self.screen.target_size = resolve_capture_size(cfg.capture_resolution)
+            self.screen.jpeg_quality = cfg.capture_jpeg_quality
             self.screen.reset_diff_cache()
         if self.audio is not None:
             self.audio.vad_threshold = cfg.vad_threshold
+            self.audio.adaptive_vad = cfg.vad_adaptive
             self.audio.silence_sec = cfg.vad_silence_sec
             self.audio.restart_if_needed(cfg.mic_device)
         dono_feat = self.registry.get("donation")
@@ -218,9 +221,14 @@ class StreamEngine:
         # Dequeue and transcribe pending speech only after API cooldown has elapsed
         speech_text = ""
         wav_bytes: Optional[bytes] = None
+        stt_prompt = build_stt_initial_prompt(
+            category=self.state.stream_context.category,
+            topic=self.state.stream_context.topic,
+            streamer_name=self.config.streamer_name,
+        )
         while not self._speech_queue.empty() and not (speech_text or wav_bytes):
             audio_arr = self._speech_queue.get_nowait()
-            speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr)
+            speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr, initial_prompt=stt_prompt)
             if speech_text:
                 self.state.add_speech(speech_text)
             elif wav_bytes is not None:

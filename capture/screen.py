@@ -10,6 +10,17 @@ from PIL import Image, ImageDraw
 
 logger = logging.getLogger(__name__)
 
+CAPTURE_RESOLUTION_PRESETS: dict[str, tuple[int, int]] = {
+    "960x540": (960, 540),
+    "1024x576": (1024, 576),
+    "1280x720": (1280, 720),
+    "1600x900": (1600, 900),
+}
+
+
+def resolve_capture_size(preset: str) -> tuple[int, int]:
+    return CAPTURE_RESOLUTION_PRESETS.get(str(preset).strip(), (1280, 720))
+
 
 def widget_layout_to_rects(layout: Any, width: int, height: int) -> list[tuple[int, int, int, int]]:
     """Convert WidgetLayout percentage/pixel positions into clamped (x1, y1, x2, y2) monitor rects."""
@@ -30,14 +41,15 @@ def widget_layout_to_rects(layout: Any, width: int, height: int) -> list[tuple[i
 
 
 class ScreenCapturer:
-    """Zero-leak screen capturer reusing one mss.mss() context with 64x36 frame-diff."""
+    """Zero-leak screen capturer reusing one mss.mss() context with zonal color-aware frame-diff."""
 
     def __init__(
         self,
         mss_factory: Optional[Callable[[], Any]] = None,
         diff_threshold: float = 0.018,
-        target_size: tuple[int, int] = (1024, 576),
-        jpeg_quality: int = 55,
+        target_size: tuple[int, int] = (1280, 720),
+        jpeg_quality: int = 72,
+        zone_threshold_multiplier: float = 2.0,
         overlay_mask_provider: Optional[Callable[[int, int], list[tuple[int, int, int, int]]]] = None,
     ) -> None:
         self._mss_factory = mss_factory or mss.mss
@@ -46,6 +58,7 @@ class ScreenCapturer:
         self.diff_threshold = diff_threshold
         self.target_size = target_size
         self.jpeg_quality = jpeg_quality
+        self.zone_threshold_multiplier = zone_threshold_multiplier
         self.overlay_mask_provider = overlay_mask_provider
 
     def reset_diff_cache(self) -> None:
@@ -77,7 +90,7 @@ class ScreenCapturer:
         monitor_index: int = 1,
         force: bool = False,
     ) -> tuple[Optional[bytes], bool]:
-        """Capture monitor, check 64x36 grayscale diff, and encode 1024x576 JPEG if changed."""
+        """Capture monitor, check zonal color-aware 64x36 diff, and encode JPEG if changed."""
         sct = self._ensure_sct()
         monitors = sct.monitors
         idx = monitor_index if 0 < monitor_index < len(monitors) else (1 if len(monitors) > 1 else 0)
@@ -89,14 +102,14 @@ class ScreenCapturer:
             raw_buf = shot.bgra
         bgra = np.frombuffer(raw_buf, dtype=np.uint8).reshape((h, w, 4))
 
-        # Fast strided 64x36 green-channel luma thumbnail (single int16 slice, zero temp float arrays)
+        # Fast strided 64x36 BGR color thumbnail (single int16 slice)
         step_y = max(1, h // 36)
         step_x = max(1, w // 64)
-        gray = bgra[::step_y, ::step_x, 1][:36, :64].astype(np.int16)
+        thumb = bgra[::step_y, ::step_x, :3][:36, :64].astype(np.int16)
+        th, tw, _ = thumb.shape
 
         mask_rects = self.overlay_mask_provider(w, h) if self.overlay_mask_provider is not None else []
         if mask_rects:
-            th, tw = gray.shape
             keep_mask = np.ones((th, tw), dtype=bool)
             for x1, y1, x2, y2 in mask_rects:
                 tx1 = max(0, x1 // step_x)
@@ -107,21 +120,34 @@ class ScreenCapturer:
         else:
             keep_mask = None
 
-        if not force and self._prev_thumb is not None and self._prev_thumb.shape == gray.shape:
+        if not force and self._prev_thumb is not None and self._prev_thumb.shape == thumb.shape:
+            px_diff = np.abs(thumb - self._prev_thumb).max(axis=2)
             if keep_mask is not None and np.any(keep_mask):
-                diff = float(np.abs(gray[keep_mask] - self._prev_thumb[keep_mask]).mean()) / 255.0
+                global_diff = float(px_diff[keep_mask].mean()) / 255.0
+                masked_diff = np.where(keep_mask, px_diff, 0)
+                if th == 36 and tw == 64:
+                    tile_sums = masked_diff.reshape(4, 9, 4, 16).sum(axis=(1, 3))
+                    tile_counts = keep_mask.reshape(4, 9, 4, 16).sum(axis=(1, 3))
+                    max_zone_diff = float(np.max(np.where(tile_counts > 0, tile_sums / np.maximum(1, tile_counts), 0.0))) / 255.0
+                else:
+                    max_zone_diff = global_diff
             else:
-                diff = float(np.abs(gray - self._prev_thumb).mean()) / 255.0
-            if diff < self.diff_threshold:
+                global_diff = float(px_diff.mean()) / 255.0
+                if th == 36 and tw == 64:
+                    max_zone_diff = float(px_diff.reshape(4, 9, 4, 16).mean(axis=(1, 3)).max()) / 255.0
+                else:
+                    max_zone_diff = global_diff
+
+            if global_diff < self.diff_threshold and max_zone_diff < (self.diff_threshold * self.zone_threshold_multiplier):
                 return None, True
 
-        self._prev_thumb = gray
+        self._prev_thumb = thumb
 
-        # Convert BGRA -> RGB and resize to 1024x576 JPEG (quality=55)
+        # Convert BGRA -> RGB and resize with LANCZOS for crisp UI text/HUD
         rgb = bgra[:, :, [2, 1, 0]]
         img = Image.fromarray(rgb, mode="RGB")
         if img.size != self.target_size:
-            img = img.resize(self.target_size, Image.Resampling.BILINEAR)
+            img = img.resize(self.target_size, Image.Resampling.LANCZOS)
 
         if mask_rects:
             tw_out, th_out = self.target_size

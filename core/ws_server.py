@@ -206,15 +206,24 @@ def create_app(
     @app.get("/api/audio/level")
     async def get_audio_level() -> dict[str, Any]:
         if engine.audio is None:
+            thr = round(float(config.vad_threshold), 4)
             return {
                 "rms": 0.0,
-                "threshold": round(float(config.vad_threshold), 4),
+                "threshold": thr,
+                "base_threshold": thr,
+                "noise_floor": 0.0,
+                "adaptive_vad": bool(config.vad_adaptive),
                 "speaking": False,
                 "muted": state.mic_muted,
             }
+        eff = getattr(engine.audio, "effective_threshold", engine.audio.vad_threshold)
+        nf = getattr(engine.audio, "noise_floor", 0.0)
         return {
             "rms": round(float(engine.audio.last_rms), 4),
-            "threshold": round(float(engine.audio.vad_threshold), 4),
+            "threshold": round(float(eff), 4),
+            "base_threshold": round(float(engine.audio.vad_threshold), 4),
+            "noise_floor": round(float(nf), 4),
+            "adaptive_vad": bool(getattr(engine.audio, "adaptive_vad", False)),
             "speaking": bool(engine.audio.is_speaking),
             "muted": bool(state.mic_muted),
         }

@@ -15,9 +15,16 @@ from ai.client import LLMClient, parse_llm_response
 from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
 from ai.schemas import Archetype, LLMResponse
 from config import AppConfig, PromptOverrides, WidgetLayout
-from ai.stt import MAX_STT_LOG, SUPPORTED_LOCAL_WHISPER_MODELS, SpeechToText
+from ai.stt import (
+    MAX_STT_LOG,
+    SUPPORTED_LOCAL_WHISPER_MODELS,
+    SpeechToText,
+    build_stt_initial_prompt,
+    normalize_audio_gain,
+    resolve_stt_language,
+)
 from capture.audio import AudioCapturer, compute_rms, compute_vad_rms
-from capture.screen import ScreenCapturer, widget_layout_to_rects
+from capture.screen import ScreenCapturer, resolve_capture_size, widget_layout_to_rects
 from core.cast import CastManager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -136,9 +143,10 @@ def test_screen_capturer_fallback_overlay_mask_ignores_diff_and_redacts_jpeg() -
 
     img = Image.open(io.BytesIO(b3)).convert("RGB")
     arr = np.asarray(img)
-    # Scaled x=120/192 * 1024 = 640 -> masked right region should be dark neutral, left bright
+    assert img.size == (1280, 720)
+    # Scaled x=120/192 * 1280 = 800 -> masked right region should be dark neutral, left bright
     assert arr[50, 100].mean() > 150
-    assert arr[50, 800].max() < 30
+    assert arr[50, 1000].max() < 30
 
     rects = widget_layout_to_rects(WidgetLayout(), 1920, 1080)
     assert len(rects) == 4
@@ -146,6 +154,206 @@ def test_screen_capturer_fallback_overlay_mask_ignores_diff_and_redacts_jpeg() -
         assert 0 <= x1 < x2 <= 1920
         assert 0 <= y1 < y2 <= 1080
     cap.close()
+
+
+def test_screen_capturer_configurable_resolution_and_jpeg_quality(tmp_data_dir: Path) -> None:
+    cfg_default = AppConfig()
+    assert cfg_default.capture_resolution == "1280x720"
+    assert cfg_default.capture_jpeg_quality == 72
+    assert resolve_capture_size("960x540") == (960, 540)
+    assert resolve_capture_size("1600x900") == (1600, 900)
+
+    rng = np.random.default_rng(7)
+    frame = rng.integers(0, 255, size=(1080, 1920, 4), dtype=np.uint8)
+    frame[:, :, 3] = 255
+
+    cap_low = ScreenCapturer(
+        mss_factory=lambda: _make_fake_mss([frame]),
+        target_size=resolve_capture_size("960x540"),
+        jpeg_quality=45,
+    )
+    b_low, _ = cap_low.capture_if_changed(monitor_index=1, force=True)
+    cap_low.close()
+
+    cap_high = ScreenCapturer(
+        mss_factory=lambda: _make_fake_mss([frame]),
+        target_size=resolve_capture_size("1600x900"),
+        jpeg_quality=85,
+    )
+    b_high, _ = cap_high.capture_if_changed(monitor_index=1, force=True)
+    cap_high.close()
+
+    assert b_low is not None and b_high is not None
+    assert Image.open(io.BytesIO(b_low)).size == (960, 540)
+    assert Image.open(io.BytesIO(b_high)).size == (1600, 900)
+    assert len(b_high) > len(b_low)
+
+    bus = EventBus()
+    engine = StreamEngine(
+        config=cfg_default,
+        state=StreamState(),
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        screen=ScreenCapturer(),
+    )
+    engine.apply_config(AppConfig(capture_resolution="1600x900", capture_jpeg_quality=82))
+    assert engine.screen is not None
+    assert engine.screen.target_size == (1600, 900)
+    assert engine.screen.jpeg_quality == 82
+
+
+def test_screen_capturer_zonal_and_color_aware_diff() -> None:
+    # 1. Pure Red-channel flash (Green and Blue unchanged) must trigger capture
+    f1 = np.full((108, 192, 4), 10, dtype=np.uint8)
+    f1[:, :, 3] = 255
+    f2_red = f1.copy()
+    f2_red[:, :, 2] = 180
+
+    cap_red = ScreenCapturer(mss_factory=lambda: _make_fake_mss([f1, f2_red]), diff_threshold=0.02)
+    _, skip1 = cap_red.capture_if_changed(monitor_index=1)
+    b2, skip2 = cap_red.capture_if_changed(monitor_index=1)
+    assert skip1 is False
+    assert skip2 is False and b2 is not None
+    cap_red.close()
+
+    # 2. Small localized corner tile change (1/16 of screen) triggers via zonal max even when global mean < threshold
+    z1 = np.full((108, 192, 4), 20, dtype=np.uint8)
+    z1[:, :, 3] = 255
+    z2 = z1.copy()
+    z2[:27, :48, :3] = 70  # global delta ~ (50/255)/16 = 0.012 < 0.02, tile delta ~ 0.196 >> 0.04
+    z3 = z2.copy()
+    z3[:, 120:, :3] = 240  # change ONLY inside overlay mask
+
+    cap_zone = ScreenCapturer(
+        mss_factory=lambda: _make_fake_mss([z1, z2, z3]),
+        diff_threshold=0.02,
+        overlay_mask_provider=lambda w, h: [(120, 0, w, h)],
+    )
+    _, s1 = cap_zone.capture_if_changed(monitor_index=1)
+    b_zone, s2 = cap_zone.capture_if_changed(monitor_index=1)
+    b_mask, s3 = cap_zone.capture_if_changed(monitor_index=1)
+    assert s1 is False
+    assert s2 is False and b_zone is not None
+    assert s3 is True and b_mask is None
+    cap_zone.close()
+
+
+def test_stt_gain_normalization_boosts_quiet_and_clamps_noise() -> None:
+    quiet = _make_tone(440.0, amp=0.010)
+    norm_q = normalize_audio_gain(quiet)
+    assert compute_rms(norm_q) >= 0.06
+    assert float(np.max(np.abs(norm_q))) <= 0.95
+
+    near_silent = _make_tone(440.0, amp=0.0004)
+    norm_n = normalize_audio_gain(near_silent, max_gain=12.0)
+    assert compute_rms(norm_n) / compute_rms(near_silent) <= 12.1
+
+    zeros = np.zeros(1600, dtype=np.float32)
+    assert np.all(normalize_audio_gain(zeros) == 0.0)
+
+    loud = _make_tone(440.0, amp=0.95)
+    norm_l = normalize_audio_gain(loud)
+    assert float(np.max(np.abs(norm_l))) <= 1.0
+
+
+def test_adaptive_vad_tracks_ambient_noise_floor_and_honors_manual_floor() -> None:
+    ambient = _make_tone(440.0, amp=0.0055)  # RMS ~ 0.0039 < 0.005
+    slightly_louder_noise = _make_tone(440.0, amp=0.009)  # RMS ~ 0.0064 > 0.005
+    real_speech = _make_tone(440.0, amp=0.030)  # RMS ~ 0.0212
+
+    emitted: list[np.ndarray] = []
+    vad = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        vad_threshold=0.005,
+        silence_sec=0.2,
+        adaptive_vad=True,
+        on_utterance=emitted.append,
+    )
+    for _ in range(12):
+        vad.process_chunk(ambient)
+    assert vad.noise_floor > 0.003
+    assert vad.effective_threshold > 0.005
+
+    for _ in range(4):
+        vad.process_chunk(slightly_louder_noise)
+    for _ in range(3):
+        vad.process_chunk(ambient)
+    assert emitted == []
+
+    for _ in range(4):
+        vad.process_chunk(real_speech)
+    for _ in range(3):
+        vad.process_chunk(ambient)
+    assert len(emitted) == 1
+
+    vad_static = AudioCapturer(vad_threshold=0.005, adaptive_vad=False)
+    for _ in range(10):
+        vad_static.process_chunk(ambient)
+    assert vad_static.effective_threshold == pytest.approx(0.005)
+
+
+async def test_faster_whisper_auto_language_initial_prompt_and_vad_filter(tmp_data_dir: Path) -> None:
+    assert resolve_stt_language("auto") is None
+    assert resolve_stt_language("ru") == "ru"
+
+    prompt = build_stt_initial_prompt(category="Elden Ring", topic="Malenia no-hit", streamer_name="NovaLive")
+    assert "Elden Ring" in prompt
+    assert "Malenia no-hit" in prompt
+    assert "NovaLive" in prompt
+
+    quiet = _make_tone(440.0, amp=0.010)
+    fake_whisper = MagicMock()
+    fake_whisper.transcribe.return_value = ([SimpleNamespace(text="gg no hit")], None)
+
+    stt = SpeechToText(stt_mode="local", stt_language="auto", local_model=fake_whisper)
+    text, wav = await stt.transcribe_or_wav(quiet, sample_rate=16000, initial_prompt=prompt)
+    assert text == "gg no hit"
+    assert wav is None
+
+    call_args = fake_whisper.transcribe.call_args
+    passed_audio = call_args.args[0]
+    assert compute_rms(passed_audio) > compute_rms(quiet)
+    assert call_args.kwargs["language"] is None
+    assert call_args.kwargs["vad_filter"] is True
+    assert call_args.kwargs["initial_prompt"] == prompt
+
+    log = stt.get_activity_log()
+    assert len(log) == 1
+    assert log[0]["mode"] == "local"
+    assert log[0]["text"] == "gg no hit"
+    assert log[0]["error"] == ""
+
+    # Engine passes contextual initial_prompt into stt.transcribe_or_wav
+    bus = EventBus()
+    state = StreamState()
+    state.stream_context.category = "Elden Ring"
+    state.stream_context.topic = "Malenia"
+    mock_stt = MagicMock()
+    mock_stt.transcribe_or_wav = AsyncMock(return_value=("nice dodge", None))
+    mock_client = MagicMock()
+    mock_client.can_call.return_value = True
+    mock_client.analyze = AsyncMock(return_value=LLMResponse())
+    mock_screen = MagicMock()
+    mock_screen.capture_if_changed.return_value = (None, True)
+
+    engine = StreamEngine(
+        config=AppConfig(api_key="k", streamer_name="NovaLive"),
+        state=state,
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        client=mock_client,
+        stt=mock_stt,
+        screen=mock_screen,
+    )
+    engine._speech_queue.put_nowait(quiet)
+    await engine._run_live_tick()
+    assert "Elden Ring" in mock_stt.transcribe_or_wav.call_args.kwargs["initial_prompt"]
+    assert "NovaLive" in mock_stt.transcribe_or_wav.call_args.kwargs["initial_prompt"]
 
 
 def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_prespeech() -> None:

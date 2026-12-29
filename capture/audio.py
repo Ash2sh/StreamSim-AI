@@ -80,6 +80,9 @@ class AudioCapturer:
         min_trigger_chunks: int = 2,
         min_speech_sec: float = 0.3,
         highpass_hz: float = 70.0,
+        adaptive_vad: bool = True,
+        noise_floor_multiplier: float = 2.2,
+        noise_floor_margin: float = 0.0015,
         device: Optional[int] = None,
         on_utterance: Optional[Callable[[np.ndarray], Any]] = None,
     ) -> None:
@@ -88,11 +91,15 @@ class AudioCapturer:
         self.vad_threshold = vad_threshold
         self.min_trigger_chunks = max(1, int(min_trigger_chunks))
         self.highpass_hz = float(highpass_hz)
+        self.adaptive_vad = bool(adaptive_vad)
+        self.noise_floor_multiplier = float(noise_floor_multiplier)
+        self.noise_floor_margin = float(noise_floor_margin)
         self.device = device
         self.on_utterance = on_utterance
         self.muted: bool = False
         self.last_rms: float = 0.0
         self.is_speaking: bool = False
+        self._noise_floor: float = 0.0
 
         self._silence_sec: float = float(silence_sec)
         self._max_utterance_sec: float = float(max_utterance_sec)
@@ -109,6 +116,19 @@ class AudioCapturer:
         self._silence_samples: int = 0
         self._speaking: bool = False
         self._stream: Optional[sd.InputStream] = None
+
+    @property
+    def noise_floor(self) -> float:
+        return self._noise_floor
+
+    @property
+    def effective_threshold(self) -> float:
+        if self.adaptive_vad and self._noise_floor > 0.0:
+            return max(
+                float(self.vad_threshold),
+                (self._noise_floor * self.noise_floor_multiplier) + self.noise_floor_margin,
+            )
+        return float(self.vad_threshold)
 
     @property
     def silence_sec(self) -> float:
@@ -151,6 +171,16 @@ class AudioCapturer:
         if voiced_ok and audio is not None and self.on_utterance is not None and audio.size > 0:
             self.on_utterance(audio)
 
+    def _update_noise_floor(self, rms: float) -> None:
+        if rms <= 0.0:
+            return
+        if self._noise_floor <= 0.0:
+            self._noise_floor = rms
+        elif rms < self._noise_floor:
+            self._noise_floor = (0.80 * self._noise_floor) + (0.20 * rms)
+        else:
+            self._noise_floor = (0.92 * self._noise_floor) + (0.08 * rms)
+
     def process_chunk(self, chunk: np.ndarray) -> None:
         if self.muted:
             self.last_rms = 0.0
@@ -159,9 +189,10 @@ class AudioCapturer:
         mono = np.asarray(chunk, dtype=np.float32).reshape(-1)
         rms = compute_vad_rms(mono, sample_rate=self.sample_rate, highpass_hz=self.highpass_hz)
         self.last_rms = rms
+        thr = self.effective_threshold
 
         if not self._speaking:
-            if rms >= self.vad_threshold:
+            if rms >= thr:
                 self._onset_chunks.append(mono.copy())
                 if len(self._onset_chunks) >= self.min_trigger_chunks:
                     self._speaking = True
@@ -181,13 +212,14 @@ class AudioCapturer:
                     self._onset_chunks.clear()
                 self._pre_buffer.append(mono.copy())
                 self.is_speaking = False
+                self._update_noise_floor(rms)
             return
 
         self.is_speaking = True
         self._active_chunks.append(mono.copy())
         self._active_samples += mono.size
 
-        if rms >= self.vad_threshold:
+        if rms >= thr:
             self._silence_samples = 0
             self._voiced_samples += mono.size
         else:
@@ -220,6 +252,7 @@ class AudioCapturer:
         if new_device == self.device:
             return
         self.device = new_device
+        self._noise_floor = 0.0
         if self._stream is not None:
             self.stop()
             try:

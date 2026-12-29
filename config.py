@@ -130,8 +130,11 @@ class AppConfig(BaseModel):
     # Capture & VAD
     monitor_index: int = 1
     exclude_overlay_from_capture: bool = True
+    capture_resolution: Literal["960x540", "1024x576", "1280x720", "1600x900"] = "1280x720"
+    capture_jpeg_quality: int = Field(default=72, ge=40, le=95)
     mic_device: Optional[int] = None
     vad_threshold: float = Field(default=0.005, ge=0.0005, le=0.5)
+    vad_adaptive: bool = True
     vad_silence_sec: float = Field(default=0.8, ge=0.2, le=3.0)
     frame_diff_threshold: float = Field(default=0.018, ge=0.001, le=0.5)
 

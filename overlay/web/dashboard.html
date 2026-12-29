@@ -263,12 +263,31 @@
               <option value="large-v3-turbo">large-v3-turbo (Multilingual · Best)</option>
             </select>
           </div>
-          <div><label>STT Language</label><input id="stt_language" placeholder="en" /></div>
+          <div>
+            <label>STT Language</label>
+            <select id="stt_language">
+              <option value="auto">Auto-Detect (EN / RU / Multilingual)</option>
+              <option value="en">English (en)</option>
+              <option value="ru">Russian (ru)</option>
+              <option value="es">Spanish (es)</option>
+              <option value="de">German (de)</option>
+              <option value="fr">French (fr)</option>
+              <option value="pt">Portuguese (pt)</option>
+              <option value="ja">Japanese (ja)</option>
+              <option value="ko">Korean (ko)</option>
+            </select>
+          </div>
           <div><label>External STT Base URL</label><input id="stt_base_url" placeholder="blank = AI Base URL" /></div>
           <div><label>External STT API Key</label><input id="stt_api_key" type="password" placeholder="blank = AI Key" /></div>
           <div><label>External STT Model</label><input id="stt_model" placeholder="whisper-1" /></div>
           <div><label>VAD Sensitivity (<span id="lbl-vad">0.0050</span>)</label><input id="vad_threshold" type="range" min="0.0005" max="0.08" step="0.0005" oninput="updateRangeLabels()" /></div>
           <div><label>VAD Silence Hangover (<span id="lbl-vad-sil">0.8s</span>)</label><input id="vad_silence_sec" type="range" min="0.2" max="3.0" step="0.1" oninput="updateRangeLabels()" /></div>
+          <div style="grid-column:1/-1;display:flex;align-items:center;">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+              <input type="checkbox" id="vad_adaptive" style="width:auto;" />
+              Adaptive Noise-Floor VAD (Auto-adjusts above fan/room noise)
+            </label>
+          </div>
         </div>
       </div>
 
@@ -313,6 +332,16 @@
         <div class="grid2">
           <div><label>Monitor</label><select id="monitor_index"></select></div>
           <div><label>Frame-Diff Threshold (<span id="lbl-diff">0.018</span>)</label><input id="frame_diff_threshold" type="range" min="0.005" max="0.1" step="0.002" oninput="updateRangeLabels()" /></div>
+          <div>
+            <label>Capture Resolution</label>
+            <select id="capture_resolution">
+              <option value="960x540">960×540 (Lowest Bandwidth)</option>
+              <option value="1024x576">1024×576 (Compact)</option>
+              <option value="1280x720">1280×720 (HD · Recommended)</option>
+              <option value="1600x900">1600×900 (Ultra Sharp UI)</option>
+            </select>
+          </div>
+          <div><label>JPEG Quality (<span id="lbl-jpeg-q">72</span>)</label><input id="capture_jpeg_quality" type="range" min="40" max="95" step="1" oninput="updateRangeLabels()" /></div>
           <div style="grid-column:1/-1;display:flex;align-items:center;">
             <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
               <input type="checkbox" id="exclude_overlay_from_capture" style="width:auto;" />
@@ -493,6 +522,7 @@
       document.getElementById("lbl-vad").textContent = Number(document.getElementById("vad_threshold").value).toFixed(4);
       document.getElementById("lbl-vad-sil").textContent = Number(document.getElementById("vad_silence_sec").value).toFixed(1) + "s";
       document.getElementById("lbl-diff").textContent = Number(document.getElementById("frame_diff_threshold").value).toFixed(3);
+      document.getElementById("lbl-jpeg-q").textContent = String(document.getElementById("capture_jpeg_quality").value);
     }
 
     function applyProviderPreset() {
@@ -553,11 +583,20 @@
 
       document.getElementById("stt_mode").value = cfg.stt_mode || "auto";
       document.getElementById("local_whisper_model").value = cfg.local_whisper_model || "tiny.en";
-      document.getElementById("stt_language").value = cfg.stt_language || "en";
+      const sttLangEl = document.getElementById("stt_language");
+      const sttLangVal = cfg.stt_language || "en";
+      if (!Array.from(sttLangEl.options).some(o => o.value === sttLangVal)) {
+        const opt = document.createElement("option");
+        opt.value = sttLangVal;
+        opt.textContent = sttLangVal;
+        sttLangEl.appendChild(opt);
+      }
+      sttLangEl.value = sttLangVal;
       document.getElementById("stt_base_url").value = cfg.stt_base_url || "";
       document.getElementById("stt_api_key").value = cfg.stt_api_key || "";
       document.getElementById("stt_model").value = cfg.stt_model || "whisper-1";
       document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.005;
+      document.getElementById("vad_adaptive").checked = cfg.vad_adaptive !== false;
       document.getElementById("vad_silence_sec").value = cfg.vad_silence_sec ?? 0.8;
 
       document.getElementById("tts_enabled").checked = cfg.tts_enabled !== false;
@@ -570,6 +609,8 @@
       document.getElementById("tts_volume").value = cfg.tts_volume ?? 0.85;
 
       document.getElementById("frame_diff_threshold").value = cfg.frame_diff_threshold ?? 0.018;
+      document.getElementById("capture_resolution").value = cfg.capture_resolution || "1280x720";
+      document.getElementById("capture_jpeg_quality").value = cfg.capture_jpeg_quality ?? 72;
       document.getElementById("exclude_overlay_from_capture").checked = cfg.exclude_overlay_from_capture !== false;
       document.getElementById("chat_chaos").value = cfg.chat_chaos ?? 0.6;
       document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity ?? 1.0;
@@ -779,6 +820,7 @@
         stt_api_key: document.getElementById("stt_api_key").value,
         stt_model: document.getElementById("stt_model").value.trim() || "whisper-1",
         vad_threshold: Number(document.getElementById("vad_threshold").value),
+        vad_adaptive: document.getElementById("vad_adaptive").checked,
         vad_silence_sec: Number(document.getElementById("vad_silence_sec").value),
         tts_enabled: document.getElementById("tts_enabled").checked,
         sfx_enabled: document.getElementById("sfx_enabled").checked,
@@ -792,6 +834,8 @@
         monitor_index: Number(document.getElementById("monitor_index").value || 1),
         mic_device: micVal === "" ? null : Number(micVal),
         exclude_overlay_from_capture: document.getElementById("exclude_overlay_from_capture").checked,
+        capture_resolution: document.getElementById("capture_resolution").value || "1280x720",
+        capture_jpeg_quality: Number(document.getElementById("capture_jpeg_quality").value || 72),
         frame_diff_threshold: Number(document.getElementById("frame_diff_threshold").value),
         chat_chaos: Number(document.getElementById("chat_chaos").value),
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),

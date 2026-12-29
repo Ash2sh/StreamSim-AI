@@ -17,7 +17,7 @@ from pynput import keyboard
 import pystray
 
 from capture.audio import AudioCapturer
-from capture.screen import ScreenCapturer, widget_layout_to_rects
+from capture.screen import ScreenCapturer, resolve_capture_size, widget_layout_to_rects
 from config import AppConfig, HotkeyConfig, load_config, resource_path, user_data_path
 from core.cast import CastManager
 from core.engine import StreamEngine
@@ -280,10 +280,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     registry.register(dono_feat)
     registry.register(chal_feat)
 
-    screen = ScreenCapturer(diff_threshold=cfg.frame_diff_threshold)
+    screen = ScreenCapturer(
+        diff_threshold=cfg.frame_diff_threshold,
+        target_size=resolve_capture_size(cfg.capture_resolution),
+        jpeg_quality=cfg.capture_jpeg_quality,
+    )
     audio = AudioCapturer(
         vad_threshold=cfg.vad_threshold,
         silence_sec=cfg.vad_silence_sec,
+        adaptive_vad=cfg.vad_adaptive,
         device=cfg.mic_device,
     )
     engine = StreamEngine(

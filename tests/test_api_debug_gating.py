@@ -186,7 +186,11 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     # Consumer audio level & stream context endpoints always work
     r_lvl = c_closed.get("/api/audio/level")
     assert r_lvl.status_code == 200
-    assert "threshold" in r_lvl.json()
+    lvl_json = r_lvl.json()
+    assert "threshold" in lvl_json
+    assert "base_threshold" in lvl_json
+    assert "noise_floor" in lvl_json
+    assert "adaptive_vad" in lvl_json
     r_ctx = c_closed.post("/api/stream/context", json={"category": "Hollow Knight", "topic": "Pantheon 5", "vibe": "tryhard"})
     assert r_ctx.status_code == 200
     assert r_ctx.json()["stream_context"]["category"] == "Hollow Knight"
@@ -281,15 +285,33 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     )
     c = TestClient(app)
 
-    r = c.post("/api/config", json={"exclude_overlay_from_capture": False, "vad_silence_sec": 0.4})
+    r = c.post(
+        "/api/config",
+        json={
+            "exclude_overlay_from_capture": False,
+            "vad_silence_sec": 0.4,
+            "capture_resolution": "1600x900",
+            "capture_jpeg_quality": 85,
+            "vad_adaptive": False,
+            "stt_language": "auto",
+        },
+    )
     assert r.status_code == 200
     assert r.json()["exclude_overlay_from_capture"] is False
     assert r.json()["vad_silence_sec"] == 0.4
+    assert r.json()["capture_resolution"] == "1600x900"
+    assert r.json()["capture_jpeg_quality"] == 85
+    assert r.json()["vad_adaptive"] is False
+    assert r.json()["stt_language"] == "auto"
     overlay_ctrl.set_exclude_from_capture.assert_called_with(False)
 
     dash = c.get("/dashboard").text
     assert "exclude_overlay_from_capture" in dash
     assert "vad_silence_sec" in dash
+    assert "capture_resolution" in dash
+    assert "capture_jpeg_quality" in dash
+    assert "vad_adaptive" in dash
+    assert 'value="auto"' in dash
     assert 'value="large-v3-turbo"' in dash
     assert 'value="medium"' in dash
     assert 'value="small"' in dash

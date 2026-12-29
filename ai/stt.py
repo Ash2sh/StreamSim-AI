@@ -27,6 +27,50 @@ SUPPORTED_LOCAL_WHISPER_MODELS: tuple[str, ...] = (
 )
 
 
+def resolve_stt_language(lang: str) -> Optional[str]:
+    clean = (lang or "").strip()
+    if not clean or clean.lower() == "auto":
+        return None
+    return clean
+
+
+def build_stt_initial_prompt(
+    category: str = "",
+    topic: str = "",
+    streamer_name: str = "",
+) -> str:
+    parts = [p.strip() for p in (category, topic, streamer_name) if p and p.strip()]
+    if not parts:
+        return ""
+    return ("Stream context: " + ", ".join(parts))[:220]
+
+
+def normalize_audio_gain(
+    audio: np.ndarray,
+    target_rms: float = 0.08,
+    max_peak: float = 0.92,
+    max_gain: float = 12.0,
+    min_rms: float = 1e-4,
+) -> np.ndarray:
+    """Pure-NumPy peak/RMS gain normalization with max-gain clamp for quiet speech."""
+    arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        return arr
+    mean_val = float(np.mean(arr))
+    centered = arr - mean_val
+    rms = float(np.sqrt(np.mean(centered * centered, dtype=np.float32)))
+    if rms < min_rms:
+        return arr
+    peak = float(np.max(np.abs(centered)))
+    gain = target_rms / rms
+    gain = min(gain, max_gain)
+    if peak > 0.0:
+        gain = min(gain, max_peak / peak)
+    if gain <= 1.0:
+        return np.clip(arr, -1.0, 1.0).astype(np.float32, copy=False)
+    return np.clip(centered * gain, -1.0, 1.0).astype(np.float32, copy=False)
+
+
 def _float32_to_wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
     clipped = np.clip(audio, -1.0, 1.0)
     pcm16 = (clipped * 32767.0).astype(np.int16)
@@ -136,12 +180,18 @@ class SpeechToText:
             logger.debug("faster-whisper unavailable: %s", exc)
             return None
 
-    def _transcribe_local_sync(self, audio: np.ndarray) -> str:
+    def _transcribe_local_sync(self, audio: np.ndarray, initial_prompt: str = "") -> str:
         model = self._get_local_model()
         if model is None:
             return ""
         try:
-            segments, _ = model.transcribe(audio, language=self.stt_language)
+            kwargs: dict[str, Any] = {
+                "language": resolve_stt_language(self.stt_language),
+                "vad_filter": True,
+            }
+            if initial_prompt.strip():
+                kwargs["initial_prompt"] = initial_prompt.strip()
+            segments, _ = model.transcribe(audio, **kwargs)
             text = " ".join(seg.text.strip() for seg in segments if getattr(seg, "text", "").strip())
             return text.strip()
         except Exception as exc:
@@ -149,16 +199,21 @@ class SpeechToText:
             logger.debug("Local faster-whisper failed: %s", exc)
             return ""
 
-    async def _transcribe_api(self, wav_bytes: bytes) -> str:
+    async def _transcribe_api(self, wav_bytes: bytes, initial_prompt: str = "") -> str:
         try:
             bio = io.BytesIO(wav_bytes)
             bio.name = "speech.wav"
+            kwargs: dict[str, Any] = {
+                "model": self.stt_model,
+                "file": bio,
+            }
+            lang = resolve_stt_language(self.stt_language)
+            if lang is not None:
+                kwargs["language"] = lang
+            if initial_prompt.strip():
+                kwargs["prompt"] = initial_prompt.strip()
             res = await asyncio.wait_for(
-                self._client.audio.transcriptions.create(
-                    model=self.stt_model,
-                    file=bio,
-                    language=self.stt_language,
-                ),
+                self._client.audio.transcriptions.create(**kwargs),
                 timeout=8.0,
             )
             text = (getattr(res, "text", "") or "").strip()
@@ -173,6 +228,7 @@ class SpeechToText:
         self,
         audio: np.ndarray,
         sample_rate: int = 16000,
+        initial_prompt: str = "",
     ) -> tuple[str, Optional[bytes]]:
         """Return (transcript_text, optional_wav_bytes_for_multimodal_llm)."""
         if audio.size == 0 or self.stt_mode == "disabled":
@@ -180,24 +236,25 @@ class SpeechToText:
 
         duration_sec = float(audio.size) / float(max(1, sample_rate))
         t0 = time.perf_counter()
+        norm_audio = await asyncio.to_thread(normalize_audio_gain, audio)
 
         if self.stt_mode == "direct_llm":
-            wav_bytes = await asyncio.to_thread(_float32_to_wav_bytes, audio, sample_rate)
+            wav_bytes = await asyncio.to_thread(_float32_to_wav_bytes, norm_audio, sample_rate)
             self._record_log("direct_llm", duration_sec, t0, "direct_llm WAV")
             return "", wav_bytes
 
         if self.stt_mode == "local":
             self.last_status["last_error"] = ""
-            text = await asyncio.to_thread(self._transcribe_local_sync, audio)
+            text = await asyncio.to_thread(self._transcribe_local_sync, norm_audio, initial_prompt)
             err = self.last_status.get("last_error", "")
             self._record_log("local", duration_sec, t0, text, error=err)
             return text, None
 
-        wav_bytes = await asyncio.to_thread(_float32_to_wav_bytes, audio, sample_rate)
+        wav_bytes = await asyncio.to_thread(_float32_to_wav_bytes, norm_audio, sample_rate)
 
         if self.stt_mode == "api":
             self.last_status["last_error"] = ""
-            text = await self._transcribe_api(wav_bytes)
+            text = await self._transcribe_api(wav_bytes, initial_prompt=initial_prompt)
             err = self.last_status.get("last_error", "")
             self._record_log("api", duration_sec, t0, text, error=err)
             return text, None
@@ -205,13 +262,13 @@ class SpeechToText:
         # stt_mode == "auto":
         # 1. If dedicated STT URL is configured, try API first
         if self.stt_base_url:
-            text = await self._transcribe_api(wav_bytes)
+            text = await self._transcribe_api(wav_bytes, initial_prompt=initial_prompt)
             if text:
                 self._record_log("auto:api", duration_sec, t0, text)
                 return text, None
 
         # 2. Try local faster-whisper (zero API dependency)
-        text = await asyncio.to_thread(self._transcribe_local_sync, audio)
+        text = await asyncio.to_thread(self._transcribe_local_sync, norm_audio, initial_prompt)
         if text:
             self._record_log("auto:local", duration_sec, t0, text)
             return text, None
@@ -221,6 +278,6 @@ class SpeechToText:
         self._record_log("auto:direct_llm", duration_sec, t0, "direct_llm WAV", error=err)
         return "", wav_bytes
 
-    async def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> str:
-        text, _ = await self.transcribe_or_wav(audio, sample_rate=sample_rate)
+    async def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, initial_prompt: str = "") -> str:
+        text, _ = await self.transcribe_or_wav(audio, sample_rate=sample_rate, initial_prompt=initial_prompt)
         return text
