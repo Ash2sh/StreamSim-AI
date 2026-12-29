@@ -38,14 +38,35 @@ def test_frozen_resource_and_user_data_paths(tmp_path: Path, monkeypatch: pytest
     exe_dir.mkdir()
     fake_exe = exe_dir / "StreamSim-AI.exe"
     fake_exe.write_bytes(b"")
+    appdata = tmp_path / "AppData" / "Roaming"
 
+    # 1. Frozen on Windows with APPDATA set -> %APPDATA%\StreamSim-AI (outside dist)
     monkeypatch.delenv("STREAMSIM_DATA_DIR", raising=False)
+    monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
     monkeypatch.setattr(sys, "executable", str(fake_exe))
 
     assert config.resource_path("overlay/web") == meipass / "overlay/web"
-    assert config.user_data_path("config.json") == exe_dir / "config.json"
+    cfg_path = config.user_data_path("config.json")
+    assert cfg_path == appdata / "StreamSim-AI" / "config.json"
+    assert cfg_path.parent != exe_dir
+
+    # 2. Frozen on Windows without APPDATA -> ~/AppData/Roaming/StreamSim-AI
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    assert config.user_data_path("viewers.json") == tmp_path / "home" / "AppData" / "Roaming" / "StreamSim-AI" / "viewers.json"
+
+    # 3. STREAMSIM_DATA_DIR override takes precedence even when frozen
+    override = tmp_path / "custom_override"
+    monkeypatch.setenv("STREAMSIM_DATA_DIR", str(override))
+    assert config.user_data_path("stream_memory.json") == override / "stream_memory.json"
+
+    # 4. Dev / non-frozen run without override -> repository root
+    monkeypatch.delenv("STREAMSIM_DATA_DIR", raising=False)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert config.user_data_path("progression.json") == Path(config.__file__).resolve().parent / "progression.json"
 
 
 async def test_hotkey_dispatcher_combo_and_cyrillic_vk_layout() -> None:
@@ -139,6 +160,14 @@ def test_build_script_bundles_usernames_csv() -> None:
     root = Path(__file__).resolve().parent.parent
     ps1 = (root / "scripts" / "build_exe.ps1").read_text(encoding="utf-8")
     assert "usernames.csv" in ps1
+
+
+def test_build_script_preserves_dist_user_json_files() -> None:
+    root = Path(__file__).resolve().parent.parent
+    ps1 = (root / "scripts" / "build_exe.ps1").read_text(encoding="utf-8")
+    assert "*.json" in ps1
+    assert "BackupDir" in ps1
+    assert "finally" in ps1
 
 
 def test_uvicorn_config_works_when_stdio_is_none(monkeypatch: pytest.MonkeyPatch) -> None:

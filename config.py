@@ -19,12 +19,23 @@ def resource_path(rel_path: str) -> Path:
 
 
 def user_data_path(filename: str = "") -> Path:
-    """Resolve writable user data directory next to the executable (or STREAMSIM_DATA_DIR)."""
+    """Resolve writable user data directory.
+
+    Priority:
+    1. STREAMSIM_DATA_DIR env override (tests / custom installs).
+    2. Frozen Windows executable: %APPDATA%\\StreamSim-AI (fallback: ~/AppData/Roaming/StreamSim-AI).
+    3. Frozen non-Windows executable: ~/.streamsim-ai.
+    4. Dev / source run: repository root directory.
+    """
     override = os.environ.get("STREAMSIM_DATA_DIR")
     if override:
         base = Path(override)
     elif getattr(sys, "frozen", False):
-        base = Path(sys.executable).resolve().parent
+        if sys.platform == "win32":
+            appdata = os.environ.get("APPDATA")
+            base = (Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")) / "StreamSim-AI"
+        else:
+            base = Path.home() / ".streamsim-ai"
     else:
         base = Path(__file__).resolve().parent
     base.mkdir(parents=True, exist_ok=True)

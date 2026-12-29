@@ -8,46 +8,67 @@ if (-not (Test-Path $PyInstaller)) {
     throw "PyInstaller not found at $PyInstaller"
 }
 
-Write-Host "Building StreamSim-AI (--onedir)..."
-& $PyInstaller `
-    --onedir `
-    --noconfirm `
-    --clean `
-    --windowed `
-    --name "StreamSim-AI" `
-    --add-data "overlay\web;overlay\web" `
-    --add-data "data\usernames.csv;data" `
-    --collect-data webview `
-    --hidden-import webview.platforms.edgechromium `
-    --hidden-import clr_loader `
-    --hidden-import pythonnet `
-    --hidden-import uvicorn.logging `
-    --hidden-import uvicorn.loops.auto `
-    --hidden-import uvicorn.protocols.http.auto `
-    --hidden-import uvicorn.protocols.websockets.auto `
-    --hidden-import uvicorn.lifespan.on `
-    --hidden-import pystray._win32 `
-    --hidden-import pynput.keyboard._win32 `
-    --hidden-import edge_tts `
-    --hidden-import sounddevice `
-    --hidden-import faster_whisper `
-    --collect-data faster_whisper `
-    --collect-binaries ctranslate2 `
-    --collect-binaries onnxruntime `
-    --exclude-module pytest `
-    --exclude-module _pytest `
-    --exclude-module tests `
-    --exclude-module torch `
-    --exclude-module transformers `
-    --exclude-module scipy `
-    --exclude-module matplotlib `
-    main.py
-
-if ($LASTEXITCODE -ne 0) {
-    throw "PyInstaller build failed with exit code $LASTEXITCODE"
+$DistDir = Join-Path $Root "dist\StreamSim-AI"
+$BackupDir = $null
+if (Test-Path $DistDir) {
+    $UserJsons = Get-ChildItem -Path $DistDir -File -Filter "*.json" -ErrorAction SilentlyContinue
+    if ($UserJsons) {
+        $BackupDir = Join-Path $env:TEMP ("StreamSim-AI-userjson-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+        foreach ($f in $UserJsons) {
+            Copy-Item -Path $f.FullName -Destination (Join-Path $BackupDir $f.Name) -Force
+        }
+        Write-Host "Backed up $($UserJsons.Count) user JSON file(s) from $DistDir"
+    }
 }
 
-$DistDir = Join-Path $Root "dist\StreamSim-AI"
+Write-Host "Building StreamSim-AI (--onedir)..."
+try {
+    & $PyInstaller `
+        --onedir `
+        --noconfirm `
+        --clean `
+        --windowed `
+        --name "StreamSim-AI" `
+        --add-data "overlay\web;overlay\web" `
+        --add-data "data\usernames.csv;data" `
+        --collect-data webview `
+        --hidden-import webview.platforms.edgechromium `
+        --hidden-import clr_loader `
+        --hidden-import pythonnet `
+        --hidden-import uvicorn.logging `
+        --hidden-import uvicorn.loops.auto `
+        --hidden-import uvicorn.protocols.http.auto `
+        --hidden-import uvicorn.protocols.websockets.auto `
+        --hidden-import uvicorn.lifespan.on `
+        --hidden-import pystray._win32 `
+        --hidden-import pynput.keyboard._win32 `
+        --hidden-import edge_tts `
+        --hidden-import sounddevice `
+        --hidden-import faster_whisper `
+        --collect-data faster_whisper `
+        --collect-binaries ctranslate2 `
+        --collect-binaries onnxruntime `
+        --exclude-module pytest `
+        --exclude-module _pytest `
+        --exclude-module tests `
+        --exclude-module torch `
+        --exclude-module transformers `
+        --exclude-module scipy `
+        --exclude-module matplotlib `
+        main.py
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "PyInstaller build failed with exit code $LASTEXITCODE"
+    }
+} finally {
+    if ($BackupDir -and (Test-Path $BackupDir)) {
+        New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+        Copy-Item -Path (Join-Path $BackupDir "*.json") -Destination $DistDir -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Restored preserved user JSON file(s) into $DistDir"
+    }
+}
 
 # Post-build verification: ensure ZERO test or benchmark files leaked into dist
 $Leaked = Get-ChildItem -Path $DistDir -Recurse -Include "test_*.py","bench_perf.py" -ErrorAction SilentlyContinue
