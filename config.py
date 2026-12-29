@@ -133,6 +133,7 @@ class AppConfig(BaseModel):
     exclude_overlay_from_capture: bool = True
     capture_resolution: Literal["960x540", "1024x576", "1280x720", "1600x900"] = "1280x720"
     capture_jpeg_quality: int = Field(default=72, ge=40, le=95)
+    vision_detail: Literal["low", "auto", "high"] = "high"
     mic_device: Optional[int] = None
     vad_threshold: float = Field(default=0.005, ge=0.0005, le=0.5)
     vad_adaptive: bool = True

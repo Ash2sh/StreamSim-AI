@@ -28,6 +28,8 @@ _LANGUAGE_NAMES: dict[str, str] = {
 
 DEFAULT_CORE_REALISM = (
     "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
+    "- VISUAL GROUNDING: Base 'scene_summary' and chat reactions on what is actually visible on screen—name the active "
+    "game/app/window and quote key readable text, dialog lines, button labels, choices, or HUD values instead of vague generic descriptions.\n"
     "- SPEECH PRIORITY: Whenever 'streamer_just_spoke' (or an attached voice clip) is present, 2-4 chatters MUST "
     "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler.\n"
     "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
@@ -143,7 +145,7 @@ def build_system_prompt(
         f"{custom_block}\n"
         "OUTPUT FORMAT: Respond with STRICT valid JSON on a SINGLE compact line (no markdown fences, no pretty indentation or extra whitespace).\n"
         "Required minimal shape:\n"
-        '{"scene_summary":"1-sentence summary","hype_delta":0,"messages":[{"user":"handle","text":"..."}]}\n'
+        '{"scene_summary":"1-2 short sentences naming the visible app/game and quoting key readable text, dialog, choices, or HUD values","hype_delta":0,"messages":[{"user":"handle","text":"..."}]}\n'
         "Token-saving rules:\n"
         "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story.\n"
         "- Omit stream_context_update, interaction_updates, memorable_moment, and events completely unless triggered/non-empty."

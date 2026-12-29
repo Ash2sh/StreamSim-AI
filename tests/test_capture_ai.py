@@ -435,6 +435,8 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
     sys_p = build_system_prompt(reg, emotes=["KEKW"])
     assert "single" in sys_p.lower() or "compact" in sys_p.lower()
     assert "OUTPUT FORMAT: Respond with STRICT valid JSON" in sys_p
+    assert "VISUAL GROUNDING" in sys_p
+    assert "button labels" in sys_p or "HUD values" in sys_p
 
     state = StreamState()
     state.add_message(
@@ -481,6 +483,47 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
     sent_text = mock_sdk.chat.completions.create.call_args.kwargs["messages"][1]["content"][0]["text"]
     assert ',"' in sent_text and '":' in sent_text
     assert ', "' not in sent_text
+
+
+async def test_vision_detail_and_image_before_text_modality_order(tmp_data_dir: Path) -> None:
+    assert AppConfig().vision_detail == "high"
+    assert AppConfig(vision_detail="auto").vision_detail == "auto"
+
+    bus = EventBus()
+    engine = StreamEngine(
+        config=AppConfig(vision_detail="auto"),
+        state=StreamState(),
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+    )
+    assert engine.client.vision_detail == "auto"
+    engine.apply_config(AppConfig(vision_detail="low"))
+    assert engine.client.vision_detail == "low"
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat = MagicMock()
+    mock_sdk.chat.completions = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"scene_summary":"ok","messages":[]}'))])
+    )
+    client = LLMClient(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="",
+        model="gemma4",
+        vision_detail="high",
+        sdk_client=mock_sdk,
+    )
+    await client.analyze("sys", {"k": "v"}, jpeg_bytes=b"\xff\xd8fake", wav_bytes=b"RIFFwave")
+
+    user_parts = mock_sdk.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+    assert len(user_parts) == 3
+    assert user_parts[0]["type"] == "image_url"
+    assert user_parts[0]["image_url"]["detail"] == "high"
+    assert user_parts[1]["type"] == "text"
+    assert user_parts[2]["type"] == "input_audio"
+    assert client.get_debug_status()["vision_detail"] == "high"
 
 
 def test_vad_rejects_single_spike_short_clip_and_low_freq_rumble_preserves_prespeech() -> None:

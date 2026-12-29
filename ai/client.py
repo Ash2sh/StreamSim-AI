@@ -81,6 +81,7 @@ class LLMClient:
         timeout_sec: float = 25.0,
         temperature: float = 0.85,
         max_tokens: int = 900,
+        vision_detail: str = "high",
         sdk_client: Optional[Any] = None,
     ) -> None:
         self.base_url = base_url
@@ -91,6 +92,8 @@ class LLMClient:
         self.timeout_sec = max(0.05, float(timeout_sec))
         self.temperature = temperature
         self.max_tokens = max_tokens
+        vd = (vision_detail or "high").strip().lower()
+        self.vision_detail: str = vd if vd in ("low", "auto", "high") else "high"
         self._client = sdk_client or AsyncOpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
@@ -109,6 +112,7 @@ class LLMClient:
             "base_url": self.base_url,
             "timeout_sec": self.timeout_sec,
             "cooldown_sec": self.cooldown_sec,
+            "vision_detail": self.vision_detail,
             "last_latency_ms": round(self.last_latency_ms, 1),
             "last_timed_out": self.last_timed_out,
             "last_error": self.last_error,
@@ -124,17 +128,18 @@ class LLMClient:
         jpeg_bytes: Optional[bytes] = None,
         wav_bytes: Optional[bytes] = None,
     ) -> LLMResponse:
-        content_parts: list[dict[str, Any]] = [
-            {"type": "text", "text": json.dumps(user_context, ensure_ascii=False, separators=(",", ":"))}
-        ]
+        content_parts: list[dict[str, Any]] = []
         if jpeg_bytes:
             b64 = base64.b64encode(jpeg_bytes).decode("ascii")
             content_parts.append(
                 {
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"},
+                    "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": self.vision_detail},
                 }
             )
+        content_parts.append(
+            {"type": "text", "text": json.dumps(user_context, ensure_ascii=False, separators=(",", ":"))}
+        )
         if wav_bytes:
             b64_wav = base64.b64encode(wav_bytes).decode("ascii")
             content_parts.append(

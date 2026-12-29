@@ -300,6 +300,7 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
             "vad_adaptive": False,
             "stt_language": "auto",
             "llm_timeout_sec": 45.0,
+            "vision_detail": "auto",
         },
     )
     assert r.status_code == 200
@@ -310,6 +311,7 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     assert r.json()["vad_adaptive"] is False
     assert r.json()["stt_language"] == "auto"
     assert r.json()["llm_timeout_sec"] == 45.0
+    assert r.json()["vision_detail"] == "auto"
     overlay_ctrl.set_exclude_from_capture.assert_called_with(False)
 
     dash = c.get("/dashboard").text
@@ -319,6 +321,7 @@ def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_d
     assert "capture_jpeg_quality" in dash
     assert "vad_adaptive" in dash
     assert 'id="llm_timeout_sec"' in dash
+    assert 'id="vision_detail"' in dash
     assert 'value="auto"' in dash
     assert 'value="large-v3-turbo"' in dash
     assert 'value="medium"' in dash

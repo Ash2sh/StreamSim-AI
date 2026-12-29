@@ -61,6 +61,7 @@ class StreamEngine:
             timeout_sec=config.llm_timeout_sec,
             temperature=config.llm_temperature,
             max_tokens=config.llm_max_tokens,
+            vision_detail=config.vision_detail,
         )
         self.stt = stt or SpeechToText(
             base_url=config.api_base_url,
@@ -127,6 +128,7 @@ class StreamEngine:
             timeout_sec=cfg.llm_timeout_sec,
             temperature=cfg.llm_temperature,
             max_tokens=cfg.llm_max_tokens,
+            vision_detail=cfg.vision_detail,
         )
         prev_local_model = self.stt._local_model if getattr(self.stt, "local_whisper_model", "") == cfg.local_whisper_model else None
         prev_log = list(getattr(self.stt, "activity_log", []))

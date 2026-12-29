@@ -343,6 +343,14 @@
             </select>
           </div>
           <div><label>JPEG Quality (<span id="lbl-jpeg-q">72</span>)</label><input id="capture_jpeg_quality" type="range" min="40" max="95" step="1" oninput="updateRangeLabels()" /></div>
+          <div>
+            <label>Vision Detail</label>
+            <select id="vision_detail">
+              <option value="high">high (Sharpest UI &amp; Text)</option>
+              <option value="auto">auto (Provider Default)</option>
+              <option value="low">low (Fastest / Minimal Vision Tokens)</option>
+            </select>
+          </div>
           <div style="grid-column:1/-1;display:flex;align-items:center;">
             <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
               <input type="checkbox" id="exclude_overlay_from_capture" style="width:auto;" />
@@ -613,6 +621,7 @@
       document.getElementById("frame_diff_threshold").value = cfg.frame_diff_threshold ?? 0.018;
       document.getElementById("capture_resolution").value = cfg.capture_resolution || "1280x720";
       document.getElementById("capture_jpeg_quality").value = cfg.capture_jpeg_quality ?? 72;
+      document.getElementById("vision_detail").value = cfg.vision_detail || "high";
       document.getElementById("exclude_overlay_from_capture").checked = cfg.exclude_overlay_from_capture !== false;
       document.getElementById("chat_chaos").value = cfg.chat_chaos ?? 0.6;
       document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity ?? 1.0;
@@ -839,6 +848,7 @@
         exclude_overlay_from_capture: document.getElementById("exclude_overlay_from_capture").checked,
         capture_resolution: document.getElementById("capture_resolution").value || "1280x720",
         capture_jpeg_quality: Number(document.getElementById("capture_jpeg_quality").value || 72),
+        vision_detail: document.getElementById("vision_detail").value || "high",
         frame_diff_threshold: Number(document.getElementById("frame_diff_threshold").value),
         chat_chaos: Number(document.getElementById("chat_chaos").value),
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),
