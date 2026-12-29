@@ -17,11 +17,11 @@ from config import user_data_path
 logger = logging.getLogger(__name__)
 
 MAX_MEMORIES = 150
-_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
 def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
+    return _TOKEN_RE.findall(text.casefold())
 
 
 class MemoryEntry(BaseModel):
@@ -49,6 +49,7 @@ class StreamMemory:
         self.entries: list[MemoryEntry] = []
         self._emb_matrix: Optional[np.ndarray] = None
         self._emb_indices: list[int] = []
+        self._token_cache: list[tuple[frozenset[str], frozenset[str]]] = []
         self.load()
 
     def load(self) -> None:
@@ -75,14 +76,19 @@ class StreamMemory:
     def _rebuild_index(self) -> None:
         vecs: list[list[float]] = []
         idxs: list[int] = []
+        token_cache: list[tuple[frozenset[str], frozenset[str]]] = []
         dim: Optional[int] = None
         for i, entry in enumerate(self.entries):
+            tag_set = frozenset(t.casefold().strip() for t in entry.tags if t.strip())
+            doc_set = frozenset(_tokenize(entry.summary)) | tag_set
+            token_cache.append((doc_set, tag_set))
             if entry.embedding:
                 if dim is None:
                     dim = len(entry.embedding)
                 if len(entry.embedding) == dim and dim > 0:
                     vecs.append(entry.embedding)
                     idxs.append(i)
+        self._token_cache = token_cache
         if vecs:
             mat = np.asarray(vecs, dtype=np.float32)
             norms = np.linalg.norm(mat, axis=1, keepdims=True)
@@ -103,7 +109,7 @@ class StreamMemory:
         clean_summary = summary.strip()
         entry = MemoryEntry(
             summary=clean_summary,
-            tags=[t.lower().strip() for t in (tags or []) if t.strip()],
+            tags=[t.casefold().strip() for t in (tags or []) if t.strip()],
             importance=max(1, min(5, int(importance))),
             created_at=time.time(),
             embedding=embedding,
@@ -154,13 +160,13 @@ class StreamMemory:
                 return results
 
         # Pure-Python BM25-lite / keyword-tag overlap + importance + recency decay
-        q_tokens = set(_tokenize(query))
+        q_tokens = frozenset(_tokenize(query))
         now = time.time()
         scored: list[tuple[float, MemoryEntry]] = []
-        for entry in self.entries:
-            doc_tokens = set(_tokenize(entry.summary)) | {t.lower() for t in entry.tags}
+        for idx, entry in enumerate(self.entries):
+            doc_tokens, tag_tokens = self._token_cache[idx]
             overlap = len(q_tokens & doc_tokens) if q_tokens else 0
-            tag_bonus = sum(1.5 for t in entry.tags if t.lower() in q_tokens)
+            tag_bonus = 1.5 * len(q_tokens & tag_tokens) if q_tokens else 0.0
             age_hours = max(0.0, (now - entry.created_at) / 3600.0)
             recency = 1.0 / (1.0 + 0.05 * age_hours)
             score = (overlap * 2.0) + tag_bonus + (entry.importance * 0.4) + recency

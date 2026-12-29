@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 MAX_NEWCOMERS = 250
 MAX_PERSONAL_NOTES = 5
+NEWCOMER_ALLOWED_BADGES = frozenset({"prime"})
 
 
 class ViewerProfile(BaseModel):
@@ -166,7 +167,10 @@ class CastManager:
             return
 
         old_tier = v.tier
-        if v.loyalty >= 7 or (v.streamer_replies >= 2 and v.messages_seen >= 5) or v.total_donated > 0:
+        has_engagement = v.streamer_replies > 0 or v.total_donated > 0
+        if has_engagement and (
+            v.loyalty >= 7 or (v.streamer_replies >= 2 and v.messages_seen >= 5) or v.total_donated > 0
+        ):
             v.tier = ViewerTier.REGULAR
             if "sub" not in v.badges:
                 v.badges.append("sub")
@@ -204,12 +208,13 @@ class CastManager:
         key = self._find_key(username)
         now = time.time()
         if key is None:
+            safe_badges = [b for b in dict.fromkeys(badges or []) if b in NEWCOMER_ALLOWED_BADGES]
             v = ViewerProfile(
                 username=username,
                 tier=ViewerTier.NEWCOMER,
                 archetype=archetype,
                 color=color or "#9147FF",
-                badges=list(badges or []),
+                badges=safe_badges,
                 voice_style=voice_style,
                 loyalty=1,
                 messages_seen=1,
@@ -220,10 +225,10 @@ class CastManager:
         else:
             v = self.viewers[key]
             v.messages_seen += 1
-            v.loyalty += 1
+            if v.loyalty < 3:
+                v.loyalty += 1
             v.last_seen = now
-            v.archetype = archetype
-            if color:
+            if not v.color and color:
                 v.color = color
 
         self._evaluate_promotion(v)

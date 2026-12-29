@@ -54,3 +54,34 @@ def test_memory_prunes_above_150_keeping_high_importance(tmp_data_dir: Path) -> 
     assert len(mem.entries) <= 150
     summaries = {e.summary for e in mem.entries}
     assert "Core inside joke" in summaries
+
+
+def test_memory_local_retrieval_matches_cyrillic_and_unicode(tmp_data_dir: Path) -> None:
+    mem = StreamMemory()
+    mem.add_memory(
+        summary="Прошли уровень за две минуты",
+        tags=["спидран"],
+        importance=4,
+    )
+    mem.add_memory(
+        summary="Стример пообещал пройти босса без урона",
+        tags=["босс", "челлендж", "обещание"],
+        importance=3,
+    )
+    mem.add_memory(
+        summary="Café über challenge",
+        tags=["café"],
+        importance=3,
+    )
+
+    hits_ru = mem.retrieve("обещание босс без урона", top_k=1)
+    assert len(hits_ru) == 1
+    assert "пообещал" in hits_ru[0]["summary"]
+
+    hits_upper = mem.retrieve("БОСС ЧЕЛЛЕНДЖ", top_k=1)
+    assert len(hits_upper) == 1
+    assert "босса" in hits_upper[0]["summary"]
+
+    hits_uni = mem.retrieve("café", top_k=1)
+    assert len(hits_uni) == 1
+    assert "Café" in hits_uni[0]["summary"]

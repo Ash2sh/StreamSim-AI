@@ -83,3 +83,59 @@ async def test_cast_donation_event_updates_loyalty_and_promotes(tmp_data_dir: Pa
     v = cast.viewers["donor_kid"]
     assert v.total_donated == 10.0
     assert v.tier == ViewerTier.REGULAR
+
+
+def test_cast_existing_profile_preserves_archetype_and_color(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    # Seeded regular GigaWhale42 has TROLL + #FF4500
+    orig_arch = cast.viewers["GigaWhale42"].archetype
+    orig_color = cast.viewers["GigaWhale42"].color
+    v = cast.upsert_from_message("GigaWhale42", archetype=Archetype.WHOLESOME, color="#000000")
+    assert v.archetype == orig_arch
+    assert v.color == orig_color
+
+    # Seeded mod ModBot_Kai
+    mod_arch = cast.viewers["ModBot_Kai"].archetype
+    mod_color = cast.viewers["ModBot_Kai"].color
+    vm = cast.upsert_from_message("ModBot_Kai", archetype=Archetype.SPAMMER, color="#FFFFFF")
+    assert vm.archetype == mod_arch
+    assert vm.color == mod_color
+
+    # Familiar viewer
+    for _ in range(3):
+        cast.upsert_from_message("steady_fam", archetype=Archetype.CURIOUS, color="#DAA520")
+    vf = cast.upsert_from_message("steady_fam", archetype=Archetype.TROLL, color="#123456")
+    assert vf.tier == ViewerTier.FAMILIAR
+    assert vf.archetype == Archetype.CURIOUS
+    assert vf.color == "#DAA520"
+
+
+def test_cast_newcomer_strips_privileged_badges(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    v1 = cast.upsert_from_message(
+        "sneaky_newbie",
+        badges=["mod", "vip", "founder", "sub", "prime"],
+    )
+    assert v1.tier == ViewerTier.NEWCOMER
+    assert v1.badges == ["prime"]
+
+    v2 = cast.upsert_from_message(
+        "plain_newbie",
+        badges=["mod", "vip", "founder", "sub"],
+    )
+    assert v2.tier == ViewerTier.NEWCOMER
+    assert v2.badges == []
+
+
+def test_cast_passive_messages_cap_at_familiar_without_engagement(tmp_data_dir: Path) -> None:
+    cast = CastManager()
+    for _ in range(15):
+        v = cast.upsert_from_message("quiet_chatter", archetype=Archetype.HYPE, color="#1E90FF")
+    assert v.messages_seen == 15
+    assert v.streamer_replies == 0
+    assert v.total_donated == 0.0
+    assert v.tier == ViewerTier.FAMILIAR
+
+    # Genuine engagement promotes to regular
+    cast.record_interaction("quiet_chatter", viewer_note="Loves synthwave", loyalty_boost=5)
+    assert cast.viewers["quiet_chatter"].tier == ViewerTier.REGULAR

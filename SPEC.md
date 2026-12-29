@@ -8,8 +8,8 @@ Runtime data is stored via `user_data_path()` next to the executable (or `STREAM
 - **Seed:** 5 initial regulars (including 1 `mod`).
 - **Tiers:**
   - `newcomer`: `loyalty` 0–2, `badges: []` (or rare `prime`). Reacts ONLY to live screen/speech; NEVER accesses `long_term_memories`.
-  - `familiar`: Auto-promoted when `messages_seen >= 3` OR `streamer_replies >= 1` OR `loyalty >= 3`. Unlocks `sub` badge, up to 5 rolling `personal_notes`.
-  - `regular`: Auto-promoted when `loyalty >= 7` OR (`streamer_replies >= 2` and `messages_seen >= 5`) OR `total_donated > 0`. Unlocks `sub`/`vip`/`founder` badges, full access to `long_term_memories`, accounts for ~75–80% of donations.
+  - `familiar`: Auto-promoted when `messages_seen >= 3` OR `streamer_replies >= 1` OR `loyalty >= 3`. Unlocks `sub` badge, up to 5 rolling `personal_notes`. Passive chat messages cap progression at `familiar`.
+  - `regular`: Auto-promoted only with genuine engagement (`streamer_replies > 0` or `total_donated > 0`) AND (`loyalty >= 7` OR (`streamer_replies >= 2` and `messages_seen >= 5`) OR `total_donated > 0`). Unlocks `sub`/`vip`/`founder` badges, full access to `long_term_memories`, accounts for ~75–80% of donations.
   - `mod`: Moderator tier with `mod` badge and full memory access.
 - **Pruning:** If `newcomer` count > 250, prune oldest unengaged newcomers (`streamer_replies == 0`, `total_donated == 0`). NEVER prune `familiar`, `regular`, or `mod`.
 - **O(1) Prompt Sampling:** Sample 3–4 `regular`s + 2 `familiar`s per LLM tick.
