@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import re
+import time
+from typing import Any, Optional
+
+from openai import AsyncOpenAI
+
+from ai.schemas import LLMResponse
+
+logger = logging.getLogger(__name__)
+
+_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+
+def parse_llm_response(raw_text: str) -> LLMResponse:
+    """Defensively strip markdown fences and validate into LLMResponse."""
+    if not raw_text or not raw_text.strip():
+        return LLMResponse()
+    cleaned = _FENCE_RE.sub("", raw_text.strip()).strip()
+    try:
+        data = json.loads(cleaned)
+        if not isinstance(data, dict):
+            return LLMResponse()
+        return LLMResponse.model_validate(data)
+    except Exception as exc:
+        logger.warning("Defensive JSON parse fallback triggered: %s", exc)
+        return LLMResponse()
+
+
+class OmniRouteClient:
+    """AsyncOpenAI wrapper for OmniRoute Vision + Chat + Optional Embeddings."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        embedding_model: str = "",
+        cooldown_sec: float = 4.5,
+        timeout_sec: float = 10.0,
+        sdk_client: Optional[Any] = None,
+    ) -> None:
+        self.base_url = base_url
+        self.api_key = api_key or "omniroute"
+        self.model = model
+        self.embedding_model = embedding_model.strip()
+        self.cooldown_sec = max(4.0, float(cooldown_sec))
+        self.timeout_sec = timeout_sec
+        self._client = sdk_client or AsyncOpenAI(
+            base_url=self.base_url,
+            api_key=self.api_key,
+            timeout=self.timeout_sec,
+        )
+        self._last_call_at: float = 0.0
+        self.last_raw_json: str = ""
+        self.latencies_ms: list[float] = []
+
+    def can_call(self) -> bool:
+        return (time.monotonic() - self._last_call_at) >= self.cooldown_sec
+
+    async def analyze(
+        self,
+        system_prompt: str,
+        user_context: dict[str, Any],
+        jpeg_bytes: Optional[bytes] = None,
+    ) -> LLMResponse:
+        self._last_call_at = time.monotonic()
+        content_parts: list[dict[str, Any]] = [
+            {"type": "text", "text": json.dumps(user_context, ensure_ascii=False)}
+        ]
+        if jpeg_bytes:
+            b64 = base64.b64encode(jpeg_bytes).decode("ascii")
+            content_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"},
+                }
+            )
+
+        t0 = time.perf_counter()
+        try:
+            resp = await asyncio.wait_for(
+                self._client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": content_parts},
+                    ],
+                    temperature=0.85,
+                    max_tokens=900,
+                ),
+                timeout=self.timeout_sec,
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.latencies_ms = (self.latencies_ms + [elapsed_ms])[-20:]
+            raw = resp.choices[0].message.content or ""
+            self.last_raw_json = raw
+            return parse_llm_response(raw)
+        except Exception as exc:
+            logger.warning("OmniRoute analyze failed (%s); returning empty response.", exc)
+            return LLMResponse()
+
+    async def embed(self, text: str) -> Optional[list[float]]:
+        if not self.embedding_model or not text.strip():
+            return None
+        try:
+            resp = await asyncio.wait_for(
+                self._client.embeddings.create(model=self.embedding_model, input=text),
+                timeout=5.0,
+            )
+            return list(resp.data[0].embedding)
+        except Exception as exc:
+            logger.debug("Optional embedding failed (%s); falling back to BM25.", exc)
+            return None

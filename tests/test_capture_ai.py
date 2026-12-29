@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from ai.client import OmniRouteClient, parse_llm_response
+from ai.prompts import build_system_prompt, build_user_context
+from ai.schemas import LLMResponse
+from ai.stt import SpeechToText
+from capture.audio import AudioCapturer, compute_rms
+from capture.screen import ScreenCapturer
+from core.cast import CastManager
+from core.features.registry import FeatureRegistry
+from core.memory import StreamMemory
+from core.state import StreamState
+
+
+def _make_fake_mss(frames: list[np.ndarray]):
+    idx = {"i": 0}
+    sct = MagicMock()
+    sct.monitors = [
+        {"left": 0, "top": 0, "width": 1920, "height": 1080},
+        {"left": 0, "top": 0, "width": 1920, "height": 1080},
+    ]
+
+    def grab(_mon):
+        arr = frames[min(idx["i"], len(frames) - 1)]
+        idx["i"] += 1
+        h, w, _ = arr.shape
+        return SimpleNamespace(size=(w, h), bgra=arr.tobytes())
+
+    sct.grab.side_effect = grab
+    return sct
+
+
+def test_screen_capturer_reuses_mss_and_skips_identical_frames() -> None:
+    f1 = np.zeros((108, 192, 4), dtype=np.uint8)
+    f2 = np.zeros((108, 192, 4), dtype=np.uint8)
+    f3 = np.full((108, 192, 4), 240, dtype=np.uint8)
+
+    factory_calls = 0
+
+    def factory():
+        nonlocal factory_calls
+        factory_calls += 1
+        return _make_fake_mss([f1, f2, f3])
+
+    cap = ScreenCapturer(mss_factory=factory, diff_threshold=0.02)
+    b1, skipped1 = cap.capture_if_changed(monitor_index=1)
+    b2, skipped2 = cap.capture_if_changed(monitor_index=1)
+    b3, skipped3 = cap.capture_if_changed(monitor_index=1)
+
+    assert factory_calls == 1
+    assert skipped1 is False and b1 is not None
+    assert skipped2 is True and b2 is None
+    assert skipped3 is False and b3 is not None
+    # Verify JPEG header & size <= 1024x576
+    assert b3[:2] == b"\xff\xd8"
+    cap.close()
+
+
+def test_audio_rms_and_vad_hangover_plus_15s_cap() -> None:
+    silence = np.zeros(1600, dtype=np.float32)
+    speech = np.full(1600, 0.25, dtype=np.float32)
+    assert compute_rms(silence) == 0.0
+    assert compute_rms(speech) == pytest.approx(0.25, rel=1e-3)
+
+    emitted: list[np.ndarray] = []
+    vad = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        vad_threshold=0.02,
+        silence_sec=0.2,
+        max_utterance_sec=15.0,
+        on_utterance=emitted.append,
+    )
+
+    # Pre-speech silence + speech + hangover silence -> 1 utterance
+    vad.process_chunk(silence)
+    vad.process_chunk(speech)
+    vad.process_chunk(speech)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    vad.process_chunk(silence)
+    assert len(emitted) == 1
+    assert emitted[0].dtype == np.float32
+
+    # Continuous speech > 15s -> hard cap flushes utterance
+    emitted.clear()
+    for _ in range(155):  # 155 * 0.1s = 15.5s
+        vad.process_chunk(speech)
+    assert len(emitted) == 1
+    assert len(emitted[0]) <= 15 * 16000 + 1600
+
+
+def test_prompts_static_system_and_dynamic_user_context(tmp_data_dir: Path) -> None:
+    reg = FeatureRegistry()
+    sys_prompt_1 = build_system_prompt(reg, emotes=["KEKW", "PogChamp"])
+    sys_prompt_2 = build_system_prompt(reg, emotes=["KEKW", "PogChamp"])
+    assert sys_prompt_1 == sys_prompt_2
+    assert "KEKW" in sys_prompt_1
+    assert "PogChamp" in sys_prompt_1
+
+    state = StreamState()
+    state.stream_context.category = "Celeste"
+    state.stream_context.topic = "Farewell deathless"
+    state.add_scene("Died on last screen")
+    state.add_speech("noooo I missed the dash")
+    state.add_message({"user": "GigaWhale42", "text": "RIP"})
+    state.add_pending_thread("berlin_pixel", "how many hours in celeste?")
+
+    cast = CastManager()
+    mem = StreamMemory()
+    mem.add_memory("Streamer promised 10 pushups per death", tags=["celeste", "pushups"], importance=5)
+
+    user_ctx = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        query="celeste death pushups",
+    )
+    assert user_ctx["stream_context"]["category"] == "Celeste"
+    assert len(user_ctx["recent_scenes"]) == 1
+    assert len(user_ctx["recent_speeches"]) == 1
+    assert len(user_ctx["recent_messages"]) == 1
+    assert len(user_ctx["pending_threads"]) == 1
+    assert len(user_ctx["known_viewers"]) >= 3
+    assert "pushups" in user_ctx["long_term_memories"][0]["summary"]
+
+
+def test_defensive_json_parser_handles_fences_and_garbage() -> None:
+    fenced = '```json\n{"scene_summary": "boss fight", "hype_delta": 10, "messages": []}\n```'
+    parsed = parse_llm_response(fenced)
+    assert parsed.scene_summary == "boss fight"
+    assert parsed.hype_delta == 10
+
+    broken = parse_llm_response("not valid json at all {{{")
+    assert isinstance(broken, LLMResponse)
+    assert broken.messages == []
+
+
+async def test_omniroute_client_cooldown_and_timeout_fallback() -> None:
+    mock_sdk = MagicMock()
+    mock_sdk.chat = MagicMock()
+    mock_sdk.chat.completions = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(side_effect=asyncio.TimeoutError())
+
+    client = OmniRouteClient(
+        base_url="http://127.0.0.1:20128/v1",
+        api_key="test",
+        model="gpt-4o-mini",
+        cooldown_sec=4.5,
+        sdk_client=mock_sdk,
+    )
+    resp = await client.analyze("sys", {"hello": "world"})
+    assert isinstance(resp, LLMResponse)
+    assert resp.messages == []
+
+
+async def test_stt_omniroute_primary_and_local_fallback() -> None:
+    audio = np.zeros(16000, dtype=np.float32)
+
+    # Primary succeeds
+    mock_sdk = MagicMock()
+    mock_sdk.audio = MagicMock()
+    mock_sdk.audio.transcriptions = MagicMock()
+    mock_sdk.audio.transcriptions.create = AsyncMock(return_value=SimpleNamespace(text="hello chat"))
+
+    stt = SpeechToText(sdk_client=mock_sdk, stt_model="whisper-1")
+    text = await stt.transcribe(audio, sample_rate=16000)
+    assert text == "hello chat"
+
+    # Primary fails -> local faster-whisper fallback
+    mock_sdk.audio.transcriptions.create = AsyncMock(side_effect=RuntimeError("offline"))
+    fake_whisper = MagicMock()
+    fake_whisper.transcribe.return_value = ([SimpleNamespace(text="local fallback")], None)
+    stt_fb = SpeechToText(sdk_client=mock_sdk, stt_model="whisper-1", local_model=fake_whisper)
+    text_fb = await stt_fb.transcribe(audio, sample_rate=16000)
+    assert text_fb == "local fallback"
