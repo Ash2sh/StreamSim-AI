@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from typing import Any, Optional
@@ -185,6 +186,17 @@ def create_app(
             await bus.publish("ws.broadcast", {"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
 
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
+        await bus.publish(
+            "ws.broadcast",
+            {
+                "type": "turn_status",
+                "payload": {
+                    "enabled": bool(config.smart_turn_enabled),
+                    "installed": turn_mgr.is_installed() or bool(engine.turn_detector.status_dict().get("installed")),
+                    "detector": engine.turn_detector.status_dict(),
+                },
+            },
+        )
         return config.model_dump()
 
     @app.get("/api/overlay/layout")

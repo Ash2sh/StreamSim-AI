@@ -210,9 +210,16 @@ def test_turn_model_manager_and_api_endpoints(tmp_data_dir: Path) -> None:
     assert st["enabled"] is True
     assert st["detector"]["mode"] in ("onnx", "heuristic")
 
+    fake_loop = MagicMock()
+    fake_loop.is_closed.return_value = False
+    mgr.loop = fake_loop
     r_inst = client.post("/api/turn/install")
     assert r_inst.status_code == 200
     assert r_inst.json()["started"] is True
+    assert mgr._thread is not None
+    mgr._thread.join(timeout=2.0)
+    assert mgr.status()["state"] == "installed"
+    assert mgr.status()["error"] == ""
 
     dash = client.get("/dashboard").text
     assert "smart_turn_enabled" in dash
