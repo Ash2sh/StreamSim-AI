@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import numpy as np
+import pytest
+from fastapi.testclient import TestClient
 
 from ai.schemas import LLMResponse
-from ai.turn_detector import TurnDetector
+from ai.turn_detector import TurnDetector, extract_whisper_log_mel
+from ai.turn_models import TurnModelManager
 from capture.audio import AudioCapturer
 from config import AppConfig
 from core.cast import CastManager
@@ -18,6 +23,7 @@ from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.pacing import HypePacer
 from core.state import StreamState
+from core.ws_server import create_app
 
 
 def test_audio_capturer_1s_preroll_and_speech_start_callback() -> None:
@@ -74,8 +80,37 @@ def test_pacer_cancels_pending_llm_replies_on_resume_speech() -> None:
     asyncio.run(_run())
 
 
-def test_turn_detector_heuristic_and_mocked_onnx(tmp_path: Path) -> None:
-    td = TurnDetector()
+def test_extract_whisper_log_mel_shape_alignment_and_dtype() -> None:
+    # 1. Short 1.5s audio at 16kHz -> left-padded, right-aligned (1, 80, 800) float32
+    t_short = np.arange(24000, dtype=np.float32) / 16000.0
+    short_audio = (0.25 * np.sin(2.0 * np.pi * 440.0 * t_short)).astype(np.float32)
+    mel_short = extract_whisper_log_mel(short_audio, sample_rate=16000)
+    assert mel_short.shape == (1, 80, 800)
+    assert mel_short.dtype == np.float32
+    assert np.all(np.isfinite(mel_short))
+    # Leading frames (left-padded silence) should have lower energy than trailing spoken frames
+    assert float(mel_short[0, :, :200].mean()) < float(mel_short[0, :, 680:].mean())
+
+    # 2. Long 12s audio at 16kHz -> truncated to last 8s, still (1, 80, 800)
+    long_audio = np.zeros(16000 * 12, dtype=np.float32)
+    long_audio[-16000:] = 0.2
+    mel_long = extract_whisper_log_mel(long_audio, sample_rate=16000)
+    assert mel_long.shape == (1, 80, 800)
+    assert mel_long.dtype == np.float32
+
+    # 3. Non-16kHz input (48kHz) -> resamples cleanly to (1, 80, 800)
+    audio_48k = np.sin(2.0 * np.pi * 220.0 * (np.arange(48000, dtype=np.float32) / 48000.0)).astype(np.float32)
+    mel_48k = extract_whisper_log_mel(audio_48k, sample_rate=48000)
+    assert mel_48k.shape == (1, 80, 800)
+    assert mel_48k.dtype == np.float32
+
+
+def test_turn_detector_heuristic_and_mocked_onnx(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO):
+        td = TurnDetector()
+    assert td.status_dict()["mode"] == "heuristic"
+    assert "[TURN] mode=heuristic" in caplog.text
+
     assert td.is_text_turn_complete("let's go fight the boss.", silence_sec=0.8) is True
     assert td.is_text_turn_complete("погнали на босса", silence_sec=0.8) is True
     assert td.is_text_turn_complete("I was thinking we should maybe and", silence_sec=0.6) is False
@@ -83,14 +118,106 @@ def test_turn_detector_heuristic_and_mocked_onnx(tmp_path: Path) -> None:
     # Long pause overrides incomplete trailing word
     assert td.is_text_turn_complete("я тут подумал что", silence_sec=1.5) is True
 
-    # Mocked onnxruntime session path (no torch / webrtcvad)
+    # Mocked onnxruntime session path feeds [1, 80, 800] float32 & logs decision
+    fake_input = MagicMock()
+    fake_input.name = "input_features"
     fake_sess = MagicMock()
-    fake_sess.get_inputs.return_value = [MagicMock(name="input_features")]
+    fake_sess.get_inputs.return_value = [fake_input]
     fake_sess.run.return_value = [np.array([[0.82]], dtype=np.float32)]
-    td_onnx = TurnDetector(threshold=0.5, session=fake_sess)
-    assert td_onnx.is_audio_turn_complete(np.zeros(16000, dtype=np.float32)) is True
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        td_onnx = TurnDetector(threshold=0.5, session=fake_sess)
+        assert td_onnx.status_dict()["mode"] == "onnx"
+        assert td_onnx.is_audio_turn_complete(np.zeros(16000, dtype=np.float32)) is True
+
+    feed_dict = fake_sess.run.call_args[0][1]
+    assert "input_features" in feed_dict
+    assert feed_dict["input_features"].shape == (1, 80, 800)
+    assert feed_dict["input_features"].dtype == np.float32
+    assert "[TURN] decision=" in caplog.text
+
     fake_sess.run.return_value = [np.array([[0.18]], dtype=np.float32)]
     assert td_onnx.is_audio_turn_complete(np.zeros(16000, dtype=np.float32)) is False
+
+    # Disabled Smart Turn falls back to heuristic mode
+    td_onnx.reload(enabled=False)
+    assert td_onnx.status_dict()["mode"] == "heuristic"
+
+
+def test_turn_model_manager_and_api_endpoints(tmp_data_dir: Path) -> None:
+    model_file = tmp_data_dir / "models" / "smart-turn-v3.2-cpu.onnx"
+    cached_state = {"path": None}
+    completed: list[Path] = []
+
+    def _fake_download(cb):
+        cb(25, "Downloading...")
+        model_file.parent.mkdir(parents=True, exist_ok=True)
+        model_file.write_bytes(b"fake-onnx")
+        cached_state["path"] = model_file
+        cb(100, "Installed")
+        return model_file
+
+    mgr = TurnModelManager(
+        find_cached_fn=lambda: cached_state["path"],
+        download_fn=_fake_download,
+    )
+    assert mgr.is_installed() is False
+
+    res = mgr.start_install(on_complete=lambda p: completed.append(p))
+    assert res["started"] is True
+    for _ in range(30):
+        if mgr.status()["state"] in ("installed", "error"):
+            break
+        time.sleep(0.02)
+
+    assert mgr.status()["state"] == "installed"
+    assert mgr.is_installed() is True
+    assert completed == [model_file]
+
+    # FastAPI endpoints & Dashboard UI elements
+    cfg = AppConfig(debug_mode=False)
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    bus = EventBus()
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        turn_model_mgr=mgr,
+    )
+    app = create_app(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        engine=engine,
+        turn_model_mgr=mgr,
+    )
+    client = TestClient(app)
+
+    r_status = client.get("/api/turn/status")
+    assert r_status.status_code == 200
+    st = r_status.json()
+    assert st["installed"] is True
+    assert st["enabled"] is True
+    assert st["detector"]["mode"] in ("onnx", "heuristic")
+
+    r_inst = client.post("/api/turn/install")
+    assert r_inst.status_code == 200
+    assert r_inst.json()["started"] is True
+
+    dash = client.get("/dashboard").text
+    assert "smart_turn_enabled" in dash
+    assert "turn-status-badge" in dash
+    assert "turn-install-btn" in dash
 
 
 def test_chatpop_gate_cooldown_and_engine_emits_chatpop_during_slow_llm(tmp_data_dir: Path) -> None:

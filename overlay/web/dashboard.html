@@ -305,6 +305,20 @@
               Adaptive Noise-Floor VAD (Auto-adjusts above fan/room noise)
             </label>
           </div>
+          <div style="grid-column:1/-1;border-top:1px solid var(--border);padding-top:10px;margin-top:4px;">
+            <div class="row" style="justify-content:space-between;align-items:center;gap:8px;">
+              <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+                <input type="checkbox" id="smart_turn_enabled" style="width:auto;" />
+                Smart Turn v3 ONNX Audio Turn-Detection
+                <span id="turn-status-badge" class="pill" style="font-size:11px;padding:2px 8px;">Heuristic Fallback</span>
+              </label>
+              <button type="button" id="turn-install-btn" class="secondary" onclick="installTurnModel()">Install Smart Turn v3 (~8 MB)</button>
+            </div>
+            <div id="turn-dl-wrap" class="hidden" style="margin-top:6px;">
+              <div class="bar-track"><div id="turn-dl-bar" class="bar-fill" style="width:0%;"></div></div>
+              <div id="turn-dl-msg" style="font-size:11.5px;color:var(--muted);margin-top:3px;"></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -676,6 +690,8 @@
       document.getElementById("vad_threshold").value = cfg.vad_threshold ?? 0.005;
       document.getElementById("vad_adaptive").checked = cfg.vad_adaptive !== false;
       document.getElementById("vad_silence_sec").value = cfg.vad_silence_sec ?? 0.8;
+      document.getElementById("smart_turn_enabled").checked = cfg.smart_turn_enabled !== false;
+      refreshTurnStatus();
 
       document.getElementById("tts_enabled").checked = cfg.tts_enabled !== false;
       document.getElementById("sfx_enabled").checked = cfg.sfx_enabled !== false;
@@ -778,6 +794,54 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: modelId }),
       });
+    }
+
+    function applyTurnStatusUI(data) {
+      if (!data) return;
+      const badge = document.getElementById("turn-status-badge");
+      const btn = document.getElementById("turn-install-btn");
+      const det = data.detector || {};
+      if (badge) {
+        const isOnnx = det.mode === "onnx";
+        badge.textContent = isOnnx ? "ONNX Active" : (data.enabled ? "Heuristic Fallback" : "Heuristic (Disabled)");
+        badge.style.background = isOnnx ? "rgba(0, 210, 130, 0.2)" : "rgba(255, 255, 255, 0.08)";
+        badge.style.color = isOnnx ? "#8cffcb" : "var(--muted)";
+      }
+      if (btn) {
+        btn.textContent = data.installed ? "Re-verify" : "Install Smart Turn v3 (~8 MB)";
+      }
+      if (data.download) updateTurnDownloadUI(data.download);
+    }
+
+    function updateTurnDownloadUI(dl) {
+      if (!dl) return;
+      const wrap = document.getElementById("turn-dl-wrap");
+      const bar = document.getElementById("turn-dl-bar");
+      const msg = document.getElementById("turn-dl-msg");
+      if (!wrap || !bar || !msg) return;
+      if (dl.state === "downloading" || dl.state === "error") {
+        wrap.classList.remove("hidden");
+        bar.style.width = `${dl.progress || 0}%`;
+        msg.textContent = dl.message || dl.error || "";
+      } else if (dl.state === "installed") {
+        wrap.classList.remove("hidden");
+        bar.style.width = "100%";
+        msg.textContent = dl.message || "Smart Turn v3 ready!";
+        setTimeout(() => wrap.classList.add("hidden"), 2500);
+      } else {
+        wrap.classList.add("hidden");
+      }
+    }
+
+    async function refreshTurnStatus() {
+      try {
+        const res = await fetch("/api/turn/status");
+        if (res.ok) applyTurnStatusUI(await res.json());
+      } catch (_e) {}
+    }
+
+    async function installTurnModel() {
+      await fetch("/api/turn/install", { method: "POST" });
     }
 
     function renderProgression(p) {
@@ -963,6 +1027,7 @@
         vad_threshold: Number(document.getElementById("vad_threshold").value),
         vad_adaptive: document.getElementById("vad_adaptive").checked,
         vad_silence_sec: Number(document.getElementById("vad_silence_sec").value),
+        smart_turn_enabled: document.getElementById("smart_turn_enabled").checked,
         tts_enabled: document.getElementById("tts_enabled").checked,
         sfx_enabled: document.getElementById("sfx_enabled").checked,
         tts_voice: document.getElementById("tts_voice").value,
@@ -1091,6 +1156,13 @@
         if (msg.type === "stt_download_progress") {
           updateSttDownloadUI(msg.payload);
           if (msg.payload && msg.payload.state === "installed") refreshSttModels();
+        }
+        if (msg.type === "turn_download_progress") {
+          updateTurnDownloadUI(msg.payload);
+          if (msg.payload && msg.payload.state === "installed") refreshTurnStatus();
+        }
+        if (msg.type === "turn_status") {
+          applyTurnStatusUI(msg.payload);
         }
         if (msg.type === "stt_status") {
           const st = msg.payload || {};

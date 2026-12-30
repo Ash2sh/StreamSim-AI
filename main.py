@@ -17,6 +17,7 @@ from pynput import keyboard
 import pystray
 
 from ai.stt_models import STTModelManager
+from ai.turn_models import TurnModelManager
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer, resolve_capture_size, widget_layout_to_rects
 from capture.system_audio import SystemAudioMonitor
@@ -306,6 +307,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         device=cfg.mic_device,
     )
     sys_audio = SystemAudioMonitor()
+    stt_model_mgr = STTModelManager(bus=bus)
+    turn_model_mgr = TurnModelManager(bus=bus)
     engine = StreamEngine(
         config=cfg,
         state=state,
@@ -317,6 +320,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         audio=audio,
         progression=progression,
         system_audio=sys_audio,
+        turn_model_mgr=turn_model_mgr,
     )
     pacer = HypePacer(
         bus=bus,
@@ -325,7 +329,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         include_streamers=cfg.include_streamers,
         chat_language=cfg.chat_language,
     )
-    stt_model_mgr = STTModelManager(bus=bus)
     media_queue = MediaQueue(
         bus=bus,
         sfx_volume=cfg.sfx_volume,
@@ -368,6 +371,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         asyncio.set_event_loop(loop)
         loop_holder["loop"] = loop
         stt_model_mgr.loop = loop
+        turn_model_mgr.loop = loop
 
         async def _serve() -> None:
             await pacer.start()
@@ -419,6 +423,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         hotkey_dispatcher=dispatcher,
         progression=progression,
         stt_model_mgr=stt_model_mgr,
+        turn_model_mgr=turn_model_mgr,
     )
 
     port_res = ensure_port_available(host, port)

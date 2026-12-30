@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from ai.prompts import get_default_prompts
 from ai.schemas import StreamContext
 from ai.stt_models import STTModelManager
+from ai.turn_models import TurnModelManager
 from capture.audio import list_microphones
 from config import APP_VERSION, AppConfig, PromptOverrides, WidgetLayout, resource_path, save_config
 from core.cast import CastManager, _seed_regulars
@@ -71,9 +72,11 @@ def create_app(
     hotkey_dispatcher: Any = None,
     progression: Any = None,
     stt_model_mgr: Optional[STTModelManager] = None,
+    turn_model_mgr: Optional[TurnModelManager] = None,
 ) -> FastAPI:
     ws_mgr = ConnectionManager()
     model_mgr = stt_model_mgr or STTModelManager(bus=bus)
+    turn_mgr = turn_model_mgr or getattr(engine, "turn_model_mgr", None) or TurnModelManager(bus=bus)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -276,6 +279,42 @@ def create_app(
             "model": getattr(engine.stt, "local_whisper_model", config.local_whisper_model),
             "download": model_mgr.status(),
         }
+
+    @app.get("/api/turn/status")
+    async def get_turn_status() -> dict[str, Any]:
+        det_status = engine.turn_detector.status_dict()
+        return {
+            "enabled": bool(config.smart_turn_enabled),
+            "installed": turn_mgr.is_installed() or bool(det_status.get("installed")),
+            "detector": det_status,
+            "download": turn_mgr.status(),
+        }
+
+    @app.post("/api/turn/install")
+    async def install_turn_model() -> dict[str, Any]:
+        def _on_ready(path: Any) -> None:
+            det = engine.reload_turn_detector(path)
+            lp = turn_mgr.loop
+            if lp is not None and not lp.is_closed():
+                asyncio.run_coroutine_threadsafe(
+                    bus.publish(
+                        "ws.broadcast",
+                        {
+                            "type": "turn_status",
+                            "payload": {
+                                "enabled": bool(config.smart_turn_enabled),
+                                "installed": True,
+                                "detector": det,
+                            },
+                        },
+                    ),
+                    lp,
+                )
+
+        res = turn_mgr.start_install(on_complete=_on_ready)
+        if not res.get("started"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Could not start Smart Turn download"))
+        return res
 
     @app.post("/api/audio/test-tts")
     async def test_tts(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -649,6 +688,16 @@ def create_app(
                 "payload": {
                     "state": getattr(engine.stt, "load_state", "unloaded"),
                     "model": getattr(engine.stt, "local_whisper_model", config.local_whisper_model),
+                },
+            }
+        )
+        await ws.send_json(
+            {
+                "type": "turn_status",
+                "payload": {
+                    "enabled": bool(config.smart_turn_enabled),
+                    "installed": turn_mgr.is_installed() or bool(engine.turn_detector.status_dict().get("installed")),
+                    "detector": engine.turn_detector.status_dict(),
                 },
             }
         )

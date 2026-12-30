@@ -166,6 +166,8 @@ class AppConfig(BaseModel):
     vad_threshold: float = Field(default=DEFAULT_VAD_THRESHOLD, ge=0.0005, le=0.5)
     vad_adaptive: bool = True
     vad_silence_sec: float = Field(default=DEFAULT_VAD_SILENCE_SEC, ge=0.2, le=3.0)
+    smart_turn_enabled: bool = True
+    smart_turn_threshold: float = Field(default=0.5, ge=0.1, le=0.95)
     frame_diff_threshold: float = Field(default=DEFAULT_FRAME_DIFF_THRESHOLD, ge=0.001, le=0.5)
 
     # Audio, TTS & Stream Realism

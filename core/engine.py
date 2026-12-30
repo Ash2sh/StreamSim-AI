@@ -12,6 +12,7 @@ from ai.prompts import build_system_prompt, build_user_context
 from ai.schemas import LLMResponse
 from ai.stt import SpeechToText, build_stt_initial_prompt
 from ai.turn_detector import TurnDetector
+from ai.turn_models import TurnModelManager, find_cached_smart_turn_model
 from capture.audio import AudioCapturer
 from capture.privacy_guard import is_window_blocked
 from capture.screen import ScreenCapturer, resolve_capture_size
@@ -76,6 +77,7 @@ class StreamEngine:
         progression: Optional[ProgressionManager] = None,
         active_window_provider: Optional[Any] = None,
         system_audio: Optional[SystemAudioMonitor] = None,
+        turn_model_mgr: Optional[TurnModelManager] = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -133,7 +135,17 @@ class StreamEngine:
         self.quiet_ambient_sec: float = 18.0
         self._primary_activity_process: str = ""
         self.echo_guard = TTSEchoGuard(bus=bus)
-        self.turn_detector = TurnDetector()
+        self.turn_model_mgr = turn_model_mgr
+        cached_turn_path = (
+            turn_model_mgr.model_path()
+            if turn_model_mgr is not None
+            else find_cached_smart_turn_model()
+        )
+        self.turn_detector = TurnDetector(
+            onnx_model_path=cached_turn_path,
+            threshold=config.smart_turn_threshold,
+            enabled=config.smart_turn_enabled,
+        )
         self.chatpop_gate = ChatpopGate(cooldown_sec=30.0)
         self.chatpop_delay_sec: float = 0.4
         self._pending_speech_frag: str = ""
@@ -197,6 +209,25 @@ class StreamEngine:
         )
         if hasattr(self.stt, "activity_log"):
             self.stt.activity_log.extend(prev_log)
+        self.reload_turn_detector()
+
+    def reload_turn_detector(self, model_path: Optional[Any] = None) -> dict[str, Any]:
+        """Reload Smart Turn v3 ONNX session (or heuristic fallback) from config/cache."""
+        resolved = model_path
+        if resolved is None:
+            resolved = (
+                self.turn_model_mgr.model_path()
+                if self.turn_model_mgr is not None
+                else find_cached_smart_turn_model()
+            )
+        self.turn_detector.reload(
+            onnx_model_path=resolved,
+            enabled=self.config.smart_turn_enabled,
+            threshold=self.config.smart_turn_threshold,
+        )
+        if self.audio is not None and not self.config.demo_mode:
+            self.audio.turn_endpoint_checker = self.turn_detector.is_audio_turn_complete
+        return self.turn_detector.status_dict()
 
     async def start(self) -> None:
         if self.state.is_live:
