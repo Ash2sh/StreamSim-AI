@@ -272,6 +272,7 @@ def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Pat
     assert "streamer_name" in dash
     assert "streamer_bio" in dash
     assert "family_friendly" in dash
+    assert "has_camera" in dash
     assert "Set Default" in dash
     assert ">128<" not in dash
     ov = c.get("/overlay").text
@@ -515,4 +516,81 @@ eval({json.dumps(script_body)});
     for k, html in rendered.items():
         assert "<img src=x" not in html, f"Unescaped HTML in {k}: {html}"
         assert "&lt;img src=x onerror=alert(1)&gt;" in html, f"Expected escaped payload in {k}: {html}"
+
+
+def test_chat_js_case_sensitive_emotes_and_chat_delete() -> None:
+    import shutil
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js not installed")
+
+    chat_js_path = Path(__file__).resolve().parent.parent / "overlay" / "web" / "widgets" / "chat.js"
+    chat_js = chat_js_path.read_text(encoding="utf-8")
+
+    harness = f"""
+const handlers = new Map();
+const feedChildren = [];
+const feed = {{
+  children: feedChildren,
+  get firstElementChild() {{ return feedChildren[0] || null; }},
+  appendChild(el) {{ feedChildren.push(el); }},
+  removeChild(el) {{ const idx = feedChildren.indexOf(el); if (idx >= 0) feedChildren.splice(idx, 1); }},
+  querySelector(sel) {{
+    const m = /^\\[data-msg-id="([^"]+)"\\]$/.exec(sel);
+    if (!m) return null;
+    return feedChildren.find(c => c.dataset && c.dataset.msgId === m[1]) || null;
+  }},
+}};
+global.window = {{
+  OverlayWidgets: {{
+    register(name, fn) {{ handlers.set(name, fn); }},
+    getEmotes() {{ return {{ KEKW: "/assets/emotes/KEKW.webp" }}; }},
+    escapeHtml(s) {{
+      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+    }},
+  }},
+}};
+global.document = {{
+  getElementById(id) {{ return id === "chat-feed" ? feed : null; }},
+  createElement() {{
+    const el = {{
+      className: "",
+      dataset: {{}},
+      innerHTML: "",
+      querySelector(cls) {{
+        if (cls === ".chat-text") {{
+          return {{
+            set innerHTML(v) {{ el._deletedHtml = v; }},
+          }};
+        }}
+        return null;
+      }},
+    }};
+    return el;
+  }},
+}};
+{chat_js}
+const chatHandler = handlers.get("chat_message");
+const delHandler = handlers.get("chat_delete");
+chatHandler({{ msg_id: "m1", user: "u1", color: "#fff", badges: [], text: "KEKW vs kekw" }});
+delHandler({{ msg_id: "m1" }});
+console.log(JSON.stringify({{ html: feedChildren[0].innerHTML, deletedHtml: feedChildren[0]._deletedHtml }}));
+"""
+    res = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True)
+    out = json.loads(res.stdout.strip())
+    assert '<img class="chat-emote" src="/assets/emotes/KEKW.webp"' in out["html"]
+    assert "vs kekw" in out["html"]
+    assert "chat-deleted" in out["deletedHtml"]
+    assert "&lt;message deleted&gt;" in out["deletedHtml"]
+
+
+def test_overlay_and_dashboard_ws_use_exponential_backoff() -> None:
+    root = Path(__file__).resolve().parent.parent
+    overlay_js = (root / "overlay" / "web" / "overlay.js").read_text(encoding="utf-8")
+    dash_html = (root / "overlay" / "web" / "dashboard.html").read_text(encoding="utf-8")
+
+    for src in (overlay_js, dash_html):
+        assert "wsReconnectDelay" in src
+        assert "onopen" in src
+        assert "30000" in src
 

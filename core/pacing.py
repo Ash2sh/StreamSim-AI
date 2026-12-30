@@ -4,10 +4,12 @@ import asyncio
 import contextlib
 import logging
 import random
+import uuid
 from collections import deque
 from typing import Any, Optional
 
 from core.cast import CHAT_PALETTE_COLORS
+from core.chat_effects import build_mood_echo_tokens, maybe_inject_typo, sample_organic_delay
 from core.event_bus import EventBus
 from core.state import StreamState
 from core.usernames import get_username_pool
@@ -43,6 +45,8 @@ class HypePacer:
         dead_air_grace_sec: float = 2.5,
         dead_air_interval_sec: tuple[float, float] = (2.2, 4.0),
         dead_air_max_messages: int = 4,
+        typo_prob: float = 0.05,
+        snipe_prob: float = 0.015,
     ) -> None:
         self.bus = bus
         self.state = state
@@ -52,6 +56,8 @@ class HypePacer:
         self.dead_air_grace_sec = max(0.05, float(dead_air_grace_sec))
         self.dead_air_interval_sec = dead_air_interval_sec
         self.dead_air_max_messages = max(0, int(dead_air_max_messages))
+        self.typo_prob = max(0.0, min(1.0, float(typo_prob)))
+        self.snipe_prob = max(0.0, min(1.0, float(snipe_prob)))
         self._buffer: deque[dict[str, Any]] = deque()
         self._has_items = asyncio.Event()
         self._drained = asyncio.Event()
@@ -59,6 +65,7 @@ class HypePacer:
         self._task: Optional[asyncio.Task[None]] = None
         self._llm_inflight: bool = False
         self._dead_air_task: Optional[asyncio.Task[None]] = None
+        self._bg_tasks: set[asyncio.Task[None]] = set()
 
         self.bus.subscribe("chat.queued", self._on_chat_queued)
         self.bus.subscribe("echo.burst", self._on_echo_burst)
@@ -70,6 +77,11 @@ class HypePacer:
 
     async def stop(self) -> None:
         self._llm_inflight = False
+        for t in list(self._bg_tasks):
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
+        self._bg_tasks.clear()
         if self._dead_air_task is not None:
             self._dead_air_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -134,7 +146,8 @@ class HypePacer:
         # Supplement high-hype (>80) batches with free hype-train echo items (zero extra LLM tokens)
         if self.state.hype > HYPE_TRAIN_THRESHOLD and not all(m.get("is_echo") for m in batch):
             sup_count = max(2, min(5, int(round(3 * (0.5 + self.chat_chaos)))))
-            echo_items = self._build_echo_messages(list(_HYPE_TOKENS), sup_count)
+            vibe = getattr(getattr(self.state, "stream_context", None), "vibe", "chill")
+            echo_items = self._build_echo_messages(build_mood_echo_tokens(vibe), sup_count)
             interleaved: list[dict[str, Any]] = []
             for idx, m in enumerate(batch):
                 interleaved.append(m)
@@ -176,17 +189,56 @@ class HypePacer:
             self._drained.clear()
             self._has_items.set()
 
+    def _spawn_bg_task(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    async def _send_delayed_correction(self, msg: dict[str, Any], correction: str) -> None:
+        await asyncio.sleep(max(0.01, random.uniform(1.0, 2.2) * self.delay_scale))
+        follow = {
+            "msg_id": uuid.uuid4().hex[:10],
+            "user": msg.get("user", "Viewer"),
+            "tier": msg.get("tier", "newcomer"),
+            "badges": list(msg.get("badges", [])),
+            "color": msg.get("color", "#9147FF"),
+            "text": correction,
+            "is_echo": False,
+        }
+        await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": follow})
+
+    async def _send_delayed_snipe(self, msg_id: str, user: str) -> None:
+        await asyncio.sleep(max(0.01, random.uniform(1.5, 3.0) * self.delay_scale))
+        await self.bus.publish("ws.broadcast", {"type": "chat_delete", "payload": {"msg_id": msg_id, "user": user}})
+
     async def _run(self) -> None:
         while True:
             await self._has_items.wait()
             while self._buffer:
                 msg = self._buffer.popleft()
+                msg.setdefault("msg_id", uuid.uuid4().hex[:10])
+                correction: Optional[str] = None
+                if not msg.get("is_echo") and self.typo_prob > 0.0 and random.random() < self.typo_prob:
+                    typo_res = maybe_inject_typo(str(msg.get("text", "")), emotes=frozenset(_HYPE_TOKENS))
+                    if typo_res is not None:
+                        msg["text"], correction = typo_res
                 await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})
-                low, high = delay_range_for_hype(self.state.hype)
-                # Smoothly accelerate drain if > 5 messages remain; scale by chat_chaos
-                accel = 0.5 if len(self._buffer) > 5 else 1.0
-                chaos_factor = 1.35 - (0.65 * self.chat_chaos)
-                delay = random.uniform(low, high) * accel * chaos_factor * self.delay_scale
-                await asyncio.sleep(max(0.002, delay))
+                if correction:
+                    self._spawn_bg_task(self._send_delayed_correction(msg, correction))
+                if (
+                    not msg.get("is_echo")
+                    and msg.get("tier") == "newcomer"
+                    and self.snipe_prob > 0.0
+                    and random.random() < self.snipe_prob
+                ):
+                    self._spawn_bg_task(self._send_delayed_snipe(msg["msg_id"], str(msg.get("user", ""))))
+
+                delay = sample_organic_delay(
+                    hype=self.state.hype,
+                    queue_len=len(self._buffer),
+                    chat_chaos=self.chat_chaos,
+                    delay_scale=self.delay_scale,
+                )
+                await asyncio.sleep(delay)
             self._has_items.clear()
             self._drained.set()

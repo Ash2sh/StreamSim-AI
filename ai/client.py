@@ -17,6 +17,16 @@ from ai.schemas import LLMResponse
 logger = logging.getLogger(__name__)
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_THINKING_MODEL_MARKERS = ("qwen3", "deepseek-r1", "qwq", "thinking", "think")
+
+
+def should_append_no_think(base_url: str, model: str) -> bool:
+    """Append /no_think for local OpenAI-compatible reasoning models to suppress long CoT."""
+    if not is_local_api_url(base_url):
+        return False
+    m = (model or "").strip().lower()
+    return any(tok in m for tok in _THINKING_MODEL_MARKERS)
 
 
 def is_local_api_url(url: str) -> bool:
@@ -44,7 +54,10 @@ def parse_llm_response(raw_text: str) -> LLMResponse:
     """Defensively strip markdown fences, extract outermost JSON object, and validate."""
     if not raw_text or not raw_text.strip():
         return LLMResponse()
-    cleaned = _FENCE_RE.sub("", raw_text.strip()).strip()
+    no_think = _THINK_RE.sub("", raw_text).strip()
+    cleaned = _FENCE_RE.sub("", no_think).strip()
+    if cleaned.upper() == "SKIP":
+        return LLMResponse(skip=True)
     try:
         data = json.loads(cleaned)
     except Exception:
@@ -82,6 +95,8 @@ class LLMClient:
         temperature: float = 0.85,
         max_tokens: int = 900,
         vision_detail: str = "high",
+        max_429_retries: int = 2,
+        retry_429_base_delay: float = 1.0,
         sdk_client: Optional[Any] = None,
     ) -> None:
         self.base_url = base_url
@@ -94,6 +109,8 @@ class LLMClient:
         self.max_tokens = max_tokens
         vd = (vision_detail or "high").strip().lower()
         self.vision_detail: str = vd if vd in ("low", "auto", "high") else "high"
+        self.max_429_retries = max(0, int(max_429_retries))
+        self.retry_429_base_delay = max(0.001, float(retry_429_base_delay))
         self._client = sdk_client or AsyncOpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
@@ -137,9 +154,10 @@ class LLMClient:
                     "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": self.vision_detail},
                 }
             )
-        content_parts.append(
-            {"type": "text", "text": json.dumps(user_context, ensure_ascii=False, separators=(",", ":"))}
-        )
+        user_text = json.dumps(user_context, ensure_ascii=False, separators=(",", ":"))
+        if should_append_no_think(self.base_url, self.model):
+            user_text += "\n/no_think"
+        content_parts.append({"type": "text", "text": user_text})
         if wav_bytes:
             b64_wav = base64.b64encode(wav_bytes).decode("ascii")
             content_parts.append(
@@ -151,18 +169,33 @@ class LLMClient:
 
         t0 = time.perf_counter()
         try:
-            resp = await asyncio.wait_for(
-                self._client.chat.completions.create(
-                    model=self.model,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": content_parts},
-                    ],
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                ),
-                timeout=self.timeout_sec,
-            )
+            resp = None
+            for attempt in range(self.max_429_retries + 1):
+                try:
+                    resp = await asyncio.wait_for(
+                        self._client.chat.completions.create(
+                            model=self.model,
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": content_parts},
+                            ],
+                            temperature=self.temperature,
+                            max_tokens=self.max_tokens,
+                        ),
+                        timeout=self.timeout_sec,
+                    )
+                    break
+                except asyncio.TimeoutError:
+                    raise
+                except Exception as exc:
+                    status = getattr(exc, "status_code", None)
+                    is_429 = status == 429 or "429" in str(exc) or "rate limit" in str(exc).lower()
+                    if is_429 and attempt < self.max_429_retries:
+                        delay = self.retry_429_base_delay * (2 ** attempt)
+                        logger.warning("LLM 429 rate limit; retrying in %.2fs (attempt %d/%d).", delay, attempt + 1, self.max_429_retries)
+                        await asyncio.sleep(delay)
+                        continue
+                    raise
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             self.last_latency_ms = elapsed_ms
             self.latencies_ms = (self.latencies_ms + [elapsed_ms])[-20:]

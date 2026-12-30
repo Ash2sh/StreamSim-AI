@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
 import wave
 from collections import deque
@@ -27,6 +28,55 @@ SUPPORTED_LOCAL_WHISPER_MODELS: tuple[str, ...] = (
     "base.en",
     "small.en",
 )
+
+
+_HALLUCINATION_EXACT = frozenset(
+    {
+        "thank you",
+        "thank you.",
+        "thank you!",
+        "thanks for watching",
+        "thanks for watching!",
+        "thank you for watching",
+        "please subscribe",
+        "subscribe to my channel",
+        "you",
+        "bye",
+        "спасибо за просмотр",
+        "спасибо за просмотр!",
+        "подписывайтесь на канал",
+        "ставьте лайки",
+        "продолжение следует",
+    }
+)
+_HALLUCINATION_PREFIXES = (
+    "субтитры сделал",
+    "субтитры создал",
+    "редактор субтитров",
+    "subtitles by",
+    "transcribed by",
+)
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+
+def is_whisper_hallucination(text: str) -> bool:
+    """Detect common Whisper silence hallucinations and degenerate word-repetition loops."""
+    clean = (text or "").strip()
+    if not clean:
+        return True
+    low = clean.casefold().strip(" .,!?:;\"'")
+    if not low:
+        return True
+    if low in _HALLUCINATION_EXACT or clean.casefold() in _HALLUCINATION_EXACT:
+        return True
+    if any(low.startswith(p) for p in _HALLUCINATION_PREFIXES):
+        return True
+    words = _WORD_RE.findall(low)
+    if len(words) >= 5:
+        unique = len(set(words))
+        if unique == 1 or (unique / float(len(words))) <= 0.25:
+            return True
+    return False
 
 
 def resolve_stt_language(lang: str) -> Optional[str]:
@@ -190,12 +240,26 @@ class SpeechToText:
             kwargs: dict[str, Any] = {
                 "language": resolve_stt_language(self.stt_language),
                 "vad_filter": True,
+                "condition_on_previous_text": False,
+                "no_speech_threshold": 0.6,
+                "compression_ratio_threshold": 2.2,
+                "log_prob_threshold": -1.0,
+                "repetition_penalty": 1.15,
             }
             if initial_prompt.strip():
                 kwargs["initial_prompt"] = initial_prompt.strip()
-            segments, _ = model.transcribe(audio, **kwargs)
-            text = " ".join(seg.text.strip() for seg in segments if getattr(seg, "text", "").strip())
-            return text.strip()
+            try:
+                segments, _ = model.transcribe(audio, **kwargs)
+            except TypeError:
+                # Fallback for simplified test mocks or older signatures
+                min_kwargs = {"language": kwargs["language"], "vad_filter": True}
+                if "initial_prompt" in kwargs:
+                    min_kwargs["initial_prompt"] = kwargs["initial_prompt"]
+                segments, _ = model.transcribe(audio, **min_kwargs)
+            text = " ".join(seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()).strip()
+            if is_whisper_hallucination(text):
+                return ""
+            return text
         except Exception as exc:
             self.last_status["last_error"] = f"local_stt: {exc}"
             logger.debug("Local faster-whisper failed: %s", exc)
@@ -220,7 +284,7 @@ class SpeechToText:
             )
             text = (getattr(res, "text", "") or "").strip()
             self.last_status["last_error"] = ""
-            return text
+            return "" if is_whisper_hallucination(text) else text
         except Exception as exc:
             self.last_status["last_error"] = f"api_stt: {exc}"
             logger.debug("Remote STT failed: %s", exc)

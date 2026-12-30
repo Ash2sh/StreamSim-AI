@@ -211,12 +211,21 @@ def test_procedural_seed_regulars_and_username_sanitization(tmp_data_dir: Path) 
 
     # Username sanitization
     assert sanitize_username("ariavibes:") == "ariavibes"
-    assert sanitize_username("@astat1zm:") == "astat1zm"
+    assert sanitize_username("bob,") == "bob"
+    assert sanitize_username("alex.") == "alex"
+    assert sanitize_username("@astat1zm:;") == "astat1zm"
     assert sanitize_username("catJAM") is None
     assert sanitize_username("KEKW") is None
     assert sanitize_username("Chat Bounty") is None
     assert sanitize_username("System") is None
     assert sanitize_username("   ") is None
+
+    # Restrained badge display on seeded cast (mod -> ["mod"], regulars -> <=1 badge each)
+    for prof in seed1.values():
+        if prof.tier == ViewerTier.MOD:
+            assert prof.badges == ["mod"]
+        else:
+            assert len(prof.badges) <= 1
 
     # Loading corrupted legacy viewers.json strips/cleans invalid usernames
     legacy = {

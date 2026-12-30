@@ -2,18 +2,26 @@ from __future__ import annotations
 
 import re
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ai.schemas import StreamContext
 
 _DEDUP_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+_THEME_STOPWORDS = frozenset(
+    {
+        "that", "this", "with", "from", "have", "what", "just", "like", "your", "they", "them",
+        "good", "nice", "bro", "chat", "lol", "lmao", "kekw", "omegalul", "pogchamp", "clap",
+        "чел", "это", "как", "что", "там", "тут", "вот", "просто", "вообще", "давай", "норм",
+    }
+)
 
 BASELINE_HYPE = 20
 DEFAULT_STARTING_VIEWERS = 128
 DEFAULT_THREAD_TTL_SEC = 90.0
 DUPLICATE_JACCARD_THRESHOLD = 0.85
+MAX_CONSECUTIVE_SKIPS = 2
 
 
 def _norm_tokens(text: str) -> list[str]:
@@ -63,6 +71,7 @@ class StreamState:
         self.focus_refresh_used_in_static_streak: bool = False
         self.last_speech_at: Optional[float] = None
         self.active_window: Optional[dict[str, str]] = None
+        self.consecutive_skips: int = 0
         self.recent_scenes: deque[tuple[float, str]] = deque(maxlen=10)
         self.recent_speeches: deque[tuple[float, str]] = deque(maxlen=12)
         self.recent_messages: deque[dict[str, Any]] = deque(maxlen=24)
@@ -145,6 +154,28 @@ class StreamState:
         self.hype = max(0, min(100, self.hype + scaled))
         return self.hype
 
+    def should_throttle_questions(self) -> bool:
+        if len(self.pending_threads) >= 2:
+            return True
+        recent = list(self.recent_messages)[-10:]
+        q_count = sum(1 for m in recent if "?" in str(m.get("text", "")))
+        return q_count >= 2
+
+    def extract_overused_themes(self, min_count: int = 3, limit: int = 4) -> list[str]:
+        recent = list(self.recent_messages)[-14:]
+        if len(recent) < min_count:
+            return []
+        counts: Counter[str] = Counter()
+        for m in recent:
+            words = {
+                w.casefold()
+                for w in _DEDUP_TOKEN_RE.findall(str(m.get("text", "")))
+                if len(w) >= 4 and w.casefold() not in _THEME_STOPWORDS
+            }
+            for w in words:
+                counts[w] += 1
+        return [w for w, c in counts.most_common(limit) if c >= min_count]
+
     def reset_context(self) -> None:
         self.stream_context = StreamContext()
         self.visual_focus = ""
@@ -152,6 +183,7 @@ class StreamState:
         self.focus_refresh_used_in_static_streak = False
         self.last_speech_at = None
         self.active_window = None
+        self.consecutive_skips = 0
         self.recent_scenes.clear()
         self.recent_speeches.clear()
         self.recent_messages.clear()

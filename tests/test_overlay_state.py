@@ -397,3 +397,50 @@ def test_overlay_reapplies_transparency_on_toggle_visible_move_and_watchdog(tmp_
     finally:
         ctrl.stop_watchdog()
     assert ctrl._watchdog_thread is None
+
+
+def test_set_edit_mode_runs_in_single_ui_dispatch_without_stealing_focus(tmp_data_dir: Path) -> None:
+    cfg = AppConfig()
+    win32 = MagicMock()
+    win32.set_exclude_from_capture.return_value = True
+    invoke_calls: list[int] = []
+    hook_calls: list[bool] = []
+
+    class FakeNative:
+        InvokeRequired = True
+        Visible = True
+        TopMost = True
+        activated = 0
+
+        def Invoke(self, action) -> None:
+            invoke_calls.append(1)
+            action()
+
+        def Activate(self) -> None:
+            self.activated += 1
+
+    win = MagicMock()
+    win.native = FakeNative()
+    win.x, win.y, win.width, win.height = 0, 0, 1920, 1080
+
+    ctrl = OverlayController(
+        config=cfg,
+        win32=win32,
+        edit_transparency_hook=lambda _w, _h, edit: hook_calls.append(edit),
+    )
+    ctrl.attach_window(win, hwnd=777)
+
+    invoke_calls.clear()
+    hook_calls.clear()
+    ctrl.set_edit_mode(False)
+
+    assert len(invoke_calls) == 1
+    assert hook_calls == [False]
+    assert win.native.activated == 0
+    win32.set_click_through.assert_called_with(777, enabled=True)
+    win32.reapply_colorkey.assert_called_with(777)
+
+    invoke_calls.clear()
+    ctrl.set_edit_mode(True)
+    assert len(invoke_calls) == 1
+    assert win.native.activated == 1

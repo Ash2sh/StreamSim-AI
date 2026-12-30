@@ -136,3 +136,48 @@ async def test_tts_rate_pitch_override_and_disabled_flags(tmp_path: Path) -> Non
     await mq.stop()
     sfx_mock.assert_not_called()
     tts_mock.assert_not_called()
+
+
+async def test_tts_sanitizer_and_media_queue_preserves_display_and_emits_tts_spoken(tmp_path: Path) -> None:
+    from media.tts import sanitize_tts_text
+
+    assert sanitize_tts_text("hello chat") == "hello chat"
+    assert sanitize_tts_text("check https://example.com/foo now") == "check now"
+    assert sanitize_tts_text("foo [outer (inner)] bar") == "foo bar"
+    assert sanitize_tts_text("**bold** `code` [click](https://x.io)") == "bold code click"
+    assert sanitize_tts_text("nice play KEKW PogChamp") == "nice play"
+    assert sanitize_tts_text("h\u0301e\u200bllooooooo!") == "hellooo!"
+
+    bus = EventBus()
+    spoken_events: list[dict] = []
+    shown_events: list[dict] = []
+    bus.subscribe("tts.spoken", lambda p: spoken_events.append(p))
+    bus.subscribe("ws.broadcast", lambda p: shown_events.append(p["payload"]) if p["type"] == "donation_show" else None)
+
+    synth_inputs: list[str] = []
+
+    async def fake_saver(text: str, _voice: str, out: Path, rate: str = "+0%", pitch: str = "+0Hz") -> None:
+        synth_inputs.append(text)
+        out.write_bytes(b"ID3ok")
+
+    gen = TTSGenerator(saver=fake_saver, temp_dir=tmp_path)
+    mq = MediaQueue(
+        bus=bus,
+        mixer_init=MagicMock(),
+        sfx_player=AsyncMock(),
+        tts_synth=None,
+        tts_player=AsyncMock(),
+        post_sfx_pause=0.005,
+        post_tts_hold=0.005,
+    )
+    mq._tts = gen
+    await mq.start()
+    raw_dono = "go **win** [cheer] https://twitch.tv KEKW"
+    await mq.enqueue({"id": "d_san", "user": "Bob", "amount": 10.0, "tier": "tier1", "text": raw_dono})
+    await mq.join()
+    await mq.stop()
+
+    assert shown_events[0]["text"] == raw_dono
+    assert synth_inputs == ["go win"]
+    assert len(spoken_events) == 1
+    assert spoken_events[0]["text"] == "go win"

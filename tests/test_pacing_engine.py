@@ -1127,3 +1127,122 @@ async def test_engine_speech_queue_overflow_skips_empty_embed_and_logs_chat(tmp_
     assert "[CHAT]" in log_text
     assert "log_tester" in log_text
     assert "NICE PLAY PogChamp" in log_text
+
+
+async def test_engine_skip_escape_hatch_caps_consecutive_skips_and_resets(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    queued: list[dict] = []
+    bus.subscribe("chat.queued", lambda p: queued.append(p))
+
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=MagicMock(),
+    )
+    engine.quiet_ambient_sec = 0.0
+
+    # Skip increments consecutive_skips and does not emit LLM chat
+    await engine.apply_llm_response(LLMResponse(skip=True), retrieved_memories=[])
+    assert state.consecutive_skips == 1
+    assert len(state.recent_messages) == 0
+
+    await engine.apply_llm_response(LLMResponse(skip=True), retrieved_memories=[])
+    assert state.consecutive_skips == 2
+
+    # Normal response resets consecutive_skips to 0
+    await engine.apply_llm_response(
+        LLMResponse(scene_summary="Action", messages=[ChatMessageOut(user="fan_1", text="PogChamp")]),
+        retrieved_memories=[],
+    )
+    assert state.consecutive_skips == 0
+
+    state.consecutive_skips = 2
+    state.reset_context()
+    assert state.consecutive_skips == 0
+
+
+async def test_hype_pacer_typo_correction_and_mod_snipe_events() -> None:
+    bus = EventBus()
+    state = StreamState()
+    state.hype = 70
+    events: list[tuple[str, dict]] = []
+    bus.subscribe("ws.broadcast", lambda p: events.append((p["type"], p["payload"])))
+
+    pacer = HypePacer(bus=bus, state=state, delay_scale=0.005, typo_prob=1.0, snipe_prob=1.0)
+    await pacer.start()
+    await pacer.enqueue_batch(
+        [
+            {"user": "new_chatter", "tier": "newcomer", "badges": [], "color": "#1E90FF", "text": "insane movement PogChamp", "is_echo": False}
+        ]
+    )
+    await pacer.join()
+    await asyncio.sleep(0.08)
+    await pacer.stop()
+
+    chat_msgs = [p for t, p in events if t == "chat_message"]
+    deletes = [p for t, p in events if t == "chat_delete"]
+    assert len(chat_msgs) >= 2
+    assert "msg_id" in chat_msgs[0]
+    assert any(m["text"].startswith("*") for m in chat_msgs[1:])
+    assert len(deletes) == 1
+    assert deletes[0]["msg_id"] == chat_msgs[0]["msg_id"]
+
+
+async def test_tts_echo_guard_suppresses_self_echo_without_muting_mic(tmp_data_dir: Path) -> None:
+    import time as _time
+    import numpy as np
+    from core.echo_guard import TTSEchoGuard
+
+    guard = TTSEchoGuard(ttl_sec=25.0)
+    guard.record_tts("Fifteen bucks says you cannot beat the next stage", ts=_time.monotonic())
+    assert guard.is_self_echo("Fifteen bucks says you cannot beat the next stage") is True
+    assert guard.is_self_echo("beat the next stage") is True
+    assert guard.is_self_echo("wait let me grab some water") is False
+
+    # Expired entry does not suppress
+    guard_exp = TTSEchoGuard(ttl_sec=10.0)
+    guard_exp.record_tts("old donation message", ts=_time.monotonic() - 20.0)
+    assert guard_exp.is_self_echo("old donation message") is False
+
+    # Engine suppresses self-echo transcript without muting audio.muted
+    bus = EventBus()
+    state = StreamState()
+    mock_audio = MagicMock()
+    mock_audio.muted = False
+    mock_audio.last_utterance_volume = "normal"
+    mock_stt = MagicMock()
+    mock_stt.transcribe_or_wav = AsyncMock(return_value=("fifteen bucks says you cannot beat the next stage", None))
+    mock_client = MagicMock()
+    mock_client.can_call.return_value = True
+    mock_client.analyze = AsyncMock(return_value=LLMResponse())
+    mock_screen = MagicMock()
+    mock_screen.capture_if_changed.return_value = (None, True)
+
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        client=mock_client,
+        stt=mock_stt,
+        screen=mock_screen,
+        audio=mock_audio,
+    )
+    await bus.publish("tts.spoken", {"text": "Fifteen bucks says you cannot beat the next stage", "ts": _time.monotonic()})
+    engine._speech_queue.put_nowait((np.ones(10, dtype=np.float32), "normal"))
+    await engine._run_live_tick()
+
+    assert mock_audio.muted is False
+    assert state.mic_muted is False
+    assert len(state.recent_speeches) == 0
+    mock_client.analyze.assert_not_called()

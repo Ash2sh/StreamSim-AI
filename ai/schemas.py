@@ -137,6 +137,7 @@ class ChatMessageOut(BaseModel):
 class LLMResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    skip: bool = False
     scene_summary: str = ""
     next_focus: str = ""
     hype_delta: int = Field(default=0, ge=-50, le=50)

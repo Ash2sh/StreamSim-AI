@@ -384,6 +384,12 @@
               Family-Friendly Mode (Kid-Safe Chat &amp; Profanity/NSFW Filter)
             </label>
           </div>
+          <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+              <input type="checkbox" id="has_camera" style="width:auto;" />
+              Streamer Has Webcam (Allow Camera/Face Reactions)
+            </label>
+          </div>
         </div>
         <div class="grid3" style="margin-top:12px;">
           <div><label>Manual Category</label><input id="ctx-category" placeholder="Just Chatting" /></div>
@@ -643,6 +649,7 @@
       document.getElementById("chat_language").value = cfg.chat_language || "en";
       document.getElementById("include_streamers").checked = cfg.include_streamers !== false;
       document.getElementById("family_friendly").checked = Boolean(cfg.family_friendly);
+      document.getElementById("has_camera").checked = Boolean(cfg.has_camera);
       document.getElementById("demo_mode").checked = Boolean(cfg.demo_mode);
       document.getElementById("debug_mode").checked = Boolean(cfg.debug_mode);
 
@@ -871,6 +878,7 @@
         chat_language: document.getElementById("chat_language").value || "en",
         include_streamers: document.getElementById("include_streamers").checked,
         family_friendly: document.getElementById("family_friendly").checked,
+        has_camera: document.getElementById("has_camera").checked,
         debug_mode: document.getElementById("debug_mode").checked,
         hotkeys: {
           mic_mute: document.getElementById("hk-mic").value.trim().toLowerCase(),
@@ -913,9 +921,14 @@
     async function resetOverlayLayout() { await fetch("/api/overlay/layout/reset", { method: "POST" }); }
     async function triggerTest(ev) { await fetch(`/api/test/${ev}`, { method: "POST" }); }
 
+    let wsReconnectDelay = 2000;
+
     function connectWS() {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      ws.onopen = () => {
+        wsReconnectDelay = 2000;
+      };
       ws.onmessage = (e) => {
         const msg = JSON.parse(e.data);
         if (msg.type === "state_update") {
@@ -953,7 +966,11 @@
         if (msg.type === "progression_update") renderProgression(msg.payload);
         if (msg.type === "debug_event") document.getElementById("debug-event-out").textContent = JSON.stringify(msg.payload, null, 2);
       };
-      ws.onclose = () => setTimeout(connectWS, 2000);
+      ws.onclose = () => {
+        const wait = wsReconnectDelay;
+        wsReconnectDelay = Math.min(30000, Math.round(wsReconnectDelay * 1.8));
+        setTimeout(connectWS, wait);
+      };
     }
 
     window.addEventListener("DOMContentLoaded", () => {

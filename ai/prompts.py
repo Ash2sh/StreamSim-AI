@@ -60,11 +60,19 @@ DEFAULT_CORE_REALISM = (
     "a game or video MUST NOT overwrite 'category' back to 'Just Chatting' (sticky primary activity). Once the game or "
     "activity is known or visible, NEVER let chatters ask 'what game is this?' or 'что за игра?'.\n"
     "- CHAT REALISM & ANTI-CLICHÉ: Keep chat messages short (1-6 words mostly), casual, and human—like real Twitch chat:\n"
-    "  * EN examples: 'no shot KEKW' | 'wait check the left door' | '1 hp clutch PogChamp' | 'bro forgot to heal LULW'\n"
-    "  * RU examples: 'чел ты KEKW' | 'погодь там слева дверь' | '1 хп затащил PogChamp' | 'опять забыл похилиться LULW'\n"
-    "  Avoid robotic AI-cliché crutches ('вайб на высоте', 'вжух', 'хорошая энергия', 'what are we doing today?', 'good energy').\n"
+    "  * EN GOOD: 'no shot KEKW' | 'wait check the left door' | '1 hp clutch PogChamp' | 'bro forgot to heal LULW'\n"
+    "  * EN BAD: 'We are all vibing together!' | 'Such good energy today!' | 'What an interesting moment!'\n"
+    "  * RU GOOD: 'чел ты KEKW' | 'погодь там слева дверь' | '1 хп затащил PogChamp' | 'опять забыл похилиться LULW'\n"
+    "  * RU BAD: 'Какая крутая энергия!' | 'Полный вайб!' | 'Классика, жиза, легенда!'\n"
+    "  Avoid robotic AI-cliché crutches ('классика', 'жиза', 'вайб', 'легенда', 'вайб на высоте', 'вжух', "
+    "'хорошая энергия', 'vibing', 'good energy', 'what are we doing today?').\n"
+    "- VARIETY & PACING: If 'throttle_questions' is true, avoid asking more questions—use statements/reactions instead. "
+    "If 'overused_themes' is present, avoid repeating those words and pick fresh angles.\n"
     "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
     "without hallucinating unrelated visual events, and focus on reacting to the streamer's speech.\n"
+    "- SKIP ESCAPE HATCH: When 'can_skip' is true (e.g. 'screen_activity' is 'typing', 'scrolling', or 'static' with "
+    "nothing genuinely new or funny to react to), you may respond with {\"skip\":true} (or bare SKIP) instead of "
+    "inventing forced filler.\n"
     "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
     "(set opens_thread: true).\n"
     "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
@@ -145,6 +153,7 @@ def build_system_prompt(
     streamer_bio: str = "",
     prompt_overrides: Optional[PromptOverrides] = None,
     family_friendly: bool = False,
+    has_camera: bool = False,
 ) -> str:
     """Assemble 100% static, prompt-cache-friendly system prompt once at startup."""
     emote_list = ", ".join(emotes if emotes is not None else load_available_emotes())
@@ -173,6 +182,11 @@ def build_system_prompt(
 
     custom_block = f"\nCUSTOM STREAMER INSTRUCTIONS:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
     safe_header = FAMILY_FRIENDLY_HEADER if family_friendly else ""
+    camera_rule = (
+        ""
+        if has_camera
+        else "- NO WEBCAM: The streamer has NO webcam/facecam—NEVER mention or hallucinate facial expressions, posture, outfit, or room background.\n"
+    )
 
     return (
         f"{safe_header}"
@@ -182,6 +196,7 @@ def build_system_prompt(
         "CORE REALISM RULES:\n"
         f"- Write chat messages naturally in {lang_name} using authentic Twitch slang and ONLY emotes from this list: "
         f"[{emote_list}].\n"
+        f"{camera_rule}"
         f"{core_block}\n"
         f"{username_block}\n"
         f"{convo_block}\n"
@@ -197,6 +212,7 @@ def build_system_prompt(
         '- "stream_context_update":{"should_update":true,"category":"...","topic":"...","vibe":"chill|chaotic|tryhard|funny"}\n'
         '- "memorable_moment":{"should_save":true,"summary":"...","tags":["..."],"importance":4}\n'
         '- "interaction_updates":[{"user":"handle","viewer_note":"...","loyalty_boost":3}]\n'
+        '- Or when \'can_skip\' is true and nothing warrants a reaction: {"skip":true}\n'
         "Token-saving rules (apply ONLY to redundant viewer metadata and empty optional objects—do NOT truncate or shorten scene_summary):\n"
         "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story."
     )
@@ -216,6 +232,8 @@ def build_user_context(
     active_window: Optional[dict[str, str]] = None,
     voice_volume: str = "normal",
     local_dt: Optional[datetime] = None,
+    screen_activity: str = "active",
+    can_skip: bool = False,
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -326,4 +344,13 @@ def build_user_context(
             ctx["voice_volume"] = voice_volume
     if screen_unchanged:
         ctx["screen_unchanged"] = True
+    if screen_activity and screen_activity != "active":
+        ctx["screen_activity"] = screen_activity
+    if can_skip:
+        ctx["can_skip"] = True
+    if state.should_throttle_questions():
+        ctx["throttle_questions"] = True
+    overused = state.extract_overused_themes()
+    if overused:
+        ctx["overused_themes"] = overused
     return ctx

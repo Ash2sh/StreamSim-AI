@@ -80,23 +80,36 @@ def apply_winforms_transparency(window: Any, hwnd: int, edit_mode: bool = False)
         import System.Windows.Forms as WinForms  # type: ignore
 
         def _apply() -> None:
-            form.SetStyle(WinForms.ControlStyles.SupportsTransparentBackColor, True)
-            form.AllowTransparency = True
-            if edit_mode:
-                # Clearing TransparencyKey switches Win32 layered mode from LWA_COLORKEY to LWA_ALPHA
-                # so mouse clicks & drags hit WebView2 across the entire monitor instead of passing through.
-                form.TransparencyKey = Color.Empty
-                form.BackColor = Color.FromArgb(255, 16, 14, 24)
-                form.Opacity = 0.85
-            else:
-                chroma = Color.FromArgb(255, 1, 0, 1)
-                form.Opacity = 1.0
-                form.BackColor = chroma
-                form.TransparencyKey = chroma
-                if hwnd:
-                    Win32WindowHelper._win32_set_layered_attrs(hwnd, COLORKEY_RGB, 255, LWA_COLORKEY)
-            if getattr(form, "browser", None) is not None and getattr(form.browser, "webview", None) is not None:
-                form.browser.webview.DefaultBackgroundColor = Color.Transparent
+            suspended = False
+            try:
+                form.SuspendLayout()
+                suspended = True
+            except Exception:
+                pass
+            try:
+                form.SetStyle(WinForms.ControlStyles.SupportsTransparentBackColor, True)
+                form.AllowTransparency = True
+                if edit_mode:
+                    # Clearing TransparencyKey switches Win32 layered mode from LWA_COLORKEY to LWA_ALPHA
+                    # so mouse clicks & drags hit WebView2 across the entire monitor instead of passing through.
+                    form.TransparencyKey = Color.Empty
+                    form.BackColor = Color.FromArgb(255, 16, 14, 24)
+                    form.Opacity = 0.85
+                else:
+                    chroma = Color.FromArgb(255, 1, 0, 1)
+                    form.Opacity = 1.0
+                    form.BackColor = chroma
+                    form.TransparencyKey = chroma
+                    if hwnd:
+                        Win32WindowHelper._win32_set_layered_attrs(hwnd, COLORKEY_RGB, 255, LWA_COLORKEY)
+                if getattr(form, "browser", None) is not None and getattr(form.browser, "webview", None) is not None:
+                    form.browser.webview.DefaultBackgroundColor = Color.Transparent
+            finally:
+                if suspended:
+                    try:
+                        form.ResumeLayout(False)
+                    except Exception:
+                        pass
 
         if getattr(form, "InvokeRequired", False):
             form.Invoke(Action(_apply))
@@ -275,6 +288,12 @@ class OverlayController:
 
                 native.Invoke(Action(fn))
                 return
+            except ImportError:
+                try:
+                    native.Invoke(fn)
+                    return
+                except Exception:
+                    pass
             except Exception:
                 pass
         fn()
@@ -417,12 +436,13 @@ class OverlayController:
     def set_edit_mode(self, enabled: bool) -> bool:
         self.edit_mode = bool(enabled)
 
-        if self.window is not None:
-            self._edit_transparency_hook(self.window, self.hwnd, self.edit_mode)
-
         def _apply_native() -> None:
+            if self.window is not None:
+                self._edit_transparency_hook(self.window, self.hwnd, self.edit_mode)
             if self.hwnd:
                 self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
+                if not self.edit_mode:
+                    self.win32.reapply_colorkey(self.hwnd)
                 ok = bool(self.win32.set_exclude_from_capture(self.hwnd, self.exclude_from_capture))
                 self.capture_excluded_active = bool(self.exclude_from_capture and ok)
             native = getattr(self.window, "native", None) if self.window is not None else None

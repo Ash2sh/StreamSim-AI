@@ -16,13 +16,15 @@ from capture.screen import ScreenCapturer, resolve_capture_size
 from capture.window_info import get_active_window_info
 from config import AppConfig
 from core.cast import CHAT_PALETTE_COLORS, CastManager, sanitize_username
+from core.chat_effects import build_greeting_wave
 from core.content_filter import contains_unsafe_content
+from core.echo_guard import TTSEchoGuard
 from core.demo_mode import DemoSimulator
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.progression import DEFAULT_VIEWER_CEILING, ProgressionManager
-from core.state import BASELINE_HYPE, DEFAULT_STARTING_VIEWERS, StreamState
+from core.state import BASELINE_HYPE, DEFAULT_STARTING_VIEWERS, MAX_CONSECUTIVE_SKIPS, StreamState
 from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,7 @@ class StreamEngine:
             streamer_bio=config.streamer_bio,
             prompt_overrides=config.prompt_overrides,
             family_friendly=config.family_friendly,
+            has_camera=config.has_camera,
         )
         self.demo = DemoSimulator(self)
 
@@ -102,6 +105,7 @@ class StreamEngine:
         self._last_activity_at: float = time.monotonic()
         self.quiet_ambient_sec: float = 18.0
         self._primary_activity_process: str = ""
+        self.echo_guard = TTSEchoGuard(bus=bus)
 
     def apply_config(self, cfg: AppConfig) -> None:
         """Hot-reload AI provider, STT, feature, and capture settings when config changes."""
@@ -128,6 +132,7 @@ class StreamEngine:
             streamer_bio=cfg.streamer_bio,
             prompt_overrides=cfg.prompt_overrides,
             family_friendly=cfg.family_friendly,
+            has_camera=cfg.has_camera,
         )
         self.client = LLMClient(
             base_url=cfg.api_base_url,
@@ -168,6 +173,7 @@ class StreamEngine:
         self.state.peak_viewers = self.state.viewers
         self.state.focus_refresh_pending = False
         self.state.focus_refresh_used_in_static_streak = False
+        self.state.consecutive_skips = 0
         self.state.session_timeline.clear()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
@@ -186,12 +192,20 @@ class StreamEngine:
         self._loop_task = asyncio.create_task(self._main_loop())
         self._tick_task = asyncio.create_task(self._feature_tick_loop())
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+        wave = build_greeting_wave(
+            self.cast,
+            language=self.config.chat_language,
+            include_streamers=self.config.include_streamers,
+        )
+        if wave:
+            await self.bus.publish("chat.queued", {"messages": wave, "hype": self.state.hype})
 
     async def stop(self) -> Optional[dict[str, Any]]:
         self.state.is_live = False
         self.state.session_started_at = None
         self.state.focus_refresh_pending = False
         self.state.focus_refresh_used_in_static_streak = False
+        self.state.consecutive_skips = 0
         self.state.session_timeline.clear()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
@@ -269,6 +283,10 @@ class StreamEngine:
             else:
                 audio_arr = queued_item
             speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr, initial_prompt=stt_prompt)
+            if speech_text and self.echo_guard.is_self_echo(speech_text):
+                logger.debug("Suppressed TTS self-echo transcript: %r", speech_text)
+                speech_text = ""
+                continue
             if speech_text:
                 self.state.add_speech(speech_text)
             elif wav_bytes is not None:
@@ -299,6 +317,7 @@ class StreamEngine:
             await self.maybe_emit_quiet_ambient()
             return 1.0
 
+        prev_window = self.state.active_window
         active_window = None
         if self._active_window_provider is not None:
             active_window = await asyncio.to_thread(self._active_window_provider)
@@ -306,6 +325,11 @@ class StreamEngine:
 
         if not has_voice:
             voice_volume = "normal"
+
+        screen_activity = getattr(self.screen, "last_activity", "active") if self.screen is not None else "active"
+        if active_window and prev_window and active_window.get("process") != prev_window.get("process"):
+            screen_activity = "scene_change"
+        can_skip = (not has_voice) and (self.state.consecutive_skips < MAX_CONSECUTIVE_SKIPS)
 
         query_emb = None
         if self.config.embedding_model and self.memory.entries:
@@ -325,6 +349,8 @@ class StreamEngine:
             has_fresh_voice=has_voice,
             active_window=active_window,
             voice_volume=voice_volume,
+            screen_activity=screen_activity,
+            can_skip=can_skip,
         )
         await self.bus.publish("llm.inflight", {"active": True})
         try:
@@ -391,6 +417,12 @@ class StreamEngine:
         retrieved_memories: list[dict[str, Any]],
         frame_diff_skipped: bool = False,
     ) -> None:
+        if resp.skip:
+            self.state.consecutive_skips += 1
+            await self.maybe_emit_quiet_ambient()
+            return
+
+        self.state.consecutive_skips = 0
         self._last_activity_at = time.monotonic()
         if resp.scene_summary:
             self.state.add_scene(resp.scene_summary)

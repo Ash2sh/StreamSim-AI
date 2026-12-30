@@ -7,8 +7,8 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
 ## Overview & Key Features
 
 - **Real-Time Screen Vision & Voice/STT Simulation:**
-  - Captures your selected monitor via a single reused `mss` context with fast 64×36 zonal color-aware frame diffing, skipping LLM calls when the screen is static and the streamer has not spoken.
-  - Reads the active foreground window (title & process name via Win32 `ctypes`, stripping private-browsing tags), tracks session uptime/time-of-day/rolling timeline, and classifies adaptive voice delivery (`whisper`, `normal`, `loud`, `shouting`) with Whisper ASR phonetic tolerance.
+  - Captures your selected monitor via a single reused `mss` context with fast 64×36 zonal color-aware frame diffing and pure-NumPy screen activity classification (`static`, `typing`, `scrolling`, `scene_change`, `active`), skipping LLM calls on static frames and offering a capped `SKIP` escape hatch during mundane typing/scrolling.
+  - Reads the active foreground window (title & process name via Win32 `ctypes`, stripping private-browsing tags), tracks session uptime/time-of-day/rolling timeline, and classifies adaptive voice delivery (`whisper`, `normal`, `loud`, `shouting`) with Whisper ASR phonetic tolerance, RU/EN hallucination filtering, loop-hardened decoding, and content-aware TTS self-echo suppression.
   - Listens continuously via `sounddevice` using a pure-NumPy 70 Hz high-pass adaptive RMS Voice Activity Detector (VAD)—with **zero microphone auto-muting** during TTS playback.
   - Includes an offline **Demo Mode** (`--demo`) for testing chat pacing, donations, challenges, and progression without an API key.
 - **Self-Guided Dynamic Visual Focus (`next_focus`):**
@@ -25,7 +25,7 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
 - **4-Tab Consumer Dashboard (`/dashboard`):**
   - **Live:** Stream start/stop, mic mute, Demo Mode toggle, overlay edit/reset controls, active challenge controls, session goals, live activity feed, and end-of-stream recap.
   - **Progression & Achievements:** Rank perks, level XP progress bar, lifetime stats, and achievement grid.
-  - **Settings:** Streamer persona & safe resets, **Family-Friendly Mode** (top-priority prompt override + built-in RU/EN profanity/NSFW filter), AI provider presets & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls, capture/language/context settings, and editable global hotkeys.
+  - **Settings:** Streamer persona & safe resets, **Family-Friendly Mode** (top-priority prompt override + built-in RU/EN profanity/NSFW filter), **Webcam Toggle** (`has_camera`), AI provider presets (with `/no_think` & `<think>` handling for local reasoning models and 429 retry backoff) & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls (with bracket/URL/markdown/Zalgo TTS sanitization), capture/language/context settings, and editable global hotkeys.
   - **Advanced:** Editable system prompt sections (with one-click defaults while protecting the JSON output contract) and a gated Developer Debug Mode toggle.
 - **Local & Cloud OpenAI-Compatible AI Support:**
   - Built-in presets for **OpenAI**, **OpenRouter**, **Google Gemini (OpenAI API)**, **Groq**, **Ollama (Local)**, **LM Studio (Local)**, and any custom OpenAI-compatible endpoint (including **Gemma 4** and empty-key `localhost` / `127.0.0.1` servers).

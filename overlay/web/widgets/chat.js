@@ -52,6 +52,7 @@
     const esc = window.OverlayWidgets.escapeHtml;
     const row = document.createElement("div");
     row.className = `chat-line${msg.is_echo ? " is-echo" : ""}`;
+    if (msg.msg_id) row.dataset.msgId = String(msg.msg_id);
 
     const badgesHtml = (msg.badges || [])
       .filter((b) => VALID_BADGES.has(b))
@@ -70,6 +71,18 @@
 
     while (feed.children.length > MAX_CHAT_NODES) {
       feed.removeChild(feed.firstElementChild);
+    }
+  });
+
+  window.OverlayWidgets.register("chat_delete", (payload) => {
+    const feed = document.getElementById("chat-feed");
+    const msgId = payload && payload.msg_id ? String(payload.msg_id) : "";
+    if (!feed || !msgId) return;
+    const row = feed.querySelector(`[data-msg-id="${msgId.replace(/"/g, "")}"]`);
+    if (!row) return;
+    const textEl = row.querySelector(".chat-text");
+    if (textEl) {
+      textEl.innerHTML = '<span class="chat-deleted">&lt;message deleted&gt;</span>';
     }
   });
 })();

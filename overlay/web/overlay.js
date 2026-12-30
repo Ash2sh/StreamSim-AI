@@ -202,16 +202,23 @@ window.OverlayWidgets = (() => {
     setTimeout(() => slot.classList.add("hidden"), 3500);
   });
 
+  let wsReconnectDelay = 1500;
+
   function connectWS() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => {
+      wsReconnectDelay = 1500;
+    };
     ws.onmessage = (ev) => {
       try {
         dispatch(JSON.parse(ev.data));
       } catch (_e) {}
     };
     ws.onclose = () => {
-      setTimeout(connectWS, 1500);
+      const wait = wsReconnectDelay;
+      wsReconnectDelay = Math.min(30000, Math.round(wsReconnectDelay * 1.8));
+      setTimeout(connectWS, wait);
     };
   }
 

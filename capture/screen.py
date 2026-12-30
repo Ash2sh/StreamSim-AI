@@ -176,6 +176,34 @@ def resolve_capture_size(preset: str) -> tuple[int, int]:
     return CAPTURE_RESOLUTION_PRESETS.get(str(preset).strip(), default_size)
 
 
+def classify_screen_activity(
+    px_diff: np.ndarray,
+    diff_thr: float,
+    tile_thr: float,
+) -> str:
+    """Classify 36x64 px_diff into static | typing | scrolling | scene_change | active."""
+    if px_diff.size == 0:
+        return "static"
+    global_diff = float(px_diff.sum()) / (px_diff.size * 255.0)
+    if global_diff >= max(0.18, diff_thr * 8.0):
+        return "scene_change"
+
+    if px_diff.shape == (_FAST_DIFF_H, _FAST_DIFF_W):
+        tile_means = px_diff.reshape(4, 9, 4, 16).sum(axis=(1, 3)) / (144.0 * 255.0)
+        active_tiles = int(np.sum(tile_means >= tile_thr))
+        if global_diff < diff_thr and active_tiles == 0:
+            return "static"
+        if active_tiles <= 2 and global_diff < max(diff_thr * 2.5, 0.04):
+            return "typing"
+        top_row_mean = float(np.mean(tile_means[0, :]))
+        body_active = int(np.sum(tile_means[1:, :] >= tile_thr))
+        if top_row_mean < tile_thr and body_active >= 4:
+            return "scrolling"
+        return "active"
+
+    return "static" if global_diff < diff_thr else "active"
+
+
 def widget_layout_to_rects(layout: Any, width: int, height: int) -> list[tuple[int, int, int, int]]:
     """Convert WidgetLayout percentage/pixel positions into clamped (x1, y1, x2, y2) monitor rects."""
     if layout is None or width <= 0 or height <= 0:
@@ -221,6 +249,7 @@ class ScreenCapturer:
         self.jpeg_quality = jpeg_quality
         self.zone_threshold_multiplier = zone_threshold_multiplier
         self.overlay_mask_provider = overlay_mask_provider
+        self.last_activity: str = "static"
 
     def reset_diff_cache(self) -> None:
         self._prev_thumb = None
@@ -304,6 +333,7 @@ class ScreenCapturer:
                 else:
                     max_zone_diff = global_diff
                 if max_zone_diff < (diff_thr * self.zone_threshold_multiplier):
+                    self.last_activity = "static"
                     return True
         else:
             global_diff = float(px_diff.sum()) / (px_diff.size * 255.0)
@@ -313,7 +343,9 @@ class ScreenCapturer:
                 else:
                     max_zone_diff = global_diff
                 if max_zone_diff < (diff_thr * self.zone_threshold_multiplier):
+                    self.last_activity = "static"
                     return True
+        self.last_activity = classify_screen_activity(px_diff, diff_thr, diff_thr * self.zone_threshold_multiplier)
         return False
 
     def list_monitors(self) -> list[dict[str, Any]]:

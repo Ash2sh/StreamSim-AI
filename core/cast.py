@@ -70,9 +70,9 @@ def _get_emote_names_lower() -> frozenset[str]:
 
 
 def sanitize_username(raw: str) -> Optional[str]:
-    """Strip '@' and trailing ':', and reject emotes, system/bounty labels, or invalid handles."""
+    """Strip '@' and trailing punctuation, and reject emotes, system/bounty labels, or invalid handles."""
     clean = (raw or "").strip()
-    while clean.endswith(":"):
+    while clean and clean[-1] in (":", ",", ";", "."):
         clean = clean[:-1].strip()
     if clean.startswith("@"):
         clean = clean[1:].strip()
@@ -144,7 +144,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
             tier=ViewerTier.MOD,
             archetype=Archetype.MOD,
             color="#00AD03",
-            badges=["mod", "founder"],
+            badges=["mod"],
             voice_style=voices[0],
             loyalty=25,
             messages_seen=40,
@@ -154,7 +154,8 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
         )
     ]
 
-    reg_badges_pool = [["founder", "sub"], ["vip", "sub"], ["sub"], ["prime", "sub"]]
+    # Restrained badge display: most viewers unbadged or 1 badge at most
+    reg_badges_pool = [["founder"], ["vip"], ["sub"], []]
     for i in range(4):
         arch = reg_archetypes[i]
         profiles.append(

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -12,7 +13,7 @@ import pygame
 
 from config import resource_path
 from core.event_bus import EventBus
-from media.tts import TTSGenerator
+from media.tts import TTSGenerator, sanitize_tts_text
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ class MediaQueue:
 
         self._tts = TTSGenerator()
         self._sfx_player = sfx_player or (lambda p, v: asyncio.to_thread(_play_audio_blocking, p, v))
-        self._tts_synth = tts_synth or self._tts.synthesize
+        self._tts_synth = tts_synth
         self._tts_player = tts_player or (lambda p, v: asyncio.to_thread(_play_music_blocking, p, v))
 
         self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -199,10 +200,12 @@ class MediaQueue:
         # 2. Synthesize & play edge-tts (with 6s timeout + immediate temp cleanup)
         if self.tts_enabled:
             tts_path: Optional[Path] = None
+            raw_text = str(item.get("text", ""))
+            spoken_clean = sanitize_tts_text(raw_text)
             try:
-                if self._tts_synth == self._tts.synthesize:
+                if self._tts_synth is None:
                     tts_path = await self._tts.synthesize(
-                        str(item.get("text", "")),
+                        raw_text,
                         str(item.get("voice_style", "male_energetic")),
                         rate=self.tts_rate,
                         pitch=self.tts_pitch,
@@ -210,10 +213,12 @@ class MediaQueue:
                     )
                 else:
                     tts_path = await self._tts_synth(
-                        str(item.get("text", "")),
+                        spoken_clean,
                         str(item.get("voice_style", "male_energetic")),
                     )
                 if tts_path is not None:
+                    if spoken_clean:
+                        await self.bus.publish("tts.spoken", {"text": spoken_clean, "ts": time.monotonic()})
                     await self._tts_player(tts_path, self.tts_volume)
             except Exception as exc:
                 logger.debug("Donation TTS playback error: %s", exc)

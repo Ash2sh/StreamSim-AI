@@ -175,6 +175,7 @@ class AppConfig(BaseModel):
     include_streamers: bool = True
     chat_language: str = "en"
     family_friendly: bool = False
+    has_camera: bool = False
     headphones_tip_dismissed: bool = False
 
     # Server & Hotkeys

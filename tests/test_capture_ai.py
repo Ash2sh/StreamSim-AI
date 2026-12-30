@@ -1234,3 +1234,184 @@ def test_system_prompt_optional_shapes_activity_hierarchy_realism_and_asr() -> N
     assert "asr" in low or "speech-to-text" in low
     assert "anti-clich" in low or "clich" in low
     assert "стил" in low or "вайб" in low or "вжух" in low or "1-6" in low
+
+
+def test_screen_activity_classification_and_can_skip_prompt_context(tmp_data_dir: Path) -> None:
+    from capture.screen import classify_screen_activity
+    from core.state import MAX_CONSECUTIVE_SKIPS
+
+    # 1. Pure-NumPy screen activity classification on 36x64 px_diff array
+    diff_static = np.zeros((36, 64), dtype=np.int16)
+    assert classify_screen_activity(diff_static, diff_thr=0.018, tile_thr=0.036) == "static"
+
+    # Typing: 1 localized tile with small global diff
+    diff_typing = np.zeros((36, 64), dtype=np.int16)
+    diff_typing[18:27, 16:32] = 35
+    assert classify_screen_activity(diff_typing, diff_thr=0.018, tile_thr=0.036) == "typing"
+
+    # Scrolling: top chrome row (row 0 = rows 0..9) static, broad moderate diff in content area
+    diff_scroll = np.zeros((36, 64), dtype=np.int16)
+    diff_scroll[10:, :] = 22
+    assert classify_screen_activity(diff_scroll, diff_thr=0.018, tile_thr=0.036) == "scrolling"
+
+    # Scene change: large global diff
+    diff_scene = np.full((36, 64), 120, dtype=np.int16)
+    assert classify_screen_activity(diff_scene, diff_thr=0.018, tile_thr=0.036) == "scene_change"
+
+    # build_user_context includes screen_activity when non-"active" and can_skip when allowed
+    reg = FeatureRegistry()
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+    ctx = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        screen_activity="typing",
+        can_skip=True,
+    )
+    assert ctx["screen_activity"] == "typing"
+    assert ctx["can_skip"] is True
+
+    ctx_active = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        screen_activity="active",
+        can_skip=False,
+    )
+    assert "screen_activity" not in ctx_active
+    assert "can_skip" not in ctx_active
+    assert MAX_CONSECUTIVE_SKIPS == 2
+
+
+async def test_has_camera_realism_question_throttle_overused_themes_and_thinking_models(
+    tmp_data_dir: Path,
+) -> None:
+    from ai.client import parse_llm_response, should_append_no_think
+
+    reg = FeatureRegistry()
+    sys_no_cam = build_system_prompt(reg, emotes=["KEKW"], has_camera=False)
+    sys_with_cam = build_system_prompt(reg, emotes=["KEKW"], has_camera=True)
+
+    assert "NO WEBCAM" in sys_no_cam
+    assert "NO WEBCAM" not in sys_with_cam
+
+    # RU/EN GOOD vs BAD examples & specific anti-cliché crutches
+    for kw in ("GOOD:", "BAD:", "классика", "жиза", "вайб", "легенда", "vibing", "good energy"):
+        assert kw in sys_no_cam
+
+    # Question throttling & overused themes
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+
+    ctx_clean = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    assert "throttle_questions" not in ctx_clean
+    assert "overused_themes" not in ctx_clean
+
+    state.add_message({"user": "u1", "text": "what build is that?"})
+    state.add_message({"user": "u2", "text": "are we winning?"})
+    for i in range(4):
+        state.add_message({"user": f"v{i}", "text": "boss damage crazy"})
+
+    ctx_busy = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    assert ctx_busy.get("throttle_questions") is True
+    assert "boss" in ctx_busy.get("overused_themes", [])
+
+    # Reasoning model <think> stripping & /no_think detection
+    think_raw = '<think>Let me analyze the screen carefully.</think>\n{"scene_summary":"Boss","messages":[]}'
+    parsed = parse_llm_response(think_raw)
+    assert parsed.scene_summary == "Boss"
+
+    assert should_append_no_think("http://127.0.0.1:11434/v1", "qwen3:8b") is True
+    assert should_append_no_think("http://localhost:1234/v1", "deepseek-r1-distill") is True
+    assert should_append_no_think("http://127.0.0.1:11434/v1", "llava") is False
+    assert should_append_no_think("https://api.openai.com/v1", "qwen3-32b") is False
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat = MagicMock()
+    mock_sdk.chat.completions = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"scene_summary":"ok","messages":[]}'))])
+    )
+    client = LLMClient(base_url="http://127.0.0.1:11434/v1", api_key="", model="qwen3:8b", sdk_client=mock_sdk)
+    await client.analyze(sys_no_cam, ctx_clean)
+    sent_text = mock_sdk.chat.completions.create.call_args.kwargs["messages"][1]["content"][0]["text"]
+    assert sent_text.endswith("\n/no_think")
+
+
+async def test_whisper_hallucination_filter_and_loop_hardening() -> None:
+    from ai.stt import is_whisper_hallucination
+
+    for phantom in (
+        "Thank you.",
+        "Thanks for watching!",
+        "Subscribe to my channel",
+        "Спасибо за просмотр",
+        "Подписывайтесь на канал",
+        "Субтитры сделал DimaTorzok",
+        "да да да да да да",
+    ):
+        assert is_whisper_hallucination(phantom) is True, f"Expected hallucination: {phantom}"
+
+    for real_speech in (
+        "thank you guys for the dono!",
+        "спасибо за подписку бро",
+        "давай попробуем еще раз",
+    ):
+        assert is_whisper_hallucination(real_speech) is False, f"False positive: {real_speech}"
+
+    audio = _make_tone(440.0, amp=0.05)
+    fake_whisper = MagicMock()
+    fake_whisper.transcribe.return_value = ([SimpleNamespace(text="Спасибо за просмотр.")], None)
+    stt = SpeechToText(stt_mode="local", stt_language="ru", local_model=fake_whisper)
+    text, _ = await stt.transcribe_or_wav(audio, sample_rate=16000)
+    assert text == ""
+
+    kw = fake_whisper.transcribe.call_args.kwargs
+    assert kw["condition_on_previous_text"] is False
+    assert kw["no_speech_threshold"] >= 0.5
+    assert kw["compression_ratio_threshold"] <= 2.4
+    assert kw["repetition_penalty"] >= 1.1
+
+
+async def test_llm_client_retries_429_rate_limit_with_backoff() -> None:
+    class FakeRateLimitError(Exception):
+        status_code = 429
+
+    calls = {"n": 0}
+
+    async def flaky_create(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise FakeRateLimitError("429 Too Many Requests")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"scene_summary":"Recovered","messages":[]}'))]
+        )
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat = MagicMock()
+    mock_sdk.chat.completions = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(side_effect=flaky_create)
+
+    client = LLMClient(
+        base_url="https://api.openai.com/v1",
+        api_key="k",
+        model="gpt-4o-mini",
+        max_429_retries=2,
+        retry_429_base_delay=0.005,
+        sdk_client=mock_sdk,
+    )
+    resp = await client.analyze("sys", {})
+    assert calls["n"] == 3
+    assert resp.scene_summary == "Recovered"
+    assert client.last_error == ""
+
+    # Exhausting retries records last_error cleanly
+    mock_sdk.chat.completions.create = AsyncMock(side_effect=FakeRateLimitError("429 Too Many Requests"))
+    resp_fail = await client.analyze("sys", {})
+    assert resp_fail.messages == []
+    assert "429" in client.last_error

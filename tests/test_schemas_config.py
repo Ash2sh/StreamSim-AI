@@ -163,6 +163,7 @@ def test_stt_tts_llm_extended_config_defaults(tmp_data_dir: Path) -> None:
     assert cfg.custom_instructions == ""
     assert cfg.include_streamers is True
     assert cfg.chat_language == "en"
+    assert cfg.has_camera is False
     assert cfg.streamer_name == ""
     assert cfg.streamer_bio == ""
     assert isinstance(cfg.prompt_overrides, PromptOverrides)
@@ -229,6 +230,15 @@ def test_compact_llm_response_parsing_and_null_safety() -> None:
     assert r5.messages[0].text == "yo!"
     assert len(r5.events) == 1
     assert r5.events[0]["type"] == "echo_burst"
+
+    # SKIP escape hatch parsing
+    r_skip_word = parse_llm_response("SKIP")
+    assert r_skip_word.skip is True
+    r_skip_lower = parse_llm_response("  skip  ")
+    assert r_skip_lower.skip is True
+    r_skip_json = parse_llm_response('{"skip":true}')
+    assert r_skip_json.skip is True
+    assert r1.skip is False
 
 
 def test_llm_response_next_focus_parsing() -> None:

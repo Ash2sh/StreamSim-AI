@@ -317,6 +317,12 @@ html, body {
   margin: 0 2px;
 }
 
+.chat-deleted {
+  color: #adadb8;
+  font-style: italic;
+  opacity: 0.8;
+}
+
 .chat-mention {
   font-weight: 800;
   color: #bf94ff;
