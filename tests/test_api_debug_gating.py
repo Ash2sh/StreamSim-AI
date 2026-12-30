@@ -609,6 +609,7 @@ global.window = {
       return {
         KEKW: "/assets/emotes/KEKW.webp",
         cvHazmat: "/assets/emotes/cvHazmat.webp",
+        WAYTOODANK: "/assets/emotes/WAYTOODANK.webp",
       };
     },
     getZeroWidthEmotes() {
@@ -628,14 +629,16 @@ const chatHandler = handlers.get("chat_message");
 chatHandler({ msg_id: "a1", user: "Alice", color: "#ff69b4", badges: [], text: "nice boss fight", name_paint: "sunset" });
 chatHandler({ msg_id: "b1", user: "Bob", color: "#1e90ff", badges: [], text: "@Alice agreed 100%!" });
 chatHandler({ msg_id: "c1", user: "Carol", color: "#00ff7f", badges: [], text: "KEKW cvHazmat" });
+chatHandler({ msg_id: "c2", user: "CasingUser", color: "#ff4500", badges: [], text: "WayToodank vs kekw holy" });
 chatHandler({ msg_id: "d1", user: "Dave", color: "#daa520", badges: [], text: "/me waves at chat" });
 chatHandler({ msg_id: "e1", user: "Eve", color: "#fff", badges: [], text: "@GhostUser hello" });
 
 const aliceHtml = feedChildren[0].innerHTML;
 const bobHtml = feedChildren[1].innerHTML;
 const carolHtml = feedChildren[2].innerHTML;
-const daveEl = feedChildren[3];
-const eveHtml = feedChildren[4].innerHTML;
+const casingHtml = feedChildren[3].innerHTML;
+const daveEl = feedChildren[4];
+const eveHtml = feedChildren[5].innerHTML;
 
 for (let i = 0; i < 45; i++) {
   chatHandler({ msg_id: "x" + i, user: "U" + i, color: "#fff", badges: [], text: "msg " + i });
@@ -645,6 +648,7 @@ console.log(JSON.stringify({
   hasPaint: aliceHtml.includes("paint-sunset"),
   hasReplyHdr: bobHtml.includes("chat-reply-hdr") && bobHtml.includes("Replying to @Alice"),
   hasZeroWidthStack: carolHtml.includes("chat-emote-stack") && carolHtml.includes("chat-emote-zw"),
+  casingEmoteMatched: casingHtml.includes('alt="WAYTOODANK"') && casingHtml.includes("vs kekw holy"),
   isActionClass: daveEl.className.includes("is-action"),
   actionStrippedPrefix: !daveEl.innerHTML.includes("/me "),
   unknownNoReplyHdr: !eveHtml.includes("chat-reply-hdr"),
@@ -657,6 +661,7 @@ console.log(JSON.stringify({
         "hasPaint": True,
         "hasReplyHdr": True,
         "hasZeroWidthStack": True,
+        "casingEmoteMatched": True,
         "isActionClass": True,
         "actionStrippedPrefix": True,
         "unknownNoReplyHdr": True,

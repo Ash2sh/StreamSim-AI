@@ -90,6 +90,33 @@ VOICE_POOL: dict[str, str] = {
     "female_sassy": "en-GB-SoniaNeural",
 }
 
+VOICE_POOL_RU: dict[str, str] = {
+    "male_energetic": "en-US-BrianMultilingualNeural",
+    "male_deep": "en-US-BrianMultilingualNeural",
+    "male_calm": "en-US-BrianMultilingualNeural",
+    "female_warm": "en-US-AvaMultilingualNeural",
+    "female_hype": "en-US-AvaMultilingualNeural",
+    "female_sassy": "en-US-EmmaMultilingualNeural",
+}
+
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+
+
+def has_cyrillic(text: str) -> bool:
+    return bool(_CYRILLIC_RE.search(text or ""))
+
+
+def select_tts_voice(
+    text: str,
+    voice_style: str = "male_energetic",
+    voice_override: str = "",
+) -> str:
+    """Select an edge-tts neural voice matching text script (Cyrillic -> ru-RU, else en-US/GB)."""
+    pool = VOICE_POOL_RU if has_cyrillic(text) else VOICE_POOL
+    if voice_override and voice_override != "auto":
+        return pool.get(voice_override, voice_override)
+    return pool.get(voice_style, pool["male_energetic"])
+
 
 async def _default_edge_tts_save(
     text: str,
@@ -126,10 +153,7 @@ class TTSGenerator:
         clean = sanitize_tts_text(text)
         if not clean:
             return None
-        if voice_override and voice_override != "auto":
-            voice = VOICE_POOL.get(voice_override, voice_override)
-        else:
-            voice = VOICE_POOL.get(voice_style, VOICE_POOL["male_energetic"])
+        voice = select_tts_voice(clean, voice_style=voice_style, voice_override=voice_override)
         out_path = self._temp_dir / f"streamsim_tts_{uuid.uuid4().hex}.mp3"
         try:
             await asyncio.wait_for(

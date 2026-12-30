@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from core.event_bus import EventBus
-from core.features.polls import PollsFeature
+from core.features.polls import PollsFeature, match_poll_option
 from core.state import StreamState
 
 
@@ -183,3 +183,33 @@ console.log(JSON.stringify({
         "hiddenAfterClear": True,
         "chatFeedUntouched": True,
     }
+
+
+def test_match_poll_option_and_chat_reactive_voting() -> None:
+    opts = ["Boss", "Loot"]
+    assert match_poll_option("go for Boss right now!", opts) == 0
+    assert match_poll_option("definitely 2, grab the loot", opts) == 1
+    assert match_poll_option("второй вариант точно", opts) == 1
+    assert match_poll_option("за 1 голосую!", opts) == 0
+    assert match_poll_option("just chilling here", opts) is None
+
+    async def _run() -> None:
+        bus = EventBus()
+        state = StreamState()
+        state.is_live = True
+        state.viewers = 100
+        feat = PollsFeature(cooldown_sec=90.0)
+        await feat.handle({"question": "Boss or Loot?", "options": opts, "duration_sec": 45}, state, bus)
+
+        # Chat and streamer strongly rally for Loot (index 1)
+        for msg in ("2", "loot!", "второй вариант", "go loot", "за 2"):
+            feat.record_signal(state, msg, weight=1.5, cast_direct_vote=True)
+        feat.record_signal(state, "okay chat says loot, let's go loot", weight=2.0)
+
+        for _ in range(8):
+            await feat.on_tick(state, bus)
+
+        assert state.active_poll is not None
+        assert state.active_poll.votes[1] > state.active_poll.votes[0]
+
+    asyncio.run(_run())

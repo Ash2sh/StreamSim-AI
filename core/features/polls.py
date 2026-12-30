@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 import uuid
 from typing import Any, Optional
@@ -10,6 +11,45 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.event_bus import EventBus
 from core.features.base import BaseFeature
 from core.state import ActivePoll, StreamState
+
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+_ORDINAL_MAP: dict[int, tuple[str, ...]] = {
+    0: ("1", "#1", "first", "option 1", "первый", "первое", "первую", "вариант 1", "за 1"),
+    1: ("2", "#2", "second", "option 2", "второй", "второе", "вторую", "вариант 2", "за 2"),
+    2: ("3", "#3", "third", "option 3", "третий", "третье", "третью", "вариант 3", "за 3"),
+    3: ("4", "#4", "fourth", "option 4", "четвертый", "четвертое", "четвертую", "вариант 4", "за 4"),
+}
+
+
+def match_poll_option(text: str, options: list[str]) -> Optional[int]:
+    """Match live chat/speech text to a poll option index via option keywords or EN/RU vote cues."""
+    clean = (text or "").strip().casefold()
+    if not clean or not options:
+        return None
+
+    text_tokens = set(_WORD_RE.findall(clean))
+    scores = [0.0 for _ in options]
+    for idx, opt in enumerate(options):
+        opt_low = (opt or "").strip().casefold()
+        if not opt_low:
+            continue
+        if len(opt_low) >= 3 and re.search(rf"(?<!\w){re.escape(opt_low)}(?!\w)", clean):
+            scores[idx] += 3.0
+        else:
+            opt_tokens = [t for t in _WORD_RE.findall(opt_low) if len(t) >= 3]
+            overlap = sum(1 for t in opt_tokens if t in text_tokens)
+            if overlap > 0:
+                scores[idx] += 1.5 * overlap
+
+        for cue in _ORDINAL_MAP.get(idx, ()):
+            if re.search(rf"(?<!\w){re.escape(cue)}(?!\w)", clean):
+                scores[idx] += 2.0
+
+    best = max(scores)
+    if best <= 0.0:
+        return None
+    winners = [i for i, s in enumerate(scores) if s == best]
+    return winners[0] if len(winners) == 1 else None
 
 
 class PollEvent(BaseModel):
@@ -27,6 +67,7 @@ class PollsFeature(BaseFeature):
         self.cooldown_sec = max(10.0, float(cooldown_sec))
         self.wrapup_hold_sec = max(0.02, float(wrapup_hold_sec))
         self._bias_weights: dict[str, list[float]] = {}
+        self._signal_boosts: dict[str, list[float]] = {}
 
     def prompt_instruction(self) -> str:
         return (
@@ -88,8 +129,29 @@ class PollsFeature(BaseFeature):
         )
         state.active_poll = poll
         # Subtle organic option weights so polls don't end in robotic exact ties
-        self._bias_weights[poll_id] = [random.uniform(0.6, 1.8) for _ in deduped]
+        self._bias_weights[poll_id] = [random.uniform(0.75, 1.35) for _ in deduped]
+        self._signal_boosts[poll_id] = [0.0 for _ in deduped]
         await bus.publish("ws.broadcast", {"type": "poll_update", "payload": poll.to_dict(now=now)})
+
+    def record_signal(
+        self,
+        state: StreamState,
+        text: str,
+        weight: float = 1.0,
+        cast_direct_vote: bool = False,
+    ) -> Optional[int]:
+        """Bias active poll voting toward options championed in live chat or streamer speech."""
+        poll = state.active_poll
+        if poll is None or poll.ended or not text:
+            return None
+        idx = match_poll_option(text, poll.options)
+        if idx is None or idx >= len(poll.options):
+            return None
+        boosts = self._signal_boosts.setdefault(poll.poll_id, [0.0 for _ in poll.options])
+        boosts[idx] = min(12.0, boosts[idx] + max(0.2, float(weight)))
+        if cast_direct_vote:
+            poll.votes[idx] += 1
+        return idx
 
     async def on_tick(self, state: StreamState, bus: EventBus) -> None:
         poll = state.active_poll
@@ -101,6 +163,7 @@ class PollsFeature(BaseFeature):
             if (now - poll.resolved_at) >= self.wrapup_hold_sec:
                 state.active_poll = None
                 self._bias_weights.pop(poll.poll_id, None)
+                self._signal_boosts.pop(poll.poll_id, None)
                 await bus.publish("ws.broadcast", {"type": "poll_clear", "payload": {"poll_id": poll.poll_id}})
             return
 
@@ -122,10 +185,14 @@ class PollsFeature(BaseFeature):
             )
             return
 
-        # Simulate organic viewer voting burst while active
-        weights = self._bias_weights.get(poll.poll_id) or [1.0 for _ in poll.options]
+        # Simulate organic viewer voting burst weighted by real chat/speech consensus
+        base_weights = self._bias_weights.get(poll.poll_id) or [1.0 for _ in poll.options]
+        boosts = self._signal_boosts.get(poll.poll_id) or [0.0 for _ in poll.options]
+        weights = [max(0.25, base_weights[i] + boosts[i]) for i in range(len(poll.options))]
         voter_budget = max(2, min(14, int(round(max(20, state.viewers) * 0.04))))
         picks = random.choices(range(len(poll.options)), weights=weights, k=random.randint(1, voter_budget))
         for idx in picks:
             poll.votes[idx] += 1
+        if poll.poll_id in self._signal_boosts:
+            self._signal_boosts[poll.poll_id] = [round(b * 0.94, 4) for b in boosts]
         await bus.publish("ws.broadcast", {"type": "poll_update", "payload": poll.to_dict(now=now)})

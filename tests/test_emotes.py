@@ -73,3 +73,31 @@ def test_zero_width_emotes_are_bundled_and_excluded_from_standalone_prompt_pool(
 
     selected = select_prompt_emotes(available=all_emotes.keys(), mood_label="funny", count=20)
     assert not (set(selected) & ZERO_WIDTH_EMOTES)
+
+
+def test_emote_manager_normalize_emote_casing_dynamic_and_safe(tmp_path: Path) -> None:
+    bundled = tmp_path / "bundled.json"
+    bundled.write_text(
+        json.dumps(
+            {
+                "WAYTOODANK": "/assets/emotes/WAYTOODANK.webp",
+                "PogChamp": "/assets/emotes/PogChamp.webp",
+                "monkaS": "/assets/emotes/monkaS.webp",
+                "KEKW": "/assets/emotes/KEKW.webp",
+                "HOLY": "/assets/emotes/HOLY.webp",
+                "Clueless": "/assets/emotes/Clueless.webp",
+                "EZ": "/assets/emotes/EZ.webp",
+            }
+        ),
+        encoding="utf-8",
+    )
+    mgr = EmoteManager(manifest_path=bundled, cache_dir=tmp_path / "empty_cache")
+    # Casing typos with at least 1 uppercase letter normalize to canonical manifest case
+    assert (
+        mgr.normalize_emote_casing("bro that was WayToodank! and Pogchamp, MonkaS")
+        == "bro that was WAYTOODANK! and PogChamp, monkaS"
+    )
+    # Plain lowercase English words & <=3-char lowercase words are NOT corrupted
+    assert mgr.normalize_emote_casing("holy cow that was clueless, ez vs kekw") == "holy cow that was clueless, ez vs kekw"
+    # Exact canonical casing stays untouched
+    assert mgr.normalize_emote_casing("HOLY EZ Clueless") == "HOLY EZ Clueless"

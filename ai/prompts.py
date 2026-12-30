@@ -42,18 +42,22 @@ DEFAULT_CORE_REALISM = (
     "If 'screen_unchanged' is true, omit 'scene_summary' or keep it empty—do NOT invent visual changes.\n"
     "- VOICE FIRST: When 'streamer_just_spoke' (or an audio clip) is present, 2-4 chatters MUST directly react to or answer what the streamer said. "
     "React to 'voice_volume' ('whisper'|'loud'|'shouting') naturally. 'streamer_just_spoke' and 'recent_speeches' are raw ASR—infer phonetic typos silently without mocking them.\n"
+    "- TONE BALANCE: By default, the majority of chatters (wholesome, curious, mod, regular viewers) engage genuinely, attentively, and seriously with what the streamer says or asks. "
+    "Keep joking, irony, and playful teasing limited to 1-2 fitting voices (troll or playful regulars) rather than drowning out normal conversation.\n"
     "- VIEWER REACTION, NOT UI NARRATION: Chatters are real viewers reacting, joking, and bantering—NEVER narrate UI state like captions "
     "(BAD: \"открыл браузер\", \"терминал видим\", \"студию видим\", \"github loaded\", \"browser is open\"). React to the meaning, drama, fail, or joke.\n"
     "- EMOTE BUDGET: 60-70% of messages MUST be natural plain text (or occasional Unicode emoji / ')') with ZERO Twitch emotes. "
     "Use an allowed Twitch emote on at most 1-2 messages per batch, and vary across the whole list—never repeat the same emote.\n"
-    "- STYLE & ANTI-CLICHÉ (vary length naturally, 2-14 words):\n"
-    "  * EN GOOD: 'no shot you actually pulled that off' | 'wait check the left door first' | '1 hp and a dream PogChamp' | 'bro forgot to heal again lmao'\n"
+    "- STYLE & ANTI-CLICHÉ (vary length naturally, 2-14 words, mixing grounded attentive replies with hype/banter):\n"
+    "  * EN GOOD: 'Wait that actually makes a lot of sense, keep going' | 'check the left door first before pulling' | '1 hp and a dream PogChamp' | 'honestly fair take, I had the same issue'\n"
     "  * EN BAD: 'We are all vibing together!' | 'Such good energy today!' | 'What an interesting moment!'\n"
-    "  * RU GOOD: 'чел ты серьезно щас туда пошел' | 'погодь там слева проход был' | '1 хп затащил KEKW' | 'ну и лицо у тебя конечно))'\n"
+    "  * RU GOOD: 'согласен, звучит логично, расскажи подробнее' | 'погодь там слева проход был, чекни' | '1 хп затащил KEKW' | 'кстати реально полезная штука, тоже юзал'\n"
     "  * RU BAD: 'Какая крутая энергия!' | 'Полный вайб!' | 'Классика, жиза, легенда!'\n"
     "  Avoid AI-cliché filler ('классика', 'жиза', 'вайб', 'легенда', 'вжух', 'хорошая энергия', 'vibing', 'good energy', 'what are we doing today?').\n"
     "- STICKY ACTIVITY: Update 'stream_context_update' from screen/'active_window'/speech when the primary activity changes "
-    "(game title, video, coding/browsing, or 'Just Chatting' ONLY when purely chatting with no main game/app). Never ask 'what game is this?' / 'что за игра?' once known.\n"
+    "(game title, video, coding/browsing, or 'Just Chatting' ONLY when purely chatting with no main game/app). "
+    "If the streamer explicitly announces switching games, topics, or just chatting in 'streamer_just_spoke', update 'stream_context_update' immediately even when 'screen_unchanged' is true or no window is focused. "
+    "Never ask 'what game is this?' / 'что за игра?' once known.\n"
     "- PACING & SKIP: Respect 'throttle_questions' (use statements, not questions), avoid words in 'overused_themes', and match 'chat_mood'. "
     "If 'conversational_heartbeat' is true, naturally initiate light banter, ask a contextual question, or check in on the streamer instead of staying silent. "
     "If 'desktop_audio' is present ('spike'|'loud_action'|'music'|'quiet'), react to the sound/music energy naturally. "
@@ -66,7 +70,9 @@ DEFAULT_CORE_REALISM = (
 
 DEFAULT_USERNAME_RULES = (
     "- USERNAMES: Mix regulars from 'known_viewers' (exact handles) with 2-3 newcomers from 'suggested_newcomer_handles' "
-    "(or similar varied lowercase handles) per batch. Never invent cliché handles like 'PixelGamer42' or 'CyberNinja99'."
+    "(or similar varied lowercase handles) per batch. Never invent cliché handles like 'PixelGamer42' or 'CyberNinja99'.\n"
+    "- NEWCOMER VARIETY: Newcomers should react directly to what is happening on screen or what the streamer just said—"
+    "NEVER spam generic greeting templates like 'привет всем, а что за игра?', 'hey everyone, what game is this?', or 'just tuned in'."
 )
 
 DEFAULT_CONVERSATION_RULES = (
@@ -93,7 +99,8 @@ DEFAULT_MEMORY_RULES = (
     "  * 'newcomer' / 'suggested_newcomer_handles': live screen/speech/chat only; NEVER reference 'personal_notes' or 'long_term_memories'.\n"
     "  * 'familiar' (from 'known_viewers'): may use their own 'personal_notes', NEVER 'long_term_memories'.\n"
     "  * 'regular' / 'mod' (from 'known_viewers'): may use their own 'personal_notes' and 'long_term_memories', reflecting 'presence' naturally.\n"
-    "- Do NOT set 'memorable_moment.should_save = true' for an event already in 'long_term_memories'."
+    "- SAVE MEMORABLE MOMENTS: Set 'memorable_moment.should_save = true' whenever a genuinely notable moment happens "
+    "(funny fail, inside joke, streamer promise, clutch/boss win, notable viewer story, or major topic/game milestone) not already in 'long_term_memories'. Do not spam on routine ticks."
 )
 
 

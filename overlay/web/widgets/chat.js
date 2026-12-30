@@ -36,6 +36,21 @@
 
   function renderTextWithEmotes(text) {
     const emotes = window.OverlayWidgets.getEmotes();
+    const lowerEmotes = new Map();
+    for (const key of Object.keys(emotes)) {
+      if (key.length >= 4) {
+        lowerEmotes.set(key.toLowerCase(), key);
+      }
+    }
+    function resolveEmoteKey(tok) {
+      if (Object.prototype.hasOwnProperty.call(emotes, tok)) return tok;
+      if (tok.length >= 4 && tok !== tok.toLowerCase()) {
+        const canon = lowerEmotes.get(tok.toLowerCase());
+        if (canon && Object.prototype.hasOwnProperty.call(emotes, canon)) return canon;
+      }
+      return null;
+    }
+
     const zwSet =
       typeof window.OverlayWidgets.getZeroWidthEmotes === "function"
         ? window.OverlayWidgets.getZeroWidthEmotes()
@@ -46,17 +61,18 @@
     const out = [];
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
-      if (Object.prototype.hasOwnProperty.call(emotes, tok)) {
-        const url = esc(emotes[tok]);
-        const baseImg = `<img class="chat-emote" src="${url}" alt="${esc(tok)}" title="${esc(tok)}" />`;
+      const baseKey = resolveEmoteKey(tok);
+      if (baseKey) {
+        const url = esc(emotes[baseKey]);
+        const baseImg = `<img class="chat-emote" src="${url}" alt="${esc(baseKey)}" title="${esc(baseKey)}" />`;
         const zwOverlays = [];
         let lookahead = i + 1;
         while (lookahead + 1 < tokens.length && /^\s+$/.test(tokens[lookahead])) {
-          const nextTok = tokens[lookahead + 1];
-          if (zwSet.has(nextTok) && Object.prototype.hasOwnProperty.call(emotes, nextTok)) {
-            const zwUrl = esc(emotes[nextTok]);
+          const nextKey = resolveEmoteKey(tokens[lookahead + 1]);
+          if (nextKey && zwSet.has(nextKey)) {
+            const zwUrl = esc(emotes[nextKey]);
             zwOverlays.push(
-              `<img class="chat-emote chat-emote-zw" src="${zwUrl}" alt="${esc(nextTok)}" title="${esc(nextTok)}" />`
+              `<img class="chat-emote chat-emote-zw" src="${zwUrl}" alt="${esc(nextKey)}" title="${esc(nextKey)}" />`
             );
             lookahead += 2;
           } else {

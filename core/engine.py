@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import random
+import re
 import time
 from typing import Any, Optional
 
@@ -23,6 +24,7 @@ from core.cast import CHAT_PALETTE_COLORS, CastManager, sanitize_username
 from core.chat_effects import ChatpopGate, build_greeting_wave
 from core.content_filter import contains_unsafe_content
 from core.echo_guard import TTSEchoGuard
+from core.emotes import get_emote_manager
 from core.demo_mode import DemoSimulator
 from core.voice_triggers import match_voice_trigger
 from core.event_bus import EventBus
@@ -39,6 +41,13 @@ _AMBIENT_EMOTES = ("catJAM", "pepeJAM", "Clap", "modCheck", "monkaS", "KEKW")
 _AMBIENT_COLORS = CHAT_PALETTE_COLORS
 _BROWSER_PROCESSES = frozenset(
     {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "browser.exe"}
+)
+_VOICE_SWITCH_RE = re.compile(
+    r"(?:"
+    r"\b(?:just chatting|switch to|let'?s just chat|change category|new topic)\b|"
+    r"(?:переключаемся|просто пообщаемся|поменяй категорию|сменим тему|смени категорию|давай просто поболтаем)"
+    r")",
+    re.IGNORECASE,
 )
 
 
@@ -127,6 +136,12 @@ class StreamEngine:
         self._tick_task: Optional[asyncio.Task[None]] = None
         self._preload_task: Optional[asyncio.Task[None]] = None
         self._speech_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=4)
+        self._llm_semaphore: asyncio.Semaphore = asyncio.Semaphore(2)
+        self._apply_lock: asyncio.Lock = asyncio.Lock()
+        self._inflight_tasks: set[asyncio.Task[None]] = set()
+        self._inflight_count: int = 0
+        self._last_voice_dispatch_at: float = 0.0
+        self.min_voice_overlap_gap_sec: float = 1.0
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
         self._tick_counter: int = 0
         self._llm_tick_counter: int = 0
@@ -291,11 +306,13 @@ class StreamEngine:
         self._last_llm_at = time.monotonic()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
-        for task in (self._loop_task, self._tick_task, self._preload_task):
+        for task in (self._loop_task, self._tick_task, self._preload_task, *list(self._inflight_tasks)):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+        self._inflight_tasks.clear()
+        self._inflight_count = 0
         self._loop_task = None
         self._tick_task = None
         self._preload_task = None
@@ -366,38 +383,53 @@ class StreamEngine:
                 self.progression.record_live_minute()
                 await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
-    async def _run_live_tick(self) -> float:
+    async def _run_live_tick(self, bypass_cooldown_for_voice: bool = False) -> float:
         """Execute one live capture/speech/LLM tick; returns seconds to sleep before next check."""
-        if not self.client.can_call():
+        is_rate_limited_fn = getattr(self.client, "is_rate_limited", None)
+        if callable(is_rate_limited_fn) and is_rate_limited_fn() is True:
+            return 0.5
+        if not bypass_cooldown_for_voice and not self.client.can_call():
             return 0.5
 
-        # Dequeue and transcribe pending speech only after API cooldown has elapsed
-        speech_text = ""
+        # Coalesce all currently queued utterances so continuous speech never lags behind
+        volume_rank = {"whisper": 0, "normal": 1, "loud": 2, "shouting": 3}
+        speech_parts: list[str] = []
         wav_bytes: Optional[bytes] = None
         stt_prompt = build_stt_initial_prompt(
             category=self.state.stream_context.category,
             topic=self.state.stream_context.topic,
             streamer_name=self.config.streamer_name,
         )
-        voice_volume = getattr(self.audio, "last_utterance_volume", "normal") if self.audio is not None else "normal"
-        while not self._speech_queue.empty() and not (speech_text or wav_bytes):
+        default_vol = getattr(self.audio, "last_utterance_volume", "normal") if self.audio is not None else "normal"
+        best_vol: Optional[str] = None
+        while not self._speech_queue.empty():
             queued_item = self._speech_queue.get_nowait()
             if isinstance(queued_item, tuple) and len(queued_item) == 2:
-                audio_arr, voice_volume = queued_item
+                audio_arr, item_vol = queued_item
             else:
-                audio_arr = queued_item
-            speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr, initial_prompt=stt_prompt)
-            if speech_text and self.echo_guard.is_self_echo(speech_text):
-                logger.debug("Suppressed TTS self-echo transcript: %r", speech_text)
-                speech_text = ""
+                audio_arr, item_vol = queued_item, default_vol
+            part_text, part_wav = await self.stt.transcribe_or_wav(audio_arr, initial_prompt=stt_prompt)
+            if part_text and self.echo_guard.is_self_echo(part_text):
+                logger.debug("Suppressed TTS self-echo transcript: %r", part_text)
                 continue
-            if speech_text:
-                if self._pending_speech_frag:
-                    speech_text = f"{self._pending_speech_frag} {speech_text}".strip()
-                    self._pending_speech_frag = ""
-                    self._pending_speech_at = 0.0
-            elif wav_bytes is not None:
-                self.state.add_speech("[voice clip attached]")
+            if part_text:
+                speech_parts.append(part_text)
+            if part_wav is not None:
+                wav_bytes = part_wav
+            if (part_text or part_wav is not None) and (
+                best_vol is None or volume_rank.get(item_vol, 1) > volume_rank.get(best_vol, 1)
+            ):
+                best_vol = item_vol
+
+        speech_text = " ".join(speech_parts).strip()
+        voice_volume = best_vol or default_vol
+        if speech_text:
+            if self._pending_speech_frag:
+                speech_text = f"{self._pending_speech_frag} {speech_text}".strip()
+                self._pending_speech_frag = ""
+                self._pending_speech_at = 0.0
+        elif wav_bytes is not None:
+            self.state.add_speech("[voice clip attached]")
 
         turn_mode = self.turn_detector.status_dict().get("mode", "heuristic")
         if (
@@ -417,6 +449,10 @@ class StreamEngine:
 
         if speech_text:
             self.state.add_speech(speech_text)
+            if self.state.active_poll is not None and not self.state.active_poll.ended:
+                poll_feat = self.registry.get("poll")
+                if poll_feat is not None and hasattr(poll_feat, "record_signal"):
+                    poll_feat.record_signal(self.state, speech_text, weight=1.5)
 
         has_voice = bool(speech_text or wav_bytes)
 
@@ -561,38 +597,53 @@ class StreamEngine:
             desktop_audio,
         )
         self._last_llm_at = time.monotonic()
-        await self.bus.publish("llm.inflight", {"active": True})
-        chatpop_task: Optional[asyncio.Task[None]] = None
-        if (voice_volume in ("loud", "shouting") or desktop_audio == "spike") and self.chatpop_gate.try_acquire():
-            async def _emit_chatpop() -> None:
-                await asyncio.sleep(max(0.01, float(self.chatpop_delay_sec)))
-                msg = self.chatpop_gate.build_message(
-                    language=self.config.chat_language,
-                    include_streamers=self.config.include_streamers,
-                )
-                await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})
+        if has_voice:
+            self._last_voice_dispatch_at = self._last_llm_at
 
-            chatpop_task = asyncio.create_task(_emit_chatpop())
-        try:
-            resp = await self.client.analyze(
-                self.system_prompt,
-                user_ctx,
-                jpeg_bytes=jpeg_bytes,
-                wav_bytes=wav_bytes,
+        reserved_names = [v["user"] for v in user_ctx.get("known_viewers", []) if v.get("user")]
+        chatpop_task: Optional[asyncio.Task[None]] = None
+        async with self._llm_semaphore:
+            self.cast.reserve_speakers(reserved_names)
+            self._inflight_count += 1
+            if self._inflight_count == 1:
+                await self.bus.publish("llm.inflight", {"active": True})
+            if (voice_volume in ("loud", "shouting") or desktop_audio == "spike") and self.chatpop_gate.try_acquire():
+                async def _emit_chatpop() -> None:
+                    await asyncio.sleep(max(0.01, float(self.chatpop_delay_sec)))
+                    msg = self.chatpop_gate.build_message(
+                        language=self.config.chat_language,
+                        include_streamers=self.config.include_streamers,
+                    )
+                    await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})
+
+                chatpop_task = asyncio.create_task(_emit_chatpop())
+            try:
+                resp = await self.client.analyze(
+                    self.system_prompt,
+                    user_ctx,
+                    jpeg_bytes=jpeg_bytes,
+                    wav_bytes=wav_bytes,
+                )
+            finally:
+                self.cast.release_speakers(reserved_names)
+                if chatpop_task is not None and not chatpop_task.done():
+                    chatpop_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await chatpop_task
+                self._inflight_count = max(0, self._inflight_count - 1)
+                if self._inflight_count == 0:
+                    await self.bus.publish("llm.inflight", {"active": False})
+
+        async with self._apply_lock:
+            await self.apply_llm_response(
+                resp,
+                retrieved_memories=user_ctx.get("long_term_memories", []),
+                frame_diff_skipped=skipped,
+                voice_volume=voice_volume,
+                desktop_audio=desktop_audio,
+                has_fresh_voice=has_voice,
+                fresh_speech=speech_text,
             )
-        finally:
-            if chatpop_task is not None and not chatpop_task.done():
-                chatpop_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await chatpop_task
-            await self.bus.publish("llm.inflight", {"active": False})
-        await self.apply_llm_response(
-            resp,
-            retrieved_memories=user_ctx.get("long_term_memories", []),
-            frame_diff_skipped=skipped,
-            voice_volume=voice_volume,
-            desktop_audio=desktop_audio,
-        )
         return 0.0
 
     def _should_run_demo(self) -> bool:
@@ -602,6 +653,11 @@ class StreamEngine:
             return False
         return not is_local_api_url(self.config.api_base_url)
 
+    def _spawn_live_tick_task(self, bypass_cooldown_for_voice: bool) -> None:
+        task = asyncio.create_task(self._run_live_tick(bypass_cooldown_for_voice=bypass_cooldown_for_voice))
+        self._inflight_tasks.add(task)
+        task.add_done_callback(self._inflight_tasks.discard)
+
     async def _main_loop(self) -> None:
         while self.state.is_live:
             try:
@@ -610,14 +666,48 @@ class StreamEngine:
                     await asyncio.sleep(4.5)
                     continue
 
-                sleep_sec = await self._run_live_tick()
-                if sleep_sec > 0:
-                    await asyncio.sleep(sleep_sec)
+                is_rate_limited_fn = getattr(self.client, "is_rate_limited", None)
+                rate_limited = callable(is_rate_limited_fn) and is_rate_limited_fn() is True
+                has_queued_voice = not self._speech_queue.empty()
+
+                # When an LLM call is already in flight and fresh voice arrives, fire a bounded 2nd overlapping request
+                if (
+                    self._inflight_tasks
+                    and has_queued_voice
+                    and not rate_limited
+                    and len(self._inflight_tasks) < 2
+                    and (time.monotonic() - self._last_voice_dispatch_at) >= self.min_voice_overlap_gap_sec
+                ):
+                    self._spawn_live_tick_task(bypass_cooldown_for_voice=True)
+                    await asyncio.sleep(0.15)
+                    continue
+
+                if not self._inflight_tasks:
+                    # Run first/idle tick via tracked task so an overlapping voice request can fire while it runs
+                    first_task = asyncio.create_task(self._run_live_tick(bypass_cooldown_for_voice=False))
+                    self._inflight_tasks.add(first_task)
+                    first_task.add_done_callback(self._inflight_tasks.discard)
+                    while not first_task.done() and self.state.is_live:
+                        if (
+                            not self._speech_queue.empty()
+                            and not rate_limited
+                            and len(self._inflight_tasks) < 2
+                            and (time.monotonic() - self._last_voice_dispatch_at) >= self.min_voice_overlap_gap_sec
+                        ):
+                            self._spawn_live_tick_task(bypass_cooldown_for_voice=True)
+                        await asyncio.sleep(0.15)
+                    sleep_sec = await first_task if first_task.done() else 0.0
+                    if sleep_sec > 0:
+                        await asyncio.sleep(sleep_sec)
+                else:
+                    await asyncio.sleep(0.15)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("StreamEngine loop error")
                 await asyncio.sleep(2.0)
+        if self._inflight_tasks:
+            await asyncio.gather(*list(self._inflight_tasks), return_exceptions=True)
 
     async def maybe_emit_quiet_ambient(self, force: bool = False) -> bool:
         """Keep chat softly alive during extended quiet periods without making LLM API calls."""
@@ -644,6 +734,8 @@ class StreamEngine:
         frame_diff_skipped: bool = False,
         voice_volume: str = "normal",
         desktop_audio: str = "normal",
+        has_fresh_voice: bool = False,
+        fresh_speech: str = "",
     ) -> None:
         if resp.skip:
             self.state.consecutive_skips += 1
@@ -677,14 +769,18 @@ class StreamEngine:
         cur_proc = (
             str((self.state.active_window or {}).get("process", "")).strip().casefold()
         )
+        memory_dirty = False
         if resp.stream_context_update.should_update:
             upd = resp.stream_context_update
+            voice_explicit_switch = bool(has_fresh_voice and fresh_speech and _VOICE_SWITCH_RE.search(fresh_speech))
             if upd.category:
                 new_category = upd.category.strip().casefold()
                 # Sticky primary activity guard: do not downgrade a game/non-browser activity back
-                # to "Just Chatting" while the same non-browser process remains focused.
+                # to "Just Chatting" while the same non-browser process remains focused,
+                # UNLESS the streamer explicitly asked by voice to switch.
                 keep_sticky = (
-                    new_category == "just chatting"
+                    not voice_explicit_switch
+                    and new_category == "just chatting"
                     and prev_category not in ("", "just chatting")
                     and bool(self._primary_activity_process)
                     and self._primary_activity_process not in _BROWSER_PROCESSES
@@ -696,6 +792,14 @@ class StreamEngine:
                         self._primary_activity_process = ""
                     elif cur_proc:
                         self._primary_activity_process = cur_proc
+                    if new_category not in ("", "just chatting") and new_category != prev_category:
+                        topic_note = f" ({upd.topic.strip()})" if upd.topic and upd.topic.strip() else ""
+                        self.memory.add_memory(
+                            summary=f"Streamed {upd.category.strip()}{topic_note}",
+                            tags=["activity", upd.category.strip().casefold()],
+                            importance=3,
+                        )
+                        memory_dirty = True
             if upd.topic:
                 self.state.stream_context.topic = upd.topic
             self.state.stream_context.vibe = upd.vibe
@@ -729,18 +833,23 @@ class StreamEngine:
                     importance=iu.importance,
                     embedding=emb,
                 )
+                memory_dirty = True
 
         if resp.memorable_moment.should_save and resp.memorable_moment.summary.strip():
             mm = resp.memorable_moment
             emb = await self.client.embed(mm.summary) if self.config.embedding_model else None
             self.memory.add_memory(summary=mm.summary, tags=mm.tags, importance=mm.importance, embedding=emb)
+            logger.info("[MEMORY] saved=%r", _clip_log(mm.summary, 80))
+            memory_dirty = True
 
+        emote_mgr = get_emote_manager()
         queued_msgs: list[dict[str, Any]] = []
         for m in resp.messages:
             clean_user = self.cast.resolve_username(m.user)
-            if not clean_user or self.state.is_duplicate_message(clean_user, m.text):
+            norm_text = emote_mgr.normalize_emote_casing(m.text)
+            if not clean_user or self.state.is_duplicate_message(clean_user, norm_text):
                 continue
-            if self.config.family_friendly and (contains_unsafe_content(m.text) or contains_unsafe_content(clean_user)):
+            if self.config.family_friendly and (contains_unsafe_content(norm_text) or contains_unsafe_content(clean_user)):
                 continue
             profile = self.cast.upsert_from_message(
                 clean_user,
@@ -750,13 +859,13 @@ class StreamEngine:
                 voice_style=None,
             )
             if m.opens_thread:
-                self.state.add_pending_thread(clean_user, m.text)
+                self.state.add_pending_thread(clean_user, norm_text)
             msg_dict = {
                 "user": profile.username,
                 "tier": profile.tier.value,
                 "badges": profile.badges,
                 "color": profile.color,
-                "text": m.text,
+                "text": norm_text,
                 "is_echo": False,
             }
             if profile.name_paint:
@@ -785,8 +894,11 @@ class StreamEngine:
 
         if queued_msgs:
             self.cast.record_turn_speakers(qm["user"] for qm in queued_msgs)
+            poll_feat = self.registry.get("poll") if (self.state.active_poll is not None and not self.state.active_poll.ended) else None
             for qm in queued_msgs:
                 logger.info("[CHAT] [%s] %s: %s", qm["tier"], qm["user"], qm["text"])
+                if poll_feat is not None and hasattr(poll_feat, "record_signal"):
+                    poll_feat.record_signal(self.state, qm["text"], weight=1.2, cast_direct_vote=True)
             await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})
 
         events_to_dispatch = resp.events
@@ -803,10 +915,28 @@ class StreamEngine:
         )
 
         dispatched = await self.registry.dispatch(events_to_dispatch, self.state, self.bus)
+        for ev in events_to_dispatch:
+            if not isinstance(ev, dict):
+                continue
+            et = str(ev.get("type", "")).strip().lower()
+            if et == "donation" and float(ev.get("amount", 0) or 0) >= 25.0:
+                self.memory.add_memory(
+                    summary=f"{ev.get('user', 'Viewer')} donated ${float(ev.get('amount', 0)):.0f}",
+                    tags=["donation", "milestone"],
+                    importance=4,
+                )
+                memory_dirty = True
+            elif et == "challenge" and str(ev.get("action", "")).lower() == "complete":
+                self.memory.add_memory(
+                    summary=f"Completed challenge: {ev.get('title', 'Chat Challenge')}",
+                    tags=["challenge", "win"],
+                    importance=4,
+                )
+                memory_dirty = True
         # Flush any promotions triggered during feature dispatch (e.g. donations)
         self._flush_cast_promotions()
         await asyncio.to_thread(self.cast.save)
-        if resp.memorable_moment.should_save or any(u.also_save_global_memory for u in resp.interaction_updates):
+        if memory_dirty:
             await asyncio.to_thread(self.memory.save)
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
         if self.progression is not None:

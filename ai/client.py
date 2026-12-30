@@ -131,6 +131,7 @@ class LLMClient:
             timeout=self.timeout_sec,
         )
         self._last_call_at: float = 0.0
+        self._rate_limit_until: float = 0.0
         self.last_raw_json: str = ""
         self.latencies_ms: list[float] = []
         self.last_error: str = ""
@@ -149,8 +150,12 @@ class LLMClient:
             "last_error": self.last_error,
         }
 
+    def is_rate_limited(self) -> bool:
+        return time.monotonic() < self._rate_limit_until
+
     def can_call(self) -> bool:
-        return (time.monotonic() - self._last_call_at) >= self.cooldown_sec
+        now = time.monotonic()
+        return now >= self._rate_limit_until and (now - self._last_call_at) >= self.cooldown_sec
 
     async def analyze(
         self,
@@ -207,9 +212,12 @@ class LLMClient:
                     is_429 = status == 429 or "429" in str(exc) or "rate limit" in str(exc).lower()
                     if is_429 and attempt < self.max_429_retries:
                         delay = self.retry_429_base_delay * (2 ** attempt)
+                        self._rate_limit_until = max(self._rate_limit_until, time.monotonic() + delay)
                         logger.warning("LLM 429 rate limit; retrying in %.2fs (attempt %d/%d).", delay, attempt + 1, self.max_429_retries)
                         await asyncio.sleep(delay)
                         continue
+                    if is_429:
+                        self._rate_limit_until = max(self._rate_limit_until, time.monotonic() + self.retry_429_base_delay * 2.0)
                     raise
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             self.last_latency_ms = elapsed_ms

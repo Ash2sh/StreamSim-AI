@@ -232,6 +232,7 @@ class CastManager:
         self.promoted_recent: list[str] = []
         self._pending_promotions: list[tuple[str, str, str]] = []
         self._recent_speakers: deque[set[str]] = deque(maxlen=3)
+        self._reserved_speakers: set[str] = set()
         self.load()
         if bus is not None:
             bus.subscribe("donation.accepted", self._on_donation_accepted)
@@ -254,9 +255,31 @@ class CastManager:
                 if sanitized not in cleaned:
                     cleaned[sanitized] = profile
             self.viewers = cleaned or _seed_regulars()
+            if self._backfill_name_paints():
+                self.save()
         except Exception as exc:
             logger.warning("Failed to load viewers from %s (%s); seeding defaults.", self.path, exc)
             self.viewers = _seed_regulars()
+
+    def _backfill_name_paints(self) -> bool:
+        """Assign restrained 7TV name paints to up to 2 top regulars/mods when loaded from legacy files."""
+        eligible = [v for v in self.viewers.values() if v.tier in (ViewerTier.REGULAR, ViewerTier.MOD)]
+        if not eligible:
+            return False
+        painted_count = sum(1 for v in eligible if v.name_paint)
+        target_count = min(2, len(eligible))
+        if painted_count >= target_count:
+            return False
+        candidates = sorted(
+            (v for v in eligible if not v.name_paint),
+            key=lambda v: (v.total_donated, v.loyalty, v.messages_seen),
+            reverse=True,
+        )
+        changed = False
+        for idx, v in enumerate(candidates[: target_count - painted_count]):
+            v.name_paint = NAME_PAINT_PRESETS[(painted_count + idx) % len(NAME_PAINT_PRESETS)]
+            changed = True
+        return changed
 
     def save(self) -> None:
         store = ViewersStore(schema_version=1, viewers=self.viewers)
@@ -442,6 +465,16 @@ class CastManager:
         self._evaluate_promotion(v)
         self.save()
 
+    def reserve_speakers(self, users: Iterable[str]) -> None:
+        for u in users:
+            clean = str(u).strip().casefold()
+            if clean:
+                self._reserved_speakers.add(clean)
+
+    def release_speakers(self, users: Iterable[str]) -> None:
+        for u in users:
+            self._reserved_speakers.discard(str(u).strip().casefold())
+
     def record_turn_speakers(self, users: Iterable[str]) -> None:
         names = {str(u).strip().casefold() for u in users if str(u).strip()}
         if names:
@@ -453,6 +486,7 @@ class CastManager:
         familiar_count: int = 2,
         mentioned_users: Optional[Iterable[str]] = None,
         recent_speakers: Optional[Iterable[str]] = None,
+        exclude_reserved: bool = True,
     ) -> list[dict[str, Any]]:
         mention_set = {str(u).strip().lstrip("@").casefold() for u in (mentioned_users or ()) if str(u).strip()}
         recent_set: set[str] = set()
@@ -461,6 +495,7 @@ class CastManager:
         else:
             for turn_set in self._recent_speakers:
                 recent_set.update(turn_set)
+        reserved_set = self._reserved_speakers if exclude_reserved else set()
 
         regulars = [
             v for v in self.viewers.values() if v.tier in (ViewerTier.REGULAR, ViewerTier.MOD)
@@ -471,8 +506,22 @@ class CastManager:
             if not pool or k <= 0:
                 return []
             mentioned = [v for v in pool if v.username.casefold() in mention_set]
-            cooled = [v for v in pool if v.username.casefold() not in mention_set and v.username.casefold() not in recent_set]
-            warm = [v for v in pool if v.username.casefold() not in mention_set and v.username.casefold() in recent_set]
+            cooled = [
+                v for v in pool
+                if v.username.casefold() not in mention_set
+                and v.username.casefold() not in recent_set
+                and v.username.casefold() not in reserved_set
+            ]
+            warm = [
+                v for v in pool
+                if v.username.casefold() not in mention_set
+                and v.username.casefold() in recent_set
+                and v.username.casefold() not in reserved_set
+            ]
+            reserved = [
+                v for v in pool
+                if v.username.casefold() not in mention_set and v.username.casefold() in reserved_set
+            ]
             chosen: list[ViewerProfile] = []
             if mentioned:
                 random.shuffle(mentioned)
@@ -481,6 +530,8 @@ class CastManager:
                 chosen.extend(random.sample(cooled, k=min(k - len(chosen), len(cooled))))
             if len(chosen) < k and warm:
                 chosen.extend(random.sample(warm, k=min(k - len(chosen), len(warm))))
+            if len(chosen) < k and reserved:
+                chosen.extend(random.sample(reserved, k=min(k - len(chosen), len(reserved))))
             return chosen
 
         picked_regs = _pick_balanced(regulars, regular_count)

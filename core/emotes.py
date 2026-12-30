@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -181,6 +182,33 @@ class EmoteManager:
 
     def get_zero_width_emotes(self) -> list[str]:
         return sorted(ZERO_WIDTH_EMOTES)
+
+    def normalize_emote_casing(self, text: str) -> str:
+        """Normalize mixed-case emote typos (len >= 4, >= 1 uppercase) to canonical manifest casing."""
+        raw = str(text or "")
+        if not raw:
+            return raw
+        all_emotes = self.get_all_emotes()
+        lower_map = {k.casefold(): k for k in all_emotes if len(k) >= 4}
+        if not lower_map:
+            return raw
+
+        parts = re.split(r"(\s+)", raw)
+        for i, part in enumerate(parts):
+            if not part or part.isspace() or part in all_emotes:
+                continue
+            m = re.match(r"^([^\w]*)(.+?)([^\w]*)$", part)
+            if not m:
+                continue
+            prefix, core, suffix = m.groups()
+            if core in all_emotes:
+                continue
+            # Require at least 1 uppercase letter so plain lowercase English words (e.g. 'holy', 'clueless') stay untouched
+            if len(core) >= 4 and core != core.lower():
+                canonical = lower_map.get(core.casefold())
+                if canonical:
+                    parts[i] = f"{prefix}{canonical}{suffix}"
+        return "".join(parts)
 
     def select_for_prompt(
         self,
