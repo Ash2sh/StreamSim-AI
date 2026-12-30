@@ -515,6 +515,15 @@
     let metricsTimer = null;
     let promptDefaults = {};
 
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     function switchTab(name, btn) {
       document.querySelectorAll(".tab-pane").forEach(el => el.classList.add("hidden"));
       document.getElementById(`tab-${name}`).classList.remove("hidden");
@@ -642,11 +651,11 @@
       updateRangeLabels();
 
       const monSel = document.getElementById("monitor_index");
-      monSel.innerHTML = (devs.monitors || []).map(m => `<option value="${m.index}">${m.name}</option>`).join("");
+      monSel.innerHTML = (devs.monitors || []).map(m => `<option value="${escapeHtml(m.index)}">${escapeHtml(m.name)}</option>`).join("");
       monSel.value = String(cfg.monitor_index);
 
       const micSel = document.getElementById("mic_device");
-      micSel.innerHTML = `<option value="">Default Microphone</option>` + (devs.microphones || []).map(m => `<option value="${m.index}">${m.name}</option>`).join("");
+      micSel.innerHTML = `<option value="">Default Microphone</option>` + (devs.microphones || []).map(m => `<option value="${escapeHtml(m.index)}">${escapeHtml(m.name)}</option>`).join("");
       if (cfg.mic_device !== null && cfg.mic_device !== undefined) micSel.value = String(cfg.mic_device);
 
       applyDebugVisibility(Boolean(cfg.debug_mode));
@@ -672,20 +681,20 @@
       const unlocked = new Set(p.unlocked_achievements || []);
       document.getElementById("achievements-grid").innerHTML = (p.achievements_catalog || []).map(a => `
         <div class="ach-card ${unlocked.has(a.id) ? "unlocked" : ""}">
-          <div style="font-weight:700;">${unlocked.has(a.id) ? "🏆 " : "🔒 "}${a.title}</div>
-          <div style="font-size:12px;color:var(--muted);margin-top:3px;">${a.desc}</div>
+          <div style="font-weight:700;">${unlocked.has(a.id) ? "🏆 " : "🔒 "}${escapeHtml(a.title)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:3px;">${escapeHtml(a.desc)}</div>
         </div>
       `).join("");
 
       document.getElementById("goals-list").innerHTML = (p.session_goals || []).map(g => `
         <div class="goal-row">
-          <div>${g.done ? "✅" : "🎯"} ${g.title} <small style="color:var(--green)">(+${g.xp} XP)</small></div>
-          <div style="font-weight:700;">${g.current}/${g.target}</div>
+          <div>${g.done ? "✅" : "🎯"} ${escapeHtml(g.title)} <small style="color:var(--green)">(+${escapeHtml(g.xp)} XP)</small></div>
+          <div style="font-weight:700;">${escapeHtml(g.current)}/${escapeHtml(g.target)}</div>
         </div>
       `).join("");
 
       document.getElementById("activity-feed").innerHTML = (p.activity_feed || []).map(it => `
-        <div class="feed-row"><span>${it.text}</span><small style="color:var(--muted)">${it.kind}</small></div>
+        <div class="feed-row"><span>${escapeHtml(it.text)}</span><small style="color:var(--muted)">${escapeHtml(it.kind)}</small></div>
       `).join("") || `<div style="color:var(--muted);font-size:12.5px;">Go live to start earning XP!</div>`;
     }
 
@@ -694,12 +703,12 @@
       const card = document.getElementById("recap-card");
       card.classList.remove("hidden");
       document.getElementById("recap-grid").innerHTML = `
-        <div class="kpi"><div class="k-lbl">XP Gained</div><div class="k-val">+${r.xp_gained}</div></div>
-        <div class="kpi"><div class="k-lbl">Peak Viewers</div><div class="k-val">${r.peak_viewers}</div></div>
-        <div class="kpi"><div class="k-lbl">Donations</div><div class="k-val">$${Number(r.donations_total).toFixed(2)}</div></div>
-        <div class="kpi"><div class="k-lbl">Top Donor</div><div class="k-val" style="font-size:14px;">${r.top_donor || "—"}</div></div>
-        <div class="kpi"><div class="k-lbl">Challenges</div><div class="k-val">${r.challenges_won}W / ${r.challenges_failed}L</div></div>
-        <div class="kpi"><div class="k-lbl">New Regulars</div><div class="k-val">${r.new_regulars}</div></div>
+        <div class="kpi"><div class="k-lbl">XP Gained</div><div class="k-val">+${escapeHtml(r.xp_gained)}</div></div>
+        <div class="kpi"><div class="k-lbl">Peak Viewers</div><div class="k-val">${escapeHtml(r.peak_viewers)}</div></div>
+        <div class="kpi"><div class="k-lbl">Donations</div><div class="k-val">$${Number(r.donations_total || 0).toFixed(2)}</div></div>
+        <div class="kpi"><div class="k-lbl">Top Donor</div><div class="k-val" style="font-size:14px;">${r.top_donor ? escapeHtml(r.top_donor) : "—"}</div></div>
+        <div class="kpi"><div class="k-lbl">Challenges</div><div class="k-val">${escapeHtml(r.challenges_won)}W / ${escapeHtml(r.challenges_failed)}L</div></div>
+        <div class="kpi"><div class="k-lbl">New Regulars</div><div class="k-val">${escapeHtml(r.new_regulars)}</div></div>
       `;
     }
 
@@ -762,7 +771,7 @@
       } else {
         logBox.innerHTML = sttLog.map(item => `
           <div class="mem-row" style="font-size:12px;">
-            <div><b>[${item.timestamp}]</b> <code>${item.mode}</code> · ${item.duration_sec}s · ${item.latency_ms}ms — ${item.text || "<em style='color:var(--muted)'>empty</em>"} ${item.error ? `<span style="color:#ff6b6b">(${item.error})</span>` : ""}</div>
+            <div><b>[${escapeHtml(item.timestamp)}]</b> <code>${escapeHtml(item.mode)}</code> · ${escapeHtml(item.duration_sec)}s · ${escapeHtml(item.latency_ms)}ms — ${item.text ? escapeHtml(item.text) : "<em style='color:var(--muted)'>empty</em>"} ${item.error ? `<span style="color:#ff6b6b">(${escapeHtml(item.error)})</span>` : ""}</div>
           </div>
         `).join("");
       }
@@ -777,8 +786,8 @@
       if (!data.entries.length) { box.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No long-term memories saved yet.</div>`; return; }
       box.innerHTML = data.entries.map(e => `
         <div class="mem-row">
-          <div><b>[Imp ${e.importance}]</b> ${e.summary} <span style="color:var(--muted)">(${(e.tags || []).join(", ")})</span></div>
-          <button class="danger" style="padding:4px 8px;font-size:11px;" onclick="deleteMemory(${e.index})">Delete</button>
+          <div><b>[Imp ${escapeHtml(e.importance)}]</b> ${escapeHtml(e.summary)} <span style="color:var(--muted)">(${escapeHtml((e.tags || []).join(", "))})</span></div>
+          <button class="danger" style="padding:4px 8px;font-size:11px;" onclick="deleteMemory(${Number(e.index)})">Delete</button>
         </div>
       `).join("");
     }

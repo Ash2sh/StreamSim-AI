@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import random
 import time
 from pathlib import Path
@@ -11,7 +10,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from ai.schemas import Archetype, ViewerTier
-from config import user_data_path
+from config import atomic_write_text, user_data_path
 from core.event_bus import EventBus
 
 logger = logging.getLogger(__name__)
@@ -19,7 +18,7 @@ logger = logging.getLogger(__name__)
 MAX_NEWCOMERS = 250
 MAX_PERSONAL_NOTES = 5
 NEWCOMER_ALLOWED_BADGES = frozenset({"prime"})
-_NEWCOMER_COLORS = (
+CHAT_PALETTE_COLORS = (
     "#9147FF",
     "#1E90FF",
     "#00FF7F",
@@ -29,6 +28,7 @@ _NEWCOMER_COLORS = (
     "#5EEAD4",
     "#FF7F50",
 )
+_NEWCOMER_COLORS = CHAT_PALETTE_COLORS
 
 
 def _pick_newcomer_color(username: str) -> str:
@@ -162,11 +162,8 @@ class CastManager:
             self.viewers = _seed_regulars()
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         store = ViewersStore(schema_version=1, viewers=self.viewers)
-        tmp_path = self.path.with_suffix(".json.tmp")
-        tmp_path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp_path, self.path)
+        atomic_write_text(self.path, store.model_dump_json(indent=2))
 
     def _find_key(self, username: str) -> Optional[str]:
         if username in self.viewers:

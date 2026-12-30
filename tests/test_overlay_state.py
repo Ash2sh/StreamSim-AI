@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from config import AppConfig, OverlayGeometry, load_config
+import numpy as np
+
+from capture.screen import ScreenCapturer
+from config import AppConfig, load_config
 from overlay.window import (
     WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE,
@@ -164,3 +168,155 @@ def test_overlay_controller_applies_and_reapplies_capture_exclusion(tmp_data_dir
     ctrl.set_exclude_from_capture(False)
     win32.set_exclude_from_capture.assert_called_with(888, False)
     assert ctrl.capture_excluded_active is False
+
+
+def test_screen_capturer_buffer_reuse_reset_and_resolution_change() -> None:
+    f_hd = np.full((108, 192, 4), 20, dtype=np.uint8)
+    f_hd[:, :, 3] = 255
+    f_hd_same = f_hd.copy()
+    f_hd_red = f_hd.copy()
+    f_hd_red[:, :, 2] = 220  # Pure Red channel change
+    f_small = np.full((30, 50, 4), 20, dtype=np.uint8)
+    f_small[:, :, 3] = 255
+
+    frames = [f_hd, f_hd_same, f_hd_same, f_hd_red, f_small, f_small]
+    idx = {"i": 0}
+    sct = MagicMock()
+    sct.monitors = [
+        {"left": 0, "top": 0, "width": 192, "height": 108},
+        {"left": 0, "top": 0, "width": 192, "height": 108},
+    ]
+
+    def grab(_mon):
+        arr = frames[min(idx["i"], len(frames) - 1)]
+        idx["i"] += 1
+        h, w, _ = arr.shape
+        return SimpleNamespace(size=(w, h), bgra=arr.tobytes())
+
+    sct.grab.side_effect = grab
+
+    cap = ScreenCapturer(mss_factory=lambda: sct, diff_threshold=0.02)
+    b1, skip1 = cap.capture_if_changed(monitor_index=1)
+    assert skip1 is False and b1 is not None
+
+    # Consecutive static frame reuses scratch buffers and skips JPEG encoding
+    b2, skip2 = cap.capture_if_changed(monitor_index=1)
+    assert skip2 is True and b2 is None
+    buf_id = id(cap._diff_buf)
+
+    b3, skip3 = cap.capture_if_changed(monitor_index=1)
+    assert skip3 is True and b3 is None
+    assert id(cap._diff_buf) == buf_id
+
+    # Red-channel delta triggers capture cleanly
+    b4, skip4 = cap.capture_if_changed(monitor_index=1)
+    assert skip4 is False and b4 is not None
+
+    # Resolution/monitor shape change adapts scratch buffers cleanly
+    b5, skip5 = cap.capture_if_changed(monitor_index=1)
+    assert skip5 is False and b5 is not None
+    b6, skip6 = cap.capture_if_changed(monitor_index=1)
+    assert skip6 is True and b6 is None
+
+    # reset_diff_cache forces next capture without error
+    cap.reset_diff_cache()
+    b7, skip7 = cap.capture_if_changed(monitor_index=1)
+    assert skip7 is False and b7 is not None
+    cap.close()
+
+
+def test_screen_capturer_fast_diff_fallback_reset_and_safe_close() -> None:
+    f1 = np.full((108, 192, 4), 15, dtype=np.uint8)
+    f1[:, :, 3] = 255
+    sct = MagicMock()
+    sct.monitors = [
+        {"left": 0, "top": 0, "width": 192, "height": 108},
+        {"left": 0, "top": 0, "width": 192, "height": 108},
+    ]
+    sct.grab.return_value = SimpleNamespace(size=(192, 108), bgra=f1.tobytes())
+
+    cap = ScreenCapturer(mss_factory=lambda: sct, diff_threshold=0.02)
+    b1, skip1 = cap.capture_if_changed(monitor_index=1)
+    assert skip1 is False and b1 is not None
+    assert cap._fast_diff is None
+    assert cap._fast_diff_disabled is True
+    assert sct.grab.call_count == 1
+
+    cap._prev_fast_thumb = np.zeros((36, 64, 3), dtype=np.uint8)
+    cap._prev_fast_mon = 1
+    cap.reset_diff_cache()
+    assert cap._prev_fast_thumb is None
+    assert cap._prev_fast_mon is None
+
+    broken_fast = MagicMock()
+    broken_fast.close.side_effect = RuntimeError("gdi error")
+    cap._fast_diff = broken_fast
+    cap.close()
+    broken_fast.close.assert_called_once()
+    assert cap._fast_diff is None
+
+
+def test_screen_capturer_fast_diff_skips_grab_and_preserves_color_zonal_mask() -> None:
+    full_bg = np.full((108, 192, 4), 20, dtype=np.uint8)
+    full_bg[:, :, 3] = 255
+    sct = MagicMock()
+    sct.monitors = [
+        {"left": 0, "top": 0, "width": 192, "height": 108},
+        {"left": 0, "top": 0, "width": 192, "height": 108},
+        {"left": 192, "top": 0, "width": 192, "height": 108},
+    ]
+    sct.grab.return_value = SimpleNamespace(size=(192, 108), bgra=full_bg.tobytes())
+
+    fast_base = np.full((36, 64, 3), 20, dtype=np.uint8)
+    fast_masked = fast_base.copy()
+    fast_masked[:, 40:, :] = 240  # x >= 120 in 192px wide monitor -> masked out
+    fast_corner_red = fast_masked.copy()
+    fast_corner_red[:9, :16, 2] = 180  # pure Red channel change in top-left tile
+
+    fast_seq = [fast_base, fast_base, fast_masked, fast_corner_red, fast_base]
+    fast_idx = {"i": 0}
+
+    class FakeFastDiff:
+        def grab_thumb(self, _mon):
+            arr = fast_seq[min(fast_idx["i"], len(fast_seq) - 1)]
+            fast_idx["i"] += 1
+            return arr
+
+        def close(self) -> None:
+            pass
+
+    cap = ScreenCapturer(
+        mss_factory=lambda: sct,
+        diff_threshold=0.02,
+        overlay_mask_provider=lambda w, h: [(120, 0, w, h)],
+    )
+    cap._fast_diff = FakeFastDiff()
+
+    # 1. Initial capture runs sct.grab and primes fast-diff cache
+    b1, skip1 = cap.capture_if_changed(monitor_index=1)
+    assert skip1 is False and b1 is not None
+    assert sct.grab.call_count == 1
+    assert cap._prev_fast_mon == 1
+    assert cap._prev_fast_thumb is not None
+
+    # 2. Static frame skips via fast-diff WITHOUT calling sct.grab()
+    b2, skip2 = cap.capture_if_changed(monitor_index=1, force=False)
+    assert skip2 is True and b2 is None
+    assert sct.grab.call_count == 1
+
+    # 3. Masked-only change also skips WITHOUT calling sct.grab()
+    b3, skip3 = cap.capture_if_changed(monitor_index=1, force=False)
+    assert skip3 is True and b3 is None
+    assert sct.grab.call_count == 1
+
+    # 4. Corner red-channel change falls through to sct.grab()
+    b4, skip4 = cap.capture_if_changed(monitor_index=1, force=False)
+    assert skip4 is False and b4 is not None
+    assert sct.grab.call_count == 2
+
+    # 5. Monitor change invalidates monitor match and captures new monitor
+    b5, skip5 = cap.capture_if_changed(monitor_index=2, force=False)
+    assert skip5 is False and b5 is not None
+    assert sct.grab.call_count == 3
+    assert cap._prev_fast_mon == 2
+    cap.close()

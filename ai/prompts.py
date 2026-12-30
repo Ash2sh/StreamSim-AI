@@ -35,6 +35,10 @@ DEFAULT_CORE_REALISM = (
     "characters, or actions on the current frame—unless fresh 'streamer_just_spoke' or a clear scene/app change takes priority. "
     "Optionally include 'next_focus' in your JSON output as a brief note telling yourself what specific visual elements, text, UI, or actions "
     "to pay attention to on the next frame based on the current scene/game/conversation.\n"
+    "- VISUAL REACTION PRIORITY: Whenever concrete visual details are visible in 'scene_summary', 2-4 chat messages MUST "
+    "directly react to specific visible details (text, dialog lines, choices, character actions, errors, HUD values) and MUST NOT "
+    "emit generic filler (e.g., \"vibing\", \"good energy\", \"what are we doing today?\"). When 'visual_focus' is active and inspected, "
+    "steer chatters to react specifically to that focused detail rather than repeating stale topics from 'recent_messages'.\n"
     "- SPEECH PRIORITY: Whenever 'streamer_just_spoke' (or an attached voice clip) is present, 2-4 chatters MUST "
     "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler.\n"
     "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
@@ -58,13 +62,15 @@ DEFAULT_CONVERSATION_RULES = (
     "a returning regular). Do not force @mentions on every line."
 )
 
+MAX_PROMPT_RECENT_SCENES = 3
+MAX_PROMPT_RECENT_MESSAGES = 8
+
 DEFAULT_MEMORY_RULES = (
     "- STRICT MEMORY ACCESS POLICY:\n"
-    "  * 'newcomer': Reacts ONLY to live screen/speech/chat. NEVER reference 'personal_notes' or 'long_term_memories'.\n"
-    "  * 'familiar': Listed in 'memory_access_policy.personal_notes_allowed_users'. May reference their own 'personal_notes', "
-    "but NEVER 'long_term_memories'.\n"
-    "  * 'regular' / 'mod': Listed in 'memory_access_policy.long_term_memories_allowed_users'. Only these viewers may "
-    "reference 'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally.\n"
+    "  * 'newcomer' (and 'suggested_newcomer_handles'): Reacts ONLY to live screen/speech/chat. NEVER reference 'personal_notes' or 'long_term_memories'.\n"
+    "  * 'familiar' (in 'known_viewers' with tier: 'familiar'): May reference their own 'personal_notes', NEVER 'long_term_memories'.\n"
+    "  * 'regular' / 'mod' (in 'known_viewers' with tier: 'regular' or 'mod'): May reference both their own 'personal_notes' and "
+    "'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally.\n"
     "- MEMORY DEDUPLICATION: Do NOT set 'memorable_moment.should_save = true' for an event already captured in 'long_term_memories'."
 )
 
@@ -175,17 +181,18 @@ def build_user_context(
 
     scenes = [
         {"ago_sec": max(0, int(now - ts)), "summary": text}
-        for ts, text in state.recent_scenes
+        for ts, text in list(state.recent_scenes)[-MAX_PROMPT_RECENT_SCENES:]
     ]
     speeches = [
         {"ago_sec": max(0, int(now - ts)), "text": text}
         for ts, text in state.recent_speeches
     ]
-    messages = [
-        {"user": str(m.get("user", "")), "text": str(m.get("text", ""))}
+    raw_messages = [
+        m
         for m in state.recent_messages
         if m.get("user") and m.get("text")
-    ]
+    ][-MAX_PROMPT_RECENT_MESSAGES:]
+    messages = [f"{m['user']}: {m['text']}" for m in raw_messages]
     pending = [
         {"user": t.user, "text": t.text, "ago_sec": max(0, int(now - t.created_at))}
         for t in state.pending_threads
@@ -199,8 +206,6 @@ def build_user_context(
         exclude=known_names,
     )
 
-    ltm_allowed = [v["user"] for v in raw_known if v.get("can_use_long_term_memories")]
-    notes_allowed = [v["user"] for v in raw_known]
     known_viewers: list[dict[str, Any]] = []
     for v in raw_known:
         entry: dict[str, Any] = {
@@ -219,38 +224,34 @@ def build_user_context(
     )
     raw_memories = memory.retrieve(effective_query, top_k=3, query_embedding=query_embedding)
     memories = [
-        {"summary": m["summary"], **({"tags": m["tags"]} if m.get("tags") else {})}
+        {"summary": m["summary"]}
         for m in raw_memories
+        if m.get("summary")
     ]
 
     ctx: dict[str, Any] = {
         "stream_context": state.stream_context.model_dump(),
         "live_state": {"viewers": state.viewers, "hype": state.hype},
-        "recent_scenes": scenes,
-        "recent_speeches": speeches,
-        "recent_messages": messages,
-        "pending_threads": pending,
-        "known_viewers": known_viewers,
-        "suggested_newcomer_handles": suggested_newcomers,
-        "memory_access_policy": {
-            "long_term_memories_allowed_users": ltm_allowed,
-            "personal_notes_allowed_users": notes_allowed,
-            "newcomers_forbidden_from_memories": True,
-        },
-        "long_term_memories": memories,
         "feature_states": registry.collect_context_states(state),
     }
+    if scenes:
+        ctx["recent_scenes"] = scenes
+    if speeches:
+        ctx["recent_speeches"] = speeches
+    if messages:
+        ctx["recent_messages"] = messages
+    if pending:
+        ctx["pending_threads"] = pending
+    if known_viewers:
+        ctx["known_viewers"] = known_viewers
+    if suggested_newcomers:
+        ctx["suggested_newcomer_handles"] = suggested_newcomers
+    if memories:
+        ctx["long_term_memories"] = memories
     if state.visual_focus.strip():
         ctx["visual_focus"] = state.visual_focus.strip()
     if has_fresh_voice or fresh_speech.strip():
         ctx["streamer_just_spoke"] = fresh_speech.strip() or "[voice clip attached]"
-        ctx["reply_priority"] = (
-            "Directly and specifically react to or answer streamer_just_spoke—do not give generic filler."
-        )
     if screen_unchanged:
         ctx["screen_unchanged"] = True
-        ctx["screen_note"] = (
-            "Screen unchanged since recent_scenes (no new screenshot attached). "
-            "Keep using stream_context and recent_scenes without hallucinating new visual events; react to the streamer's speech."
-        )
     return ctx

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -11,8 +10,16 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from ai.client import LLMClient, is_local_api_url, parse_llm_response
-from ai.prompts import build_system_prompt, build_user_context, get_default_prompts
+from ai.client import LLMClient, parse_llm_response
+from ai.prompts import (
+    DEFAULT_CORE_REALISM,
+    DEFAULT_MEMORY_RULES,
+    MAX_PROMPT_RECENT_MESSAGES,
+    MAX_PROMPT_RECENT_SCENES,
+    build_system_prompt,
+    build_user_context,
+    get_default_prompts,
+)
 from ai.schemas import Archetype, LLMResponse
 from config import AppConfig, PromptOverrides, WidgetLayout
 from ai.stt import (
@@ -466,7 +473,7 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
     mem.add_memory("Clipped a funny fail", tags=["fail"], importance=4)
 
     ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
-    assert ctx["recent_messages"] == [{"user": "dante_btw", "text": "nice play"}]
+    assert ctx["recent_messages"] == ["dante_btw: nice play"]
     for kv in ctx["known_viewers"]:
         assert {"user", "tier", "archetype", "presence"}.issubset(kv.keys())
         for dropped in ("color", "badges", "voice_style", "messages_seen", "streamer_replies", "total_donated", "last_seen_ago_sec", "can_use_long_term_memories"):
@@ -476,9 +483,9 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
         elif kv["user"] == "dante_btw":
             assert "personal_notes" in kv
 
-    assert "long_term_memories_allowed_users" in ctx["memory_access_policy"]
-    assert "personal_notes_allowed_users" in ctx["memory_access_policy"]
-    assert ctx["memory_access_policy"]["newcomers_forbidden_from_memories"] is True
+    assert "memory_access_policy" not in ctx
+    assert ctx["long_term_memories"] == [{"summary": "Clipped a funny fail"}]
+    assert "tags" not in ctx["long_term_memories"][0]
 
     # Verify LLMClient sends compact JSON without spaces after commas/colons
     mock_sdk = MagicMock()
@@ -720,9 +727,11 @@ def test_prompts_chatter_conversations_memory_scoping_and_language(tmp_data_dir:
     ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg, include_streamers=False)
     assert "suggested_newcomer_handles" in ctx
     assert len(ctx["suggested_newcomer_handles"]) >= 3
-    policy = ctx["memory_access_policy"]
-    assert "only_familiar" in policy["personal_notes_allowed_users"]
-    assert "only_familiar" not in policy["long_term_memories_allowed_users"]
+    assert "memory_access_policy" not in ctx
+    by_user = {kv["user"]: kv for kv in ctx["known_viewers"]}
+    assert by_user["only_familiar"]["tier"] == "familiar"
+    assert "known_viewers" in DEFAULT_MEMORY_RULES
+    assert "memory_access_policy" not in DEFAULT_MEMORY_RULES
 
 
 def test_prompts_streamer_profile_and_editable_overrides() -> None:
@@ -867,10 +876,9 @@ def test_prompts_screen_unchanged_indicator(tmp_data_dir: Path) -> None:
         screen_unchanged=True,
     )
     assert ctx_unchanged.get("streamer_just_spoke") == "what boss is next?"
-    assert "reply_priority" in ctx_unchanged
+    assert "reply_priority" not in ctx_unchanged
     assert ctx_unchanged.get("screen_unchanged") is True
-    assert "recent_scenes" in ctx_unchanged.get("screen_note", "")
-    assert "stream_context" in ctx_unchanged.get("screen_note", "")
+    assert "screen_note" not in ctx_unchanged
 
     ctx_changed = build_user_context(
         state=state,
@@ -963,3 +971,88 @@ def test_dynamic_visual_focus_prompt_and_user_context(tmp_data_dir: Path) -> Non
     assert ctx_focused["visual_focus"] == "Track boss phase 2 attacks and stamina bar"
     # System prompt remains 100% static regardless of state.visual_focus
     assert "Track boss phase 2 attacks" not in build_system_prompt(reg, emotes=["KEKW"])
+
+
+def test_prompt_visual_reaction_priority_rule() -> None:
+    reg = FeatureRegistry()
+    assert "VISUAL REACTION PRIORITY" in DEFAULT_CORE_REALISM
+    sys_p1 = build_system_prompt(reg, emotes=["KEKW"])
+    sys_p2 = build_system_prompt(reg, emotes=["KEKW"])
+    assert sys_p1 == sys_p2
+    assert "VISUAL REACTION PRIORITY" in sys_p1
+    assert "2-4" in sys_p1 or "2–4" in sys_p1
+    assert "vibing" in sys_p1.lower()
+    assert "good energy" in sys_p1.lower()
+    assert "what are we doing today?" in sys_p1.lower()
+    assert "visual_focus" in sys_p1
+    assert "recent_messages" in sys_p1
+    assert "SINGLE compact line" in sys_p1
+
+
+def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
+    assert MAX_PROMPT_RECENT_SCENES == 3
+    assert MAX_PROMPT_RECENT_MESSAGES == 8
+
+    reg = FeatureRegistry()
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+
+    # 1. Empty lists are omitted completely
+    empty_ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    for omitted_key in (
+        "recent_scenes",
+        "recent_speeches",
+        "recent_messages",
+        "pending_threads",
+        "long_term_memories",
+        "memory_access_policy",
+        "reply_priority",
+        "screen_note",
+    ):
+        assert omitted_key not in empty_ctx
+    assert "stream_context" in empty_ctx
+    assert "live_state" in empty_ctx
+    assert "feature_states" in empty_ctx
+
+    # 2. Populated lists: recent_scenes capped to last 3, recent_messages capped to last 8 as "user: text"
+    for i in range(5):
+        state.add_scene(f"Scene {i}")
+    for i in range(12):
+        state.add_message({"user": f"user_{i}", "text": f"msg {i}"})
+    state.add_speech("check this out")
+    state.add_pending_thread("dante_btw", "what build?")
+    mem.add_memory("Beat Malenia hitless", tags=["boss", "win"], importance=5)
+
+    pop_ctx = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        query="Malenia",
+        fresh_speech="check this out",
+        has_fresh_voice=True,
+        screen_unchanged=True,
+    )
+    assert [s["summary"] for s in pop_ctx["recent_scenes"]] == ["Scene 2", "Scene 3", "Scene 4"]
+    assert len(pop_ctx["recent_messages"]) == 8
+    assert pop_ctx["recent_messages"] == [f"user_{i}: msg {i}" for i in range(4, 12)]
+    assert len(pop_ctx["recent_speeches"]) == 1
+    assert len(pop_ctx["pending_threads"]) == 1
+    assert pop_ctx["long_term_memories"] == [{"summary": "Beat Malenia hitless"}]
+    assert "tags" not in pop_ctx["long_term_memories"][0]
+    # Internal memory entries still retain tags
+    assert mem.entries[0].tags == ["boss", "win"]
+    assert mem.retrieve("Malenia", top_k=1)[0]["tags"] == ["boss", "win"]
+
+    assert pop_ctx["streamer_just_spoke"] == "check this out"
+    assert pop_ctx["screen_unchanged"] is True
+    for dropped_key in ("memory_access_policy", "reply_priority", "screen_note"):
+        assert dropped_key not in pop_ctx
+
+    # DEFAULT_MEMORY_RULES preserves tier-based scoping without memory_access_policy
+    assert "newcomer" in DEFAULT_MEMORY_RULES
+    assert "familiar" in DEFAULT_MEMORY_RULES
+    assert "regular" in DEFAULT_MEMORY_RULES
+    assert "personal_notes" in DEFAULT_MEMORY_RULES
+    assert "long_term_memories" in DEFAULT_MEMORY_RULES

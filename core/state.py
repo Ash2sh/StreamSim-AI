@@ -10,6 +10,11 @@ from ai.schemas import StreamContext
 
 _DEDUP_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
+BASELINE_HYPE = 20
+DEFAULT_STARTING_VIEWERS = 128
+DEFAULT_THREAD_TTL_SEC = 90.0
+DUPLICATE_JACCARD_THRESHOLD = 0.85
+
 
 def _norm_tokens(text: str) -> list[str]:
     return _DEDUP_TOKEN_RE.findall(text.casefold())
@@ -43,10 +48,10 @@ class StreamState:
         self.is_live: bool = False
         self.demo_mode: bool = False
         self.mic_muted: bool = False
-        self.viewers: int = 128
-        self.peak_viewers: int = 128
+        self.viewers: int = DEFAULT_STARTING_VIEWERS
+        self.peak_viewers: int = DEFAULT_STARTING_VIEWERS
         self.session_started_at: Optional[float] = None
-        self.hype: int = 20
+        self.hype: int = BASELINE_HYPE
         self.donations_total: float = 0.0
         self.last_donation_at: float = 0.0
         self.last_donation_user: str = ""
@@ -54,6 +59,8 @@ class StreamState:
 
         self.stream_context: StreamContext = StreamContext()
         self.visual_focus: str = ""
+        self.focus_refresh_pending: bool = False
+        self.focus_refresh_used_in_static_streak: bool = False
         self.recent_scenes: deque[tuple[float, str]] = deque(maxlen=5)
         self.recent_speeches: deque[tuple[float, str]] = deque(maxlen=4)
         self.recent_messages: deque[dict[str, Any]] = deque(maxlen=12)
@@ -91,7 +98,7 @@ class StreamState:
                 prev_toks = frozenset(_norm_tokens(prev_text))
                 if len(prev_toks) >= 4:
                     union_len = len(tok_set | prev_toks)
-                    if union_len > 0 and (len(tok_set & prev_toks) / union_len) >= 0.85:
+                    if union_len > 0 and (len(tok_set & prev_toks) / union_len) >= DUPLICATE_JACCARD_THRESHOLD:
                         return True
         return False
 
@@ -104,7 +111,7 @@ class StreamState:
         self.pending_threads.clear()
         self.pending_threads.extend(remaining)
 
-    def prune_expired_threads(self, ttl_sec: float = 90.0) -> None:
+    def prune_expired_threads(self, ttl_sec: float = DEFAULT_THREAD_TTL_SEC) -> None:
         now = time.time()
         valid = [t for t in self.pending_threads if (now - t.created_at) <= ttl_sec]
         if len(valid) != len(self.pending_threads):
@@ -119,6 +126,8 @@ class StreamState:
     def reset_context(self) -> None:
         self.stream_context = StreamContext()
         self.visual_focus = ""
+        self.focus_refresh_pending = False
+        self.focus_refresh_used_in_static_streak = False
         self.recent_scenes.clear()
         self.recent_speeches.clear()
         self.recent_messages.clear()
@@ -126,7 +135,7 @@ class StreamState:
         self.active_challenge = None
         self.last_donation_user = ""
         self.last_challenge_ended_at = 0.0
-        self.hype = 20
+        self.hype = BASELINE_HYPE
 
     def to_ws_payload(self) -> dict[str, Any]:
         elapsed = int(time.time() - self.session_started_at) if (self.is_live and self.session_started_at) else 0

@@ -1,14 +1,167 @@
 from __future__ import annotations
 
+import ctypes
 import io
 import logging
+import math
+import sys
 from typing import Any, Callable, Optional
 
 import mss
 import numpy as np
 from PIL import Image, ImageDraw
 
+from config import (
+    DEFAULT_CAPTURE_JPEG_QUALITY,
+    DEFAULT_CAPTURE_RESOLUTION,
+    DEFAULT_FRAME_DIFF_THRESHOLD,
+)
+
 logger = logging.getLogger(__name__)
+
+_FAST_DIFF_W = 64
+_FAST_DIFF_H = 36
+_GDI_SRCCOPY = 0x00CC0020
+_GDI_COLORONCOLOR = 3
+_GDI_DIB_RGB_COLORS = 0
+
+
+class _Win32FastDiff:
+    """Dedicated Win32 GDI 64x36 StretchBlt sampler reusing mss's source HDC without mutating mss."""
+
+    def __init__(self, srcdc: int) -> None:
+        from ctypes import wintypes
+
+        class _BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", wintypes.LONG),
+                ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", wintypes.LONG),
+                ("biYPelsPerMeter", wintypes.LONG),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        class _BITMAPINFO(ctypes.Structure):
+            _fields_ = [("bmiHeader", _BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+        gdi = ctypes.WinDLL("gdi32")
+        gdi.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        gdi.CreateCompatibleDC.restype = wintypes.HDC
+        gdi.CreateDIBSection.argtypes = [
+            wintypes.HDC,
+            ctypes.c_void_p,
+            wintypes.UINT,
+            ctypes.POINTER(ctypes.c_void_p),
+            wintypes.HANDLE,
+            wintypes.DWORD,
+        ]
+        gdi.CreateDIBSection.restype = wintypes.HBITMAP
+        gdi.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        gdi.SelectObject.restype = wintypes.HGDIOBJ
+        gdi.SetStretchBltMode.argtypes = [wintypes.HDC, ctypes.c_int]
+        gdi.SetStretchBltMode.restype = ctypes.c_int
+        gdi.StretchBlt.argtypes = [
+            wintypes.HDC,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HDC,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.DWORD,
+        ]
+        gdi.StretchBlt.restype = wintypes.BOOL
+        gdi.GdiFlush.argtypes = []
+        gdi.GdiFlush.restype = wintypes.BOOL
+        gdi.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        gdi.DeleteObject.restype = wintypes.BOOL
+        gdi.DeleteDC.argtypes = [wintypes.HDC]
+        gdi.DeleteDC.restype = wintypes.BOOL
+
+        self._gdi = gdi
+        self._srcdc = srcdc
+        self._memdc = gdi.CreateCompatibleDC(srcdc)
+        if not self._memdc:
+            raise OSError("CreateCompatibleDC failed")
+
+        bmi = _BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = _FAST_DIFF_W
+        bmi.bmiHeader.biHeight = -_FAST_DIFF_H  # Negative for top-down DIB
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+
+        self._dib_bits = ctypes.c_void_p()
+        self._dib = gdi.CreateDIBSection(
+            self._memdc,
+            ctypes.byref(bmi),
+            _GDI_DIB_RGB_COLORS,
+            ctypes.byref(self._dib_bits),
+            None,
+            0,
+        )
+        if not self._dib or not self._dib_bits.value:
+            self.close()
+            raise OSError("CreateDIBSection failed")
+
+        self._old_obj = gdi.SelectObject(self._memdc, self._dib)
+        gdi.SetStretchBltMode(self._memdc, _GDI_COLORONCOLOR)
+        self._c_buf = (ctypes.c_uint8 * (_FAST_DIFF_W * _FAST_DIFF_H * 4)).from_address(self._dib_bits.value)
+        self._thumb_view: Optional[np.ndarray] = np.ctypeslib.as_array(self._c_buf).reshape(
+            (_FAST_DIFF_H, _FAST_DIFF_W, 4)
+        )[:, :, :3]
+
+    def grab_thumb(self, monitor: dict[str, Any]) -> Optional[np.ndarray]:
+        if not self._memdc or self._thumb_view is None:
+            return None
+        ok = self._gdi.StretchBlt(
+            self._memdc,
+            0,
+            0,
+            _FAST_DIFF_W,
+            _FAST_DIFF_H,
+            self._srcdc,
+            int(monitor["left"]),
+            int(monitor["top"]),
+            int(monitor["width"]),
+            int(monitor["height"]),
+            _GDI_SRCCOPY,
+        )
+        if not ok:
+            return None
+        self._gdi.GdiFlush()
+        return self._thumb_view
+
+    def close(self) -> None:
+        if getattr(self, "_memdc", None) and getattr(self, "_old_obj", None):
+            try:
+                self._gdi.SelectObject(self._memdc, self._old_obj)
+            except Exception:
+                pass
+            self._old_obj = None
+        if getattr(self, "_dib", None):
+            try:
+                self._gdi.DeleteObject(self._dib)
+            except Exception:
+                pass
+            self._dib = None
+        if getattr(self, "_memdc", None):
+            try:
+                self._gdi.DeleteDC(self._memdc)
+            except Exception:
+                pass
+            self._memdc = None
+        self._c_buf = None
+        self._thumb_view = None
 
 CAPTURE_RESOLUTION_PRESETS: dict[str, tuple[int, int]] = {
     "960x540": (960, 540),
@@ -19,7 +172,8 @@ CAPTURE_RESOLUTION_PRESETS: dict[str, tuple[int, int]] = {
 
 
 def resolve_capture_size(preset: str) -> tuple[int, int]:
-    return CAPTURE_RESOLUTION_PRESETS.get(str(preset).strip(), (1280, 720))
+    default_size = CAPTURE_RESOLUTION_PRESETS[DEFAULT_CAPTURE_RESOLUTION]
+    return CAPTURE_RESOLUTION_PRESETS.get(str(preset).strip(), default_size)
 
 
 def widget_layout_to_rects(layout: Any, width: int, height: int) -> list[tuple[int, int, int, int]]:
@@ -46,15 +200,22 @@ class ScreenCapturer:
     def __init__(
         self,
         mss_factory: Optional[Callable[[], Any]] = None,
-        diff_threshold: float = 0.018,
-        target_size: tuple[int, int] = (1280, 720),
-        jpeg_quality: int = 72,
+        diff_threshold: float = DEFAULT_FRAME_DIFF_THRESHOLD,
+        target_size: tuple[int, int] = CAPTURE_RESOLUTION_PRESETS[DEFAULT_CAPTURE_RESOLUTION],
+        jpeg_quality: int = DEFAULT_CAPTURE_JPEG_QUALITY,
         zone_threshold_multiplier: float = 2.0,
         overlay_mask_provider: Optional[Callable[[int, int], list[tuple[int, int, int, int]]]] = None,
     ) -> None:
         self._mss_factory = mss_factory or mss.mss
         self._sct: Any = None
         self._prev_thumb: Optional[np.ndarray] = None
+        self._prev_mon: Optional[int] = None
+        self._fast_diff: Optional[Any] = None
+        self._fast_diff_disabled: bool = False
+        self._prev_fast_thumb: Optional[np.ndarray] = None
+        self._prev_fast_mon: Optional[int] = None
+        self._diff_buf: Optional[np.ndarray] = None
+        self._max_buf: Optional[np.ndarray] = None
         self.diff_threshold = diff_threshold
         self.target_size = target_size
         self.jpeg_quality = jpeg_quality
@@ -63,11 +224,97 @@ class ScreenCapturer:
 
     def reset_diff_cache(self) -> None:
         self._prev_thumb = None
+        self._prev_mon = None
+        self._prev_fast_thumb = None
+        self._prev_fast_mon = None
 
     def _ensure_sct(self) -> Any:
         if self._sct is None:
             self._sct = self._mss_factory()
         return self._sct
+
+    def _ensure_fast_diff(self, sct: Any) -> Optional[Any]:
+        if self._fast_diff is not None:
+            return self._fast_diff
+        if self._fast_diff_disabled or sys.platform != "win32" or self._mss_factory is not mss.mss:
+            self._fast_diff_disabled = True
+            return None
+        impl = getattr(sct, "_impl", None)
+        if impl is None or getattr(impl, "with_cursor", False):
+            self._fast_diff_disabled = True
+            return None
+        raw_srcdc = getattr(impl, "_srcdc", None)
+        if isinstance(raw_srcdc, ctypes.c_void_p):
+            srcdc = int(raw_srcdc.value or 0)
+        elif isinstance(raw_srcdc, int) and not isinstance(raw_srcdc, bool):
+            srcdc = raw_srcdc
+        else:
+            srcdc = 0
+        if not srcdc:
+            self._fast_diff_disabled = True
+            return None
+        try:
+            self._fast_diff = _Win32FastDiff(srcdc)
+        except Exception as exc:
+            logger.debug("Win32 fast-diff disabled, using sct.grab fallback: %s", exc)
+            self._fast_diff_disabled = True
+            return None
+        return self._fast_diff
+
+    def _compute_diff_skipped(
+        self,
+        thumb_view: np.ndarray,
+        prev_thumb: np.ndarray,
+        w: int,
+        h: int,
+        mask_rects: Optional[list[tuple[int, int, int, int]]],
+    ) -> bool:
+        th, tw, _ = thumb_view.shape
+        if self._diff_buf is None or self._diff_buf.shape != thumb_view.shape:
+            self._diff_buf = np.empty(thumb_view.shape, dtype=np.int16)
+            self._max_buf = np.empty((th, tw), dtype=np.int16)
+        diff_buf = self._diff_buf
+        max_buf = self._max_buf
+        np.subtract(thumb_view, prev_thumb, out=diff_buf, dtype=np.int16)
+        np.abs(diff_buf, out=diff_buf)
+        px_diff = np.max(diff_buf, axis=2, out=max_buf)
+
+        diff_thr = self.diff_threshold
+        keep_mask = None
+        if mask_rects and w > 0 and h > 0:
+            km = np.ones((th, tw), dtype=bool)
+            for x1, y1, x2, y2 in mask_rects:
+                tx1 = max(0, int(x1 * tw // w))
+                ty1 = max(0, int(y1 * th // h))
+                tx2 = min(tw, math.ceil(x2 * tw / w))
+                ty2 = min(th, math.ceil(y2 * th / h))
+                km[ty1:ty2, tx1:tx2] = False
+            if np.any(km):
+                keep_mask = km
+
+        if keep_mask is not None:
+            masked_vals = px_diff[keep_mask]
+            global_diff = float(masked_vals.sum()) / (masked_vals.size * 255.0)
+            if global_diff < diff_thr:
+                if th == _FAST_DIFF_H and tw == _FAST_DIFF_W:
+                    masked_diff = np.where(keep_mask, px_diff, 0)
+                    tile_sums = masked_diff.reshape(4, 9, 4, 16).sum(axis=(1, 3))
+                    tile_counts = keep_mask.reshape(4, 9, 4, 16).sum(axis=(1, 3))
+                    max_zone_diff = float(np.max(np.where(tile_counts > 0, tile_sums / np.maximum(1, tile_counts), 0.0))) / 255.0
+                else:
+                    max_zone_diff = global_diff
+                if max_zone_diff < (diff_thr * self.zone_threshold_multiplier):
+                    return True
+        else:
+            global_diff = float(px_diff.sum()) / (px_diff.size * 255.0)
+            if global_diff < diff_thr:
+                if th == _FAST_DIFF_H and tw == _FAST_DIFF_W:
+                    max_zone_diff = float(px_diff.reshape(4, 9, 4, 16).sum(axis=(1, 3)).max()) / (144 * 255.0)
+                else:
+                    max_zone_diff = global_diff
+                if max_zone_diff < (diff_thr * self.zone_threshold_multiplier):
+                    return True
+        return False
 
     def list_monitors(self) -> list[dict[str, Any]]:
         sct = self._ensure_sct()
@@ -94,54 +341,52 @@ class ScreenCapturer:
         sct = self._ensure_sct()
         monitors = sct.monitors
         idx = monitor_index if 0 < monitor_index < len(monitors) else (1 if len(monitors) > 1 else 0)
-        shot = sct.grab(monitors[idx])
+        mon = monitors[idx]
 
+        mask_provider = self.overlay_mask_provider
+        mask_rects: Optional[list[tuple[int, int, int, int]]] = None
+        fast = self._ensure_fast_diff(sct)
+        cur_fast: Optional[np.ndarray] = None
+        if fast is not None and not force and self._prev_fast_thumb is not None and self._prev_fast_mon == idx:
+            cur_fast = fast.grab_thumb(mon)
+            if cur_fast is not None and cur_fast.shape == self._prev_fast_thumb.shape:
+                mon_w = int(mon.get("width", 0))
+                mon_h = int(mon.get("height", 0))
+                mask_rects = mask_provider(mon_w, mon_h) if mask_provider is not None else None
+                if self._compute_diff_skipped(cur_fast, self._prev_fast_thumb, mon_w, mon_h, mask_rects):
+                    return None, True
+
+        shot = sct.grab(mon)
         w, h = shot.size
         raw_buf = getattr(shot, "raw", None)
         if raw_buf is None:
             raw_buf = shot.bgra
         bgra = np.frombuffer(raw_buf, dtype=np.uint8).reshape((h, w, 4))
 
-        # Fast strided 64x36 BGR color thumbnail (single int16 slice)
-        step_y = max(1, h // 36)
-        step_x = max(1, w // 64)
-        thumb = bgra[::step_y, ::step_x, :3][:36, :64].astype(np.int16)
-        th, tw, _ = thumb.shape
+        # Fast strided 64x36 BGR color thumbnail view (zero-copy until frame is accepted)
+        step_y = max(1, h // _FAST_DIFF_H)
+        step_x = max(1, w // _FAST_DIFF_W)
+        thumb_view = bgra[::step_y, ::step_x, :3][:_FAST_DIFF_H, :_FAST_DIFF_W]
 
-        mask_rects = self.overlay_mask_provider(w, h) if self.overlay_mask_provider is not None else []
-        if mask_rects:
-            keep_mask = np.ones((th, tw), dtype=bool)
-            for x1, y1, x2, y2 in mask_rects:
-                tx1 = max(0, x1 // step_x)
-                ty1 = max(0, y1 // step_y)
-                tx2 = min(tw, (x2 + step_x - 1) // step_x)
-                ty2 = min(th, (y2 + step_y - 1) // step_y)
-                keep_mask[ty1:ty2, tx1:tx2] = False
-        else:
-            keep_mask = None
+        if mask_rects is None and mask_provider is not None:
+            mask_rects = mask_provider(w, h)
 
-        if not force and self._prev_thumb is not None and self._prev_thumb.shape == thumb.shape:
-            px_diff = np.abs(thumb - self._prev_thumb).max(axis=2)
-            if keep_mask is not None and np.any(keep_mask):
-                global_diff = float(px_diff[keep_mask].mean()) / 255.0
-                masked_diff = np.where(keep_mask, px_diff, 0)
-                if th == 36 and tw == 64:
-                    tile_sums = masked_diff.reshape(4, 9, 4, 16).sum(axis=(1, 3))
-                    tile_counts = keep_mask.reshape(4, 9, 4, 16).sum(axis=(1, 3))
-                    max_zone_diff = float(np.max(np.where(tile_counts > 0, tile_sums / np.maximum(1, tile_counts), 0.0))) / 255.0
-                else:
-                    max_zone_diff = global_diff
-            else:
-                global_diff = float(px_diff.mean()) / 255.0
-                if th == 36 and tw == 64:
-                    max_zone_diff = float(px_diff.reshape(4, 9, 4, 16).mean(axis=(1, 3)).max()) / 255.0
-                else:
-                    max_zone_diff = global_diff
-
-            if global_diff < self.diff_threshold and max_zone_diff < (self.diff_threshold * self.zone_threshold_multiplier):
+        prev_thumb = self._prev_thumb
+        if fast is None and not force and prev_thumb is not None and prev_thumb.shape == thumb_view.shape and self._prev_mon == idx:
+            if self._compute_diff_skipped(thumb_view, prev_thumb, w, h, mask_rects):
                 return None, True
 
-        self._prev_thumb = thumb
+        self._prev_thumb = np.array(thumb_view, copy=True)
+        self._prev_mon = idx
+        if fast is not None:
+            if cur_fast is None:
+                cur_fast = fast.grab_thumb(mon)
+            if cur_fast is not None:
+                self._prev_fast_thumb = np.array(cur_fast, copy=True)
+                self._prev_fast_mon = idx
+            else:
+                self._prev_fast_thumb = None
+                self._prev_fast_mon = None
 
         # Convert BGRA -> RGB and resize with LANCZOS for crisp UI text/HUD
         rgb = bgra[:, :, [2, 1, 0]]
@@ -165,6 +410,13 @@ class ScreenCapturer:
         return buf.getvalue(), False
 
     def close(self) -> None:
+        if self._fast_diff is not None:
+            try:
+                self._fast_diff.close()
+            except Exception:
+                pass
+            self._fast_diff = None
+        self._fast_diff_disabled = False
         if self._sct is not None:
             try:
                 self._sct.close()

@@ -49,16 +49,6 @@ CURATED_7TV_EMOTES: dict[str, str] = {
 
 TARGET_EMOTE_NAMES = list(CURATED_7TV_EMOTES.keys())
 
-# Open CC0 / public Wikimedia / 7TV animated celebration clips for 3 donation tiers
-DONATION_GIFS: list[tuple[str, str, list[str]]] = [
-    ("tier1_clap.webp", "tier1", []),
-    ("tier1_jam.webp", "tier1", []),
-    ("tier2_hype.webp", "tier2", []),
-    ("tier2_gigachad.webp", "tier2", []),
-    ("tier3_mega.webp", "tier3", []),
-    ("tier3_omega.webp", "tier3", []),
-]
-
 # Open CC0 SFX URLs (Mixkit/Wikimedia/freesound mirrors) with local multi-harmonic WAV fallback
 SFX_SPECS: list[tuple[str, list[str], float, list[float]]] = [
     (
@@ -238,7 +228,7 @@ def fetch_emotes(client: httpx.Client) -> dict[str, str]:
     return manifest
 
 
-def fetch_donation_gifs(client: httpx.Client, emote_manifest: dict[str, str]) -> dict[str, list[str]]:
+def fetch_donation_gifs() -> dict[str, list[str]]:
     GIFS_DIR.mkdir(parents=True, exist_ok=True)
     # Map tiers to real animated 7TV WebPs downloaded locally + copy into gifs/ so each tier has dedicated clips
     tier_sources = {
@@ -336,7 +326,7 @@ def validate_all_assets() -> bool:
 def main() -> int:
     with httpx.Client(follow_redirects=True, headers={"User-Agent": "StreamSim-AI/1.0"}) as client:
         emotes = fetch_emotes(client)
-        gifs = fetch_donation_gifs(client, emotes)
+        gifs = fetch_donation_gifs()
         sfx = fetch_sfx(client)
         badges = write_badges()
 

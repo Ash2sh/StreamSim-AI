@@ -16,8 +16,9 @@ from core.memory import StreamMemory
 
 def bench_capture_and_diff() -> tuple[float, float]:
     cap = ScreenCapturer(diff_threshold=0.018)
-    # Warm up single mss context
+    # Warm up single mss context and both force=True / force=False paths
     cap.capture_if_changed(monitor_index=1, force=True)
+    cap.capture_if_changed(monitor_index=1, force=False)
 
     latencies_ms: list[float] = []
     for _ in range(25):

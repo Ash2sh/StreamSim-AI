@@ -11,6 +11,8 @@ from typing import Any, Optional
 import numpy as np
 from openai import AsyncOpenAI
 
+from config import DEFAULT_API_BASE_URL
+
 logger = logging.getLogger(__name__)
 
 MAX_STT_LOG = 25
@@ -88,7 +90,7 @@ class SpeechToText:
 
     def __init__(
         self,
-        base_url: str = "https://api.openai.com/v1",
+        base_url: str = DEFAULT_API_BASE_URL,
         api_key: str = "",
         stt_model: str = "whisper-1",
         stt_mode: str = "auto",

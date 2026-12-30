@@ -18,7 +18,15 @@ import pystray
 
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer, resolve_capture_size, widget_layout_to_rects
-from config import AppConfig, HotkeyConfig, load_config, resource_path, user_data_path
+from config import (
+    DEFAULT_SERVER_HOST,
+    DEFAULT_SERVER_PORT,
+    AppConfig,
+    HotkeyConfig,
+    load_config,
+    resource_path,
+    user_data_path,
+)
 from core.cast import CastManager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -40,8 +48,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("StreamSim-AI")
 
-HOST = "127.0.0.1"
-PORT = 8765
+HOST = DEFAULT_SERVER_HOST
+PORT = DEFAULT_SERVER_PORT
 
 
 def _ensure_stdio() -> None:
@@ -344,7 +352,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         return widget_layout_to_rects(cfg.widget_layout, w, h)
 
     screen.overlay_mask_provider = _overlay_mask_provider
-    dispatcher_holder: dict[str, Any] = {"dispatcher": None}
 
     def _backend_thread() -> None:
         loop = asyncio.new_event_loop()

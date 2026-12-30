@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
-import os
 import re
 import time
 from pathlib import Path
@@ -12,7 +10,7 @@ from typing import Any, Optional
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from config import user_data_path
+from config import atomic_write_text, user_data_path
 
 logger = logging.getLogger(__name__)
 
@@ -92,11 +90,8 @@ class StreamMemory:
         self._rebuild_index()
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         store = MemoryStore(schema_version=1, entries=self.entries)
-        tmp_path = self.path.with_suffix(".json.tmp")
-        tmp_path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp_path, self.path)
+        atomic_write_text(self.path, store.model_dump_json(indent=2))
 
     def _rebuild_index(self) -> None:
         vecs: list[list[float]] = []

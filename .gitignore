@@ -28,3 +28,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 *.log
+*.tmp
+*.bak
+
+MEMORY.md

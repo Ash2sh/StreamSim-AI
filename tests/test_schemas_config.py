@@ -234,3 +234,43 @@ def test_llm_response_next_focus_parsing() -> None:
 
     r_direct = LLMResponse.model_validate({"scene_summary": "Ok", "next_focus": None})
     assert r_direct.next_focus == ""
+
+
+def test_atomic_write_text_and_shared_constants(tmp_path: Path) -> None:
+    import config
+    from core import cast, engine, pacing, progression, state
+
+    target = tmp_path / "nested" / "data.json"
+    config.atomic_write_text(target, '{"v":1}')
+    assert target.read_text(encoding="utf-8") == '{"v":1}'
+    assert not (tmp_path / "nested" / "data.json.tmp").exists()
+
+    config.atomic_write_text(target, '{"v":2}')
+    assert target.read_text(encoding="utf-8") == '{"v":2}'
+
+    cfg = AppConfig()
+    assert config.DEFAULT_API_BASE_URL == cfg.api_base_url
+    assert config.DEFAULT_LLM_MODEL == cfg.model
+    assert config.DEFAULT_SERVER_HOST == cfg.server_host
+    assert config.DEFAULT_SERVER_PORT == cfg.server_port
+    assert config.DEFAULT_CAPTURE_RESOLUTION == cfg.capture_resolution
+    assert config.DEFAULT_CAPTURE_JPEG_QUALITY == cfg.capture_jpeg_quality
+    assert config.DEFAULT_FRAME_DIFF_THRESHOLD == cfg.frame_diff_threshold
+    assert config.DEFAULT_VAD_THRESHOLD == cfg.vad_threshold
+    assert config.DEFAULT_VAD_SILENCE_SEC == cfg.vad_silence_sec
+    assert config.DEFAULT_LLM_TIMEOUT_SEC == cfg.llm_timeout_sec
+    assert config.DEFAULT_API_COOLDOWN_SEC == cfg.api_cooldown_sec
+
+    assert len(cast.CHAT_PALETTE_COLORS) >= 6
+    assert cast._NEWCOMER_COLORS is cast.CHAT_PALETTE_COLORS
+    assert pacing._ECHO_COLORS is cast.CHAT_PALETTE_COLORS
+    assert engine._AMBIENT_COLORS is cast.CHAT_PALETTE_COLORS
+
+    assert state.BASELINE_HYPE == 20
+    assert state.DEFAULT_STARTING_VIEWERS == 128
+    assert state.DEFAULT_THREAD_TTL_SEC == 90.0
+    assert state.DUPLICATE_JACCARD_THRESHOLD == 0.85
+
+    assert pacing.HYPE_TRAIN_THRESHOLD == 80
+    assert progression.HYPE_TRAIN_THRESHOLD == 80
+    assert progression.DEFAULT_VIEWER_CEILING == progression.CHANNEL_RANKS[0]["viewer_ceiling"]

@@ -11,6 +11,26 @@ from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_API_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_LLM_MODEL = "gpt-4o-mini"
+DEFAULT_SERVER_HOST = "127.0.0.1"
+DEFAULT_SERVER_PORT = 8765
+DEFAULT_CAPTURE_RESOLUTION = "1280x720"
+DEFAULT_CAPTURE_JPEG_QUALITY = 72
+DEFAULT_FRAME_DIFF_THRESHOLD = 0.018
+DEFAULT_VAD_THRESHOLD = 0.005
+DEFAULT_VAD_SILENCE_SEC = 0.8
+DEFAULT_LLM_TIMEOUT_SEC = 25.0
+DEFAULT_API_COOLDOWN_SEC = 4.5
+
+
+def atomic_write_text(path: Path, content: str) -> None:
+    """Write text atomically to path using a temporary file and os.replace()."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f"{path.name}.tmp")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, path)
+
 
 def resource_path(rel_path: str) -> Path:
     """Resolve bundled read-only resource paths (PyInstaller _MEIPASS or repo root)."""
@@ -107,12 +127,12 @@ class AppConfig(BaseModel):
     demo_mode: bool = False
 
     # OpenAI-compatible AI Provider settings
-    api_base_url: str = "https://api.openai.com/v1"
+    api_base_url: str = DEFAULT_API_BASE_URL
     api_key: str = ""
-    model: str = "gpt-4o-mini"
+    model: str = DEFAULT_LLM_MODEL
     embedding_model: str = ""
-    api_cooldown_sec: float = Field(default=4.5, ge=4.0, le=30.0)
-    llm_timeout_sec: float = Field(default=25.0, ge=5.0, le=120.0)
+    api_cooldown_sec: float = Field(default=DEFAULT_API_COOLDOWN_SEC, ge=4.0, le=30.0)
+    llm_timeout_sec: float = Field(default=DEFAULT_LLM_TIMEOUT_SEC, ge=5.0, le=120.0)
     llm_temperature: float = Field(default=0.85, ge=0.0, le=2.0)
     llm_max_tokens: int = Field(default=900, ge=200, le=4096)
     custom_instructions: str = ""
@@ -131,14 +151,14 @@ class AppConfig(BaseModel):
     # Capture & VAD
     monitor_index: int = 1
     exclude_overlay_from_capture: bool = True
-    capture_resolution: Literal["960x540", "1024x576", "1280x720", "1600x900"] = "1280x720"
-    capture_jpeg_quality: int = Field(default=72, ge=40, le=95)
+    capture_resolution: Literal["960x540", "1024x576", "1280x720", "1600x900"] = DEFAULT_CAPTURE_RESOLUTION
+    capture_jpeg_quality: int = Field(default=DEFAULT_CAPTURE_JPEG_QUALITY, ge=40, le=95)
     vision_detail: Literal["low", "auto", "high"] = "high"
     mic_device: Optional[int] = None
-    vad_threshold: float = Field(default=0.005, ge=0.0005, le=0.5)
+    vad_threshold: float = Field(default=DEFAULT_VAD_THRESHOLD, ge=0.0005, le=0.5)
     vad_adaptive: bool = True
-    vad_silence_sec: float = Field(default=0.8, ge=0.2, le=3.0)
-    frame_diff_threshold: float = Field(default=0.018, ge=0.001, le=0.5)
+    vad_silence_sec: float = Field(default=DEFAULT_VAD_SILENCE_SEC, ge=0.2, le=3.0)
+    frame_diff_threshold: float = Field(default=DEFAULT_FRAME_DIFF_THRESHOLD, ge=0.001, le=0.5)
 
     # Audio, TTS & Stream Realism
     tts_enabled: bool = True
@@ -156,8 +176,8 @@ class AppConfig(BaseModel):
     headphones_tip_dismissed: bool = False
 
     # Server & Hotkeys
-    server_host: str = "127.0.0.1"
-    server_port: int = Field(default=8765, ge=1024, le=65535)
+    server_host: str = DEFAULT_SERVER_HOST
+    server_port: int = Field(default=DEFAULT_SERVER_PORT, ge=1024, le=65535)
     hotkeys: HotkeyConfig = Field(default_factory=HotkeyConfig)
 
     # Overlay Window & Widget Layout
@@ -179,8 +199,5 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
 
 def save_config(cfg: AppConfig, path: Optional[Path] = None) -> Path:
     cfg_path = path or user_data_path("config.json")
-    cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = cfg_path.with_suffix(".json.tmp")
-    tmp_path.write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
-    os.replace(tmp_path, cfg_path)
+    atomic_write_text(cfg_path, cfg.model_dump_json(indent=2))
     return cfg_path

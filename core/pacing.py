@@ -7,13 +7,15 @@ import random
 from collections import deque
 from typing import Any, Optional
 
+from core.cast import CHAT_PALETTE_COLORS
 from core.event_bus import EventBus
 from core.state import StreamState
 from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
 
-_ECHO_COLORS = ("#9147FF", "#1E90FF", "#00FF7F", "#FF69B4", "#DAA520", "#FF4500")
+HYPE_TRAIN_THRESHOLD = 80
+_ECHO_COLORS = CHAT_PALETTE_COLORS
 _HYPE_TOKENS = ("PogChamp", "POGGERS", "KEKW", "OMEGALUL", "Clap", "catJAM", "LULW", "GIGACHAD")
 _DEAD_AIR_TOKENS = ("catJAM", "pepeJAM", "Clap", "PogChamp", "monkaS", "modCheck", "KEKW")
 
@@ -23,7 +25,7 @@ def delay_range_for_hype(hype: int) -> tuple[float, float]:
         return (1.4, 2.8)
     if hype <= 55:
         return (0.6, 1.4)
-    if hype <= 80:
+    if hype <= HYPE_TRAIN_THRESHOLD:
         return (0.25, 0.6)
     return (0.08, 0.25)
 
@@ -130,7 +132,7 @@ class HypePacer:
             return
         batch = list(msgs)
         # Supplement high-hype (>80) batches with free hype-train echo items (zero extra LLM tokens)
-        if self.state.hype > 80 and not all(m.get("is_echo") for m in batch):
+        if self.state.hype > HYPE_TRAIN_THRESHOLD and not all(m.get("is_echo") for m in batch):
             sup_count = max(2, min(5, int(round(3 * (0.5 + self.chat_chaos)))))
             echo_items = self._build_echo_messages(list(_HYPE_TOKENS), sup_count)
             interleaved: list[dict[str, Any]] = []

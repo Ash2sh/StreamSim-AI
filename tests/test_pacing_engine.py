@@ -767,3 +767,185 @@ async def test_visual_focus_lifecycle_persistence_and_clearing(tmp_data_dir: Pat
     # reset_context clears visual_focus
     state.reset_context()
     assert state.visual_focus == ""
+
+
+async def test_focus_refresh_one_shot_on_static_screen_and_guard_lifecycle(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig(demo_mode=False, api_key="test-key")
+
+    assert state.focus_refresh_pending is False
+    assert state.focus_refresh_used_in_static_streak is False
+
+    # Sequence of capture_if_changed behavior:
+    # 1. Tick 1: normal frame change (force=False -> jpeg, skipped=False)
+    # 2. Tick 2: forced refresh (force=True -> jpeg, skipped=False)
+    # 3. Tick 3: static screen (force=False -> None, skipped=True) - second new next_focus must NOT force
+    # 4. Tick 4: genuine screen change (force=False -> jpeg, skipped=False) - resets static streak guard
+    # 5. Tick 5: forced refresh allowed again after genuine change (force=True -> jpeg, skipped=False)
+    capture_calls: list[bool] = []
+    capture_returns = iter([
+        (b"\xff\xd8frame1", False),
+        (b"\xff\xd8frame2-forced", False),
+        (None, True),
+        (b"\xff\xd8frame4-real-change", False),
+        (b"\xff\xd8frame5-forced-again", False),
+    ])
+
+    screen = MagicMock()
+
+    def fake_capture(_mon: int, force: bool = False):
+        capture_calls.append(force)
+        return next(capture_returns)
+
+    screen.capture_if_changed.side_effect = fake_capture
+
+    responses = iter([
+        LLMResponse(scene_summary="Menu opened", next_focus="Read item tooltip"),
+        LLMResponse(scene_summary="Tooltip inspected", next_focus="Read quest log"),
+        LLMResponse(scene_summary="Real scene change", next_focus="Watch boss HP"),
+        LLMResponse(scene_summary="Boss HP inspected", next_focus=""),
+    ])
+
+    client = MagicMock()
+    client.can_call.return_value = True
+    client.analyze = AsyncMock(side_effect=lambda *_a, **_kw: next(responses))
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=client,
+        screen=screen,
+    )
+
+    # Tick 1: normal change, LLM emits new next_focus -> sets focus_refresh_pending = True
+    sleep1 = await engine._run_live_tick()
+    assert sleep1 == 0.0
+    assert capture_calls[-1] is False
+    assert state.visual_focus == "Read item tooltip"
+    assert state.focus_refresh_pending is True
+    assert state.focus_refresh_used_in_static_streak is False
+
+    # Tick 2: forced one-shot refresh fires (force=True), marks guard used, does NOT reset guard
+    # Even though LLM emits another new next_focus ("Read quest log"), guard prevents another force
+    sleep2 = await engine._run_live_tick()
+    assert sleep2 == 0.0
+    assert capture_calls[-1] is True
+    assert state.visual_focus == "Read quest log"
+    assert state.focus_refresh_used_in_static_streak is True
+    assert state.focus_refresh_pending is False
+
+    # Tick 3: static screen (skipped=True) -> NO forced screenshot, preserves static-screen token savings
+    sleep3 = await engine._run_live_tick()
+    assert sleep3 == 1.0
+    assert capture_calls[-1] is False
+    assert state.focus_refresh_used_in_static_streak is True
+    assert client.analyze.call_count == 2
+
+    # Tick 4: genuine non-forced screen change (force=False, skipped=False) resets guard,
+    # and new next_focus ("Watch boss HP") sets focus_refresh_pending = True again
+    sleep4 = await engine._run_live_tick()
+    assert sleep4 == 0.0
+    assert capture_calls[-1] is False
+    assert state.focus_refresh_used_in_static_streak is False
+    assert state.focus_refresh_pending is True
+
+    # Tick 5: forced refresh works again in the new static streak
+    sleep5 = await engine._run_live_tick()
+    assert sleep5 == 0.0
+    assert capture_calls[-1] is True
+    assert state.focus_refresh_used_in_static_streak is True
+    assert state.focus_refresh_pending is False
+
+
+async def test_focus_refresh_edge_cases_and_resets(tmp_data_dir: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from core.ws_server import create_app
+
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    cfg = AppConfig(demo_mode=True)
+
+    engine = StreamEngine(
+        config=cfg,
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=MagicMock(),
+    )
+
+    # Empty next_focus does NOT set focus_refresh_pending
+    await engine.apply_llm_response(LLMResponse(scene_summary="Idle", next_focus=""), retrieved_memories=[])
+    assert state.focus_refresh_pending is False
+
+    # Same next_focus == prev_focus does NOT set focus_refresh_pending
+    await engine.apply_llm_response(LLMResponse(scene_summary="A", next_focus="Watch minimap"), retrieved_memories=[])
+    assert state.focus_refresh_pending is True
+    state.focus_refresh_pending = False
+    await engine.apply_llm_response(LLMResponse(scene_summary="B", next_focus="  Watch minimap  "), retrieved_memories=[])
+    assert state.focus_refresh_pending is False
+
+    # When screen is None in _run_live_tick, focus_refresh_pending is still cleared
+    state.focus_refresh_pending = True
+    engine.client.can_call.return_value = True
+    engine.client.analyze = AsyncMock(return_value=LLMResponse())
+    await engine._run_live_tick()
+    assert state.focus_refresh_pending is False
+
+    # StreamState.reset_context() clears both flags
+    state.focus_refresh_pending = True
+    state.focus_refresh_used_in_static_streak = True
+    state.reset_context()
+    assert state.focus_refresh_pending is False
+    assert state.focus_refresh_used_in_static_streak is False
+
+    # category_changed=True in apply_llm_response resets both flags
+    state.focus_refresh_pending = True
+    state.focus_refresh_used_in_static_streak = True
+    await engine.apply_llm_response(
+        LLMResponse(
+            scene_summary="New game",
+            next_focus="",
+            stream_context_update=StreamContextUpdate(should_update=True, category="Balatro", topic="Ante 8", vibe="hype"),
+        ),
+        retrieved_memories=[],
+    )
+    assert state.focus_refresh_pending is False
+    assert state.focus_refresh_used_in_static_streak is False
+
+    # StreamEngine.start() and stop() reset both flags
+    state.focus_refresh_pending = True
+    state.focus_refresh_used_in_static_streak = True
+    await engine.start()
+    assert state.focus_refresh_pending is False
+    assert state.focus_refresh_used_in_static_streak is False
+    state.focus_refresh_pending = True
+    state.focus_refresh_used_in_static_streak = True
+    await engine.stop()
+    assert state.focus_refresh_pending is False
+    assert state.focus_refresh_used_in_static_streak is False
+
+    # POST /api/stream/context category change resets both flags
+    app = create_app(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, engine=engine)
+    c = TestClient(app)
+    state.visual_focus = "Old focus"
+    state.focus_refresh_pending = True
+    state.focus_refresh_used_in_static_streak = True
+    r = c.post("/api/stream/context", json={"category": "Hollow Knight"})
+    assert r.status_code == 200
+    assert state.visual_focus == ""
+    assert state.focus_refresh_pending is False
+    assert state.focus_refresh_used_in_static_streak is False

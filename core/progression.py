@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from collections import deque
 from pathlib import Path
@@ -10,8 +9,9 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from config import user_data_path
+from config import atomic_write_text, user_data_path
 from core.event_bus import EventBus
+from core.pacing import HYPE_TRAIN_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,7 @@ CHANNEL_RANKS: list[dict[str, Any]] = [
     {"name": "Partner", "min_xp": 2000, "viewer_ceiling": 1500, "growth_bonus": 2, "perk": "Verified Check & +2 Viewer Drift"},
     {"name": "Star Creator", "min_xp": 5000, "viewer_ceiling": 5000, "growth_bonus": 4, "perk": "Front-Page Discovery & +4 Viewer Drift"},
 ]
+DEFAULT_VIEWER_CEILING = int(CHANNEL_RANKS[0]["viewer_ceiling"])
 
 ACHIEVEMENTS: list[dict[str, str]] = [
     {"id": "first_stream", "title": "Going Live", "desc": "Start your first stream session"},
@@ -93,10 +94,7 @@ class ProgressionManager:
             self.store = ProgressionStore()
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(self.store.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        atomic_write_text(self.path, self.store.model_dump_json(indent=2))
 
     def reset(self) -> None:
         self.store = ProgressionStore()
@@ -107,7 +105,7 @@ class ProgressionManager:
 
     def _init_session_goals(self) -> None:
         self.session_goals = [
-            {"id": "goal_hype", "title": "Trigger a Hype Train (80%+)", "current": 0, "target": 80, "done": False, "xp": 50},
+            {"id": "goal_hype", "title": f"Trigger a Hype Train ({HYPE_TRAIN_THRESHOLD}%+)", "current": 0, "target": HYPE_TRAIN_THRESHOLD, "done": False, "xp": 50},
             {"id": "goal_chal", "title": "Complete 1 Chat Challenge", "current": 0, "target": 1, "done": False, "xp": 60},
             {"id": "goal_dono", "title": "Raise $25 in Donations", "current": 0, "target": 25, "done": False, "xp": 50},
         ]
@@ -224,7 +222,7 @@ class ProgressionManager:
 
     def record_hype(self, hype: int) -> None:
         self._update_goal("goal_hype", hype, additive=False)
-        if hype >= 80 and not self._hype_train_awarded:
+        if hype >= HYPE_TRAIN_THRESHOLD and not self._hype_train_awarded:
             self._hype_train_awarded = True
             self.unlock_achievement("hype_conductor")
             self.add_xp(40, reason="Hype Train")

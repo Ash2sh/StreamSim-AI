@@ -96,7 +96,7 @@ _DEMO_SCENES: list[LLMResponse] = [
             {"type": "echo_burst", "tokens": ["PogChamp", "POGGERS", "monkaS"], "count": 6},
             {
                 "type": "donation",
-                "user": "GigaWhale42",
+                "user": "dante_btw",
                 "amount": 15.0,
                 "voice_style": "male_energetic",
                 "text": "Fifteen bucks says you cannot beat the next stage without healing!",

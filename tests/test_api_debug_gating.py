@@ -436,3 +436,79 @@ console.log(JSON.stringify({{
     assert "javascript:alert" not in xss_html
     assert "color:#9147FF" in xss_html
     assert '<span class="chat-mention">@ok_user</span>' in xss_html
+
+
+def test_dashboard_html_escapes_dynamic_strings() -> None:
+    root = Path(__file__).resolve().parent.parent
+    dash_html = (root / "overlay" / "web" / "dashboard.html").read_text(encoding="utf-8")
+    assert "function escapeHtml" in dash_html
+
+    # Verify escapeHtml is used across dynamic renderers
+    for fn_marker, expected_calls in [
+        ("async function loadAll()", ["escapeHtml(m.name)", "escapeHtml(m.index)"]),
+        ("function renderProgression(p)", ["escapeHtml(a.title)", "escapeHtml(a.desc)", "escapeHtml(g.title)", "escapeHtml(it.text)", "escapeHtml(it.kind)"]),
+        ("function renderRecap(r)", ["escapeHtml(r.top_donor"]),
+        ("async function refreshDebugState()", ["escapeHtml(item.timestamp)", "escapeHtml(item.mode)", "escapeHtml(item.text)", "escapeHtml(item.error)"]),
+        ("async function refreshDebugMemory()", ["escapeHtml(e.summary)", "escapeHtml((e.tags"]),
+    ]:
+        assert fn_marker in dash_html
+        section = dash_html.split(fn_marker, 1)[1].split("\n    }", 1)[0]
+        for expected in expected_calls:
+            assert expected in section, f"Missing {expected} inside {fn_marker}"
+
+    # Behavioral XSS check via Node on the extracted script
+    script_body = dash_html.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+    xss = '<img src=x onerror=alert(1)>"\'&'
+    node_script = f"""
+const elements = new Map();
+function makeEl(id) {{
+  const el = {{ id, innerHTML: "", textContent: "", value: "", checked: false, style: {{}}, classList: {{ toggle() {{}}, add() {{}}, remove() {{}} }}, options: [], appendChild() {{}} }};
+  elements.set(id, el);
+  return el;
+}}
+global.location = {{ origin: "http://127.0.0.1:8765", protocol: "http:", host: "127.0.0.1:8765" }};
+global.window = {{ addEventListener() {{}} }};
+global.document = {{
+  getElementById(id) {{ return elements.get(id) || makeEl(id); }},
+  querySelectorAll() {{ return []; }},
+  createElement() {{ return {{ value: "", textContent: "" }}; }},
+}};
+const payloads = {{
+  "/api/config": {{ debug_mode: false, monitor_index: 1, prompt_overrides: {{}} }},
+  "/api/devices": {{ monitors: [{{ index: 1, name: {json.dumps(xss)} }}], microphones: [{{ index: 2, name: {json.dumps(xss)} }}] }},
+  "/api/prompts/defaults": {{}},
+  "/api/progression": {{
+    level: 1, level_xp: 0, level_xp_next: 100, xp: 0, total_streams: 1,
+    peak_viewers_all_time: 10, total_donations_usd: 0, challenge_streak: 0, best_challenge_streak: 0,
+    rank: {{ name: "New", perk: "None", viewer_ceiling: 100 }},
+    unlocked_achievements: [],
+    achievements_catalog: [{{ id: "a1", title: {json.dumps(xss)}, desc: {json.dumps(xss)} }}],
+    session_goals: [{{ title: {json.dumps(xss)}, xp: 10, current: 0, target: 1, done: false }}],
+    activity_feed: [{{ text: {json.dumps(xss)}, kind: {json.dumps(xss)} }}],
+  }},
+  "/api/debug/state": {{
+    stt_log: [{{ timestamp: {json.dumps(xss)}, mode: {json.dumps(xss)}, duration_sec: 1, latency_ms: 2, text: {json.dumps(xss)}, error: {json.dumps(xss)} }}],
+  }},
+  "/api/debug/memory": {{
+    entries: [{{ index: 0, importance: 5, summary: {json.dumps(xss)}, tags: [{json.dumps(xss)}] }}],
+  }},
+}};
+global.fetch = async (url) => ({{ ok: true, json: async () => payloads[url] }});
+eval({json.dumps(script_body)});
+(async () => {{
+  await loadAll();
+  renderRecap({{ xp_gained: 10, peak_viewers: 50, donations_total: 5, top_donor: {json.dumps(xss)}, challenges_won: 1, challenges_failed: 0, new_regulars: 1 }});
+  await refreshDebugState();
+  await refreshDebugMemory();
+  const ids = ["monitor_index", "mic_device", "achievements-grid", "goals-list", "activity-feed", "recap-grid", "stt-log-list", "memory-list"];
+  const out = {{}};
+  for (const id of ids) out[id] = elements.get(id).innerHTML;
+  console.log(JSON.stringify(out));
+}})();
+"""
+    proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True)
+    rendered = json.loads(proc.stdout)
+    for k, html in rendered.items():
+        assert "<img src=x" not in html, f"Unescaped HTML in {k}: {html}"
+        assert "&lt;img src=x onerror=alert(1)&gt;" in html, f"Expected escaped payload in {k}: {html}"
+

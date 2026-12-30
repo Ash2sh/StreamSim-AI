@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from ai.prompts import get_default_prompts
 from ai.schemas import StreamContext
 from capture.audio import list_microphones
-from config import AppConfig, HotkeyConfig, PromptOverrides, WidgetLayout, resource_path, save_config
+from config import AppConfig, PromptOverrides, WidgetLayout, resource_path, save_config
 from core.cast import CastManager, _seed_regulars
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -249,6 +249,8 @@ def create_app(
         state.stream_context = StreamContext.model_validate(merged)
         if state.stream_context.category.strip().casefold() != prev_cat:
             state.visual_focus = ""
+            state.focus_refresh_pending = False
+            state.focus_refresh_used_in_static_streak = False
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
         return {"stream_context": state.stream_context.model_dump()}
 

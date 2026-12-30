@@ -14,19 +14,19 @@ from ai.stt import SpeechToText, build_stt_initial_prompt
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer, resolve_capture_size
 from config import AppConfig
-from core.cast import CastManager
+from core.cast import CHAT_PALETTE_COLORS, CastManager
 from core.demo_mode import DemoSimulator
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
-from core.progression import ProgressionManager
-from core.state import StreamState
+from core.progression import DEFAULT_VIEWER_CEILING, ProgressionManager
+from core.state import BASELINE_HYPE, StreamState
 from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
 
 _AMBIENT_EMOTES = ("catJAM", "pepeJAM", "Clap", "modCheck", "monkaS", "KEKW")
-_AMBIENT_COLORS = ("#9147FF", "#1E90FF", "#00FF7F", "#FF69B4", "#DAA520")
+_AMBIENT_COLORS = CHAT_PALETTE_COLORS
 
 
 class StreamEngine:
@@ -154,6 +154,8 @@ class StreamEngine:
         self.state.demo_mode = self.config.demo_mode
         self.state.session_started_at = time.time()
         self.state.peak_viewers = self.state.viewers
+        self.state.focus_refresh_pending = False
+        self.state.focus_refresh_used_in_static_streak = False
         if self.progression is not None:
             self.progression.on_stream_start(starting_viewers=self.state.viewers)
             await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
@@ -173,6 +175,8 @@ class StreamEngine:
     async def stop(self) -> Optional[dict[str, Any]]:
         self.state.is_live = False
         self.state.session_started_at = None
+        self.state.focus_refresh_pending = False
+        self.state.focus_refresh_used_in_static_streak = False
         for task in (self._loop_task, self._tick_task):
             if task is not None:
                 task.cancel()
@@ -205,9 +209,9 @@ class StreamEngine:
             await asyncio.sleep(1.0)
             self._tick_counter += 1
             await self.registry.tick_all(self.state, self.bus)
-            # Gentle natural hype decay toward baseline 20 every 6 seconds
-            if self._tick_counter % 6 == 0 and self.state.hype != 20:
-                step = -1 if self.state.hype > 20 else 1
+            # Gentle natural hype decay toward baseline every 6 seconds
+            if self._tick_counter % 6 == 0 and self.state.hype != BASELINE_HYPE:
+                step = -1 if self.state.hype > BASELINE_HYPE else 1
                 self.state.adjust_hype(step)
                 await self.bus.publish(
                     "ws.broadcast",
@@ -239,14 +243,25 @@ class StreamEngine:
                 self.state.add_speech("[voice clip attached]")
 
         has_voice = bool(speech_text or wav_bytes)
+        force_focus_refresh = bool(
+            self.state.focus_refresh_pending and not self.state.focus_refresh_used_in_static_streak
+        )
+        self.state.focus_refresh_pending = False
+
         jpeg_bytes = None
         skipped = False
         if self.screen is not None:
             jpeg_bytes, skipped = await asyncio.to_thread(
                 self.screen.capture_if_changed,
                 self.config.monitor_index,
-                False,
+                force_focus_refresh,
             )
+            if force_focus_refresh:
+                self.state.focus_refresh_pending = False
+                self.state.focus_refresh_used_in_static_streak = True
+            elif not skipped:
+                self.state.focus_refresh_used_in_static_streak = False
+                self.state.focus_refresh_pending = False
 
         if skipped and not has_voice:
             await self.maybe_emit_quiet_ambient()
@@ -354,11 +369,16 @@ class StreamEngine:
                 self.state.stream_context.topic = upd.topic
             self.state.stream_context.vibe = upd.vibe
 
+        prev_focus = self.state.visual_focus.strip()
         next_focus = (resp.next_focus or "").strip()
+        if category_changed:
+            self.state.focus_refresh_used_in_static_streak = False
+            self.state.focus_refresh_pending = False
+            self.state.visual_focus = ""
         if next_focus:
             self.state.visual_focus = next_focus
-        elif category_changed:
-            self.state.visual_focus = ""
+            if next_focus != prev_focus and not self.state.focus_refresh_used_in_static_streak:
+                self.state.focus_refresh_pending = True
 
         # Process streamer reply -> viewer personal_notes + promotions
         for iu in resp.interaction_updates:
@@ -411,11 +431,11 @@ class StreamEngine:
         self._flush_cast_promotions()
 
         # Organic viewer count drift scaled by hype & channel rank perks
-        ceiling = 250
+        ceiling = DEFAULT_VIEWER_CEILING
         growth_bonus = 0
         if self.progression is not None:
             rank = self.progression.channel_rank()
-            ceiling = int(rank.get("viewer_ceiling", 250))
+            ceiling = int(rank.get("viewer_ceiling", DEFAULT_VIEWER_CEILING))
             growth_bonus = int(rank.get("growth_bonus", 0))
             self.progression.record_hype(self.state.hype)
 

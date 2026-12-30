@@ -4,8 +4,6 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 from core.event_bus import EventBus
 from media.sound import MediaQueue
 from media.tts import VOICE_POOL, TTSGenerator
