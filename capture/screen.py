@@ -209,7 +209,7 @@ def widget_layout_to_rects(layout: Any, width: int, height: int) -> list[tuple[i
     if layout is None or width <= 0 or height <= 0:
         return []
     rects: list[tuple[int, int, int, int]] = []
-    for name in ("chat", "stats", "donation", "challenge"):
+    for name in ("chat", "stats", "donation", "challenge", "poll"):
         wrect = getattr(layout, name, None)
         if wrect is None:
             continue

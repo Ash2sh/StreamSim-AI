@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ai.schemas import StreamContext
+from core.memory_summarizer import SpacedSummarizer
 from core.mood import MoodTracker
 
 _DEDUP_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
@@ -99,6 +100,39 @@ class ActiveChallenge:
         return max(0, self.duration_sec - elapsed)
 
 
+@dataclass
+class ActivePoll:
+    poll_id: str
+    question: str
+    options: list[str]
+    votes: list[int]
+    started_at: float = field(default_factory=time.time)
+    duration_sec: float = 45.0
+    ended: bool = False
+    winner_index: Optional[int] = None
+    resolved_at: float = 0.0
+
+    def to_dict(self, now: Optional[float] = None) -> dict[str, Any]:
+        ts = time.time() if now is None else now
+        total = sum(self.votes)
+        if total > 0:
+            pcts = [int(round((v / total) * 100)) for v in self.votes]
+        else:
+            pcts = [0 for _ in self.votes]
+        rem = 0 if self.ended else max(0, int(round(self.duration_sec - (ts - self.started_at))))
+        return {
+            "poll_id": self.poll_id,
+            "question": self.question,
+            "options": list(self.options),
+            "votes": list(self.votes),
+            "percentages": pcts,
+            "total_votes": total,
+            "remaining_sec": rem,
+            "ended": self.ended,
+            "winner_index": self.winner_index,
+        }
+
+
 class StreamState:
     """Live in-memory state for the active stream session."""
 
@@ -114,6 +148,7 @@ class StreamState:
         self.last_donation_at: float = 0.0
         self.last_donation_user: str = ""
         self.last_challenge_ended_at: float = 0.0
+        self.last_poll_ended_at: float = 0.0
 
         self.stream_context: StreamContext = StreamContext()
         self.mood: MoodTracker = MoodTracker()
@@ -127,8 +162,10 @@ class StreamState:
         self.recent_messages: deque[dict[str, Any]] = deque(maxlen=24)
         self.pending_threads: deque[PendingThread] = deque(maxlen=5)
         self.session_timeline: deque[dict[str, Any]] = deque(maxlen=12)
+        self.summarizer: SpacedSummarizer = SpacedSummarizer()
 
         self.active_challenge: Optional[ActiveChallenge] = None
+        self.active_poll: Optional[ActivePoll] = None
 
     def add_scene(self, summary: str) -> None:
         clean = " ".join((summary or "").split())
@@ -143,6 +180,9 @@ class StreamState:
         if self.recent_scenes and _is_similar_scene(self.recent_scenes[-1][1], compact):
             self.recent_scenes[-1] = (now, compact)
             return
+        if self.recent_scenes.maxlen and len(self.recent_scenes) >= self.recent_scenes.maxlen:
+            _, evicted_scene = self.recent_scenes.popleft()
+            self.summarizer.on_evicted_scene(evicted_scene)
         self.recent_scenes.append((now, compact))
 
     def add_speech(self, transcript: str) -> None:
@@ -169,6 +209,9 @@ class StreamState:
         )
 
     def add_message(self, msg: dict[str, Any]) -> None:
+        if self.recent_messages.maxlen and len(self.recent_messages) >= self.recent_messages.maxlen:
+            evicted = self.recent_messages.popleft()
+            self.summarizer.on_evicted_message(evicted)
         self.recent_messages.append(msg)
 
     def is_duplicate_message(self, user: str, text: str) -> bool:
@@ -263,9 +306,12 @@ class StreamState:
         self.recent_messages.clear()
         self.pending_threads.clear()
         self.session_timeline.clear()
+        self.summarizer.reset()
         self.active_challenge = None
+        self.active_poll = None
         self.last_donation_user = ""
         self.last_challenge_ended_at = 0.0
+        self.last_poll_ended_at = 0.0
         self.hype = BASELINE_HYPE
 
     def to_ws_payload(self) -> dict[str, Any]:

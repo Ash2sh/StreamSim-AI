@@ -128,6 +128,10 @@ def create_app(
     async def get_emotes() -> dict[str, str]:
         return get_emote_manager().get_all_emotes()
 
+    @app.get("/api/emotes/meta")
+    async def get_emotes_meta() -> dict[str, Any]:
+        return {"zero_width": get_emote_manager().get_zero_width_emotes()}
+
     @app.post("/api/emotes/refresh")
     async def refresh_emotes() -> dict[str, Any]:
         mgr = get_emote_manager()
@@ -528,6 +532,34 @@ def create_app(
             "llm_status": llm_status,
         }
 
+    @app.get("/api/memories")
+    async def list_memories() -> dict[str, Any]:
+        entries = memory.list_entries()
+        return {"count": len(entries), "entries": entries}
+
+    @app.put("/api/memories/{index}")
+    async def update_memory_entry(index: int, body: dict[str, Any]) -> dict[str, Any]:
+        ok = memory.update_entry(
+            index,
+            summary=body.get("summary"),
+            tags=body.get("tags"),
+            keywords=body.get("keywords"),
+            sticky_ticks=body.get("sticky_ticks"),
+            cooldown_sec=body.get("cooldown_sec"),
+            importance=body.get("importance"),
+        )
+        if not ok:
+            raise HTTPException(status_code=404, detail="Memory index out of range")
+        memory.save()
+        return {"updated": index, "entries": memory.list_entries()}
+
+    @app.delete("/api/memories/{index}")
+    async def delete_memory_entry(index: int) -> dict[str, Any]:
+        if not memory.delete_entry(index):
+            raise HTTPException(status_code=404, detail="Memory index out of range")
+        memory.save()
+        return {"deleted": index, "count": len(memory.entries)}
+
     @app.get("/api/debug/memory")
     async def get_debug_memory() -> dict[str, Any]:
         _require_debug()
@@ -609,6 +641,8 @@ def create_app(
             await ws.send_json({"type": "progression_update", "payload": progression.to_payload()})
         if overlay_ctrl is not None:
             await ws.send_json({"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
+        if state.active_poll is not None:
+            await ws.send_json({"type": "poll_update", "payload": state.active_poll.to_dict()})
         await ws.send_json(
             {
                 "type": "stt_status",

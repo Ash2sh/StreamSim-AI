@@ -370,3 +370,161 @@ html, body {
     transform: scale(1);
   }
 }
+
+.poll-slot {
+  width: 100%;
+}
+
+.poll-card {
+  background: rgba(16, 16, 22, 0.90);
+  border: 1px solid rgba(145, 71, 255, 0.45);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  animation: slideIn 0.2s ease-out;
+}
+
+.poll-card.is-ended {
+  border-color: rgba(0, 230, 150, 0.65);
+}
+
+.poll-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.poll-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #c8a8ff;
+  text-transform: uppercase;
+}
+
+.poll-question {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f4f4f8;
+  margin-bottom: 7px;
+  line-height: 1.25;
+}
+
+.poll-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.poll-option {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  padding: 4px 8px;
+}
+
+.poll-bar-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: rgba(145, 71, 255, 0.36);
+  transition: transform 0.28s ease-out;
+  pointer-events: none;
+}
+
+.poll-option.is-winner .poll-bar-fill {
+  background: rgba(0, 210, 130, 0.42);
+}
+
+.poll-option-row {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #f0f0f5;
+}
+
+.poll-option.is-winner .poll-option-label {
+  font-weight: 700;
+  color: #8cffcb;
+}
+
+.poll-option-pct {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: #d4d4e0;
+  flex-shrink: 0;
+}
+
+.chat-reply-hdr {
+  font-size: 11px;
+  color: rgba(212, 212, 224, 0.72);
+  border-left: 2px solid rgba(145, 71, 255, 0.75);
+  padding-left: 6px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-main {
+  display: block;
+}
+
+.chat-line.is-action .chat-user,
+.chat-line.is-action .chat-text {
+  font-style: italic;
+}
+
+.chat-emote-stack {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.chat-emote-zw {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.chat-user.paint-sunset {
+  background: linear-gradient(90deg, #ff7e5f, #feb47b);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.chat-user.paint-cyber {
+  background: linear-gradient(90deg, #00f2fe, #4facfe, #c471ed);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.chat-user.paint-aurora {
+  background: linear-gradient(90deg, #43e97b, #38f9d7);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.chat-user.paint-gold {
+  background: linear-gradient(90deg, #f6d365, #fda085);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.chat-user.paint-neon {
+  background: linear-gradient(90deg, #f953c6, #b91d73);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}

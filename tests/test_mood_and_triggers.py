@@ -50,14 +50,9 @@ def test_voice_triggers_mic_check_poll_and_pause_ru_en(tmp_data_dir: Path) -> No
     assert r_en is not None and r_en.kind == "mic_check"
     assert 3 <= len(r_en.messages) <= 4
 
-    # 2. Quick A/B poll
-    p_ru = match_voice_trigger("1 или 2 выбираем", cast=cast, language="ru")
-    assert p_ru is not None and p_ru.kind == "poll"
-    assert 4 <= len(p_ru.messages) <= 6
-
-    p_en = match_voice_trigger("left or right?", cast=cast, language="en")
-    assert p_en is not None and p_en.kind == "poll"
-    assert 4 <= len(p_en.messages) <= 6
+    # 2. Choice questions should NOT trigger a canned regex poll (handled by AI poll feature / LLM)
+    assert match_voice_trigger("1 или 2 выбираем", cast=cast, language="ru") is None
+    assert match_voice_trigger("left or right?", cast=cast, language="en") is None
 
     # 3. Reading pause & resume
     pause_ru = match_voice_trigger("пауза чат, дайте почитать", cast=cast, language="ru")

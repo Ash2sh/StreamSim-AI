@@ -583,3 +583,94 @@ def test_overlay_and_dashboard_ws_use_exponential_backoff() -> None:
         assert "30000" in src
     assert "/api/emotes" in overlay_js
 
+
+def test_chat_visuals_reply_header_zerowidth_paint_action_and_40_node_cap(tmp_data_dir: Path) -> None:
+    import shutil
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+
+    chat_js = (Path(__file__).resolve().parent.parent / "overlay" / "web" / "widgets" / "chat.js").read_text(
+        encoding="utf-8"
+    )
+    script = """
+const handlers = new Map();
+const feedChildren = [];
+const feed = {
+  children: feedChildren,
+  get firstElementChild() { return feedChildren[0] || null; },
+  appendChild(el) { feedChildren.push(el); },
+  removeChild(el) { const idx = feedChildren.indexOf(el); if (idx >= 0) feedChildren.splice(idx, 1); },
+};
+global.window = {
+  OverlayWidgets: {
+    register(name, fn) { handlers.set(name, fn); },
+    getEmotes() {
+      return {
+        KEKW: "/assets/emotes/KEKW.webp",
+        cvHazmat: "/assets/emotes/cvHazmat.webp",
+      };
+    },
+    getZeroWidthEmotes() {
+      return new Set(["cvHazmat"]);
+    },
+    escapeHtml(s) {
+      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+    },
+  },
+};
+global.document = {
+  getElementById(id) { return id === "chat-feed" ? feed : null; },
+  createElement() { return { className: "", dataset: {}, innerHTML: "" }; },
+};
+""" + chat_js + """
+const chatHandler = handlers.get("chat_message");
+chatHandler({ msg_id: "a1", user: "Alice", color: "#ff69b4", badges: [], text: "nice boss fight", name_paint: "sunset" });
+chatHandler({ msg_id: "b1", user: "Bob", color: "#1e90ff", badges: [], text: "@Alice agreed 100%!" });
+chatHandler({ msg_id: "c1", user: "Carol", color: "#00ff7f", badges: [], text: "KEKW cvHazmat" });
+chatHandler({ msg_id: "d1", user: "Dave", color: "#daa520", badges: [], text: "/me waves at chat" });
+chatHandler({ msg_id: "e1", user: "Eve", color: "#fff", badges: [], text: "@GhostUser hello" });
+
+const aliceHtml = feedChildren[0].innerHTML;
+const bobHtml = feedChildren[1].innerHTML;
+const carolHtml = feedChildren[2].innerHTML;
+const daveEl = feedChildren[3];
+const eveHtml = feedChildren[4].innerHTML;
+
+for (let i = 0; i < 45; i++) {
+  chatHandler({ msg_id: "x" + i, user: "U" + i, color: "#fff", badges: [], text: "msg " + i });
+}
+
+console.log(JSON.stringify({
+  hasPaint: aliceHtml.includes("paint-sunset"),
+  hasReplyHdr: bobHtml.includes("chat-reply-hdr") && bobHtml.includes("Replying to @Alice"),
+  hasZeroWidthStack: carolHtml.includes("chat-emote-stack") && carolHtml.includes("chat-emote-zw"),
+  isActionClass: daveEl.className.includes("is-action"),
+  actionStrippedPrefix: !daveEl.innerHTML.includes("/me "),
+  unknownNoReplyHdr: !eveHtml.includes("chat-reply-hdr"),
+  nodeCountAfter50: feedChildren.length,
+}));
+"""
+    res = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=True)
+    out = json.loads(res.stdout.strip())
+    assert out == {
+        "hasPaint": True,
+        "hasReplyHdr": True,
+        "hasZeroWidthStack": True,
+        "isActionClass": True,
+        "actionStrippedPrefix": True,
+        "unknownNoReplyHdr": True,
+        "nodeCountAfter50": 40,
+    }
+
+
+def test_emotes_meta_endpoint(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    c = TestClient(app)
+    r = c.get("/api/emotes/meta")
+    assert r.status_code == 200
+    data = r.json()
+    assert "zero_width" in data
+    assert "cvHazmat" in data["zero_width"]
+
+

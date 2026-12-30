@@ -110,6 +110,8 @@ def get_active_window_info(
             out["process"] = proc
         if title:
             out["title"] = title
+        if raw_title:
+            out["raw_title"] = raw_title
         return out
     except Exception as exc:
         logger.debug("get_active_window_info failed: %s", exc)

@@ -11,13 +11,15 @@ from ai.client import LLMClient, is_local_api_url
 from ai.prompts import build_system_prompt, build_user_context
 from ai.schemas import LLMResponse
 from ai.stt import SpeechToText, build_stt_initial_prompt
+from ai.turn_detector import TurnDetector
 from capture.audio import AudioCapturer
+from capture.privacy_guard import is_window_blocked
 from capture.screen import ScreenCapturer, resolve_capture_size
 from capture.system_audio import SystemAudioMonitor
 from capture.window_info import get_active_window_info
 from config import AppConfig
 from core.cast import CHAT_PALETTE_COLORS, CastManager, sanitize_username
-from core.chat_effects import build_greeting_wave
+from core.chat_effects import ChatpopGate, build_greeting_wave
 from core.content_filter import contains_unsafe_content
 from core.echo_guard import TTSEchoGuard
 from core.demo_mode import DemoSimulator
@@ -26,6 +28,7 @@ from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.progression import DEFAULT_VIEWER_CEILING, ProgressionManager
+from core.sincerity import detect_sincerity_mode
 from core.state import BASELINE_HYPE, DEFAULT_STARTING_VIEWERS, MAX_CONSECUTIVE_SKIPS, StreamState
 from core.usernames import get_username_pool
 
@@ -130,6 +133,11 @@ class StreamEngine:
         self.quiet_ambient_sec: float = 18.0
         self._primary_activity_process: str = ""
         self.echo_guard = TTSEchoGuard(bus=bus)
+        self.turn_detector = TurnDetector()
+        self.chatpop_gate = ChatpopGate(cooldown_sec=30.0)
+        self.chatpop_delay_sec: float = 0.4
+        self._pending_speech_frag: str = ""
+        self._pending_speech_at: float = 0.0
 
     def apply_config(self, cfg: AppConfig) -> None:
         """Hot-reload AI provider, STT, feature, and capture settings when config changes."""
@@ -211,6 +219,8 @@ class StreamEngine:
 
         if not self.config.demo_mode and self.audio is not None:
             self.audio.on_utterance = self._on_audio_utterance_threadsafe
+            self.audio.on_speech_start = self._on_speech_start_threadsafe
+            self.audio.turn_endpoint_checker = self.turn_detector.is_audio_turn_complete
             self.audio.muted = self.state.mic_muted
             try:
                 if hasattr(self.audio, "enter_live_mode"):
@@ -295,6 +305,14 @@ class StreamEngine:
         with contextlib.suppress(RuntimeError):
             self._event_loop.call_soon_threadsafe(self._enqueue_speech_on_loop, (audio_arr, vol))
 
+    def _on_speech_start_threadsafe(self) -> None:
+        if self._event_loop is None or self._event_loop.is_closed():
+            return
+        with contextlib.suppress(RuntimeError):
+            self._event_loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self.bus.publish("pacer.cancel_pending", {}))
+            )
+
     async def _feature_tick_loop(self) -> None:
         while self.state.is_live:
             await asyncio.sleep(1.0)
@@ -338,9 +356,27 @@ class StreamEngine:
                 speech_text = ""
                 continue
             if speech_text:
+                if self._pending_speech_frag:
+                    speech_text = f"{self._pending_speech_frag} {speech_text}".strip()
+                    self._pending_speech_frag = ""
+                    self._pending_speech_at = 0.0
                 self.state.add_speech(speech_text)
             elif wav_bytes is not None:
                 self.state.add_speech("[voice clip attached]")
+
+        if (
+            speech_text
+            and self._speech_queue.empty()
+            and not self.turn_detector.is_text_turn_complete(speech_text, silence_sec=self.config.vad_silence_sec)
+        ):
+            self._pending_speech_frag = speech_text
+            self._pending_speech_at = time.monotonic()
+            return 0.45
+
+        if not speech_text and self._pending_speech_frag and (time.monotonic() - self._pending_speech_at) >= 1.2:
+            speech_text = self._pending_speech_frag
+            self._pending_speech_frag = ""
+            self._pending_speech_at = 0.0
 
         has_voice = bool(speech_text or wav_bytes)
 
@@ -378,9 +414,18 @@ class StreamEngine:
             )
         )
 
+        privacy_blocked, privacy_reason = is_window_blocked(
+            active_window,
+            enabled=self.config.privacy_guard_enabled,
+            denylist=self.config.privacy_denylist,
+        )
+
         jpeg_bytes = None
         skipped = False
-        if self.screen is not None:
+        if privacy_blocked:
+            skipped = True
+            active_window = None
+        elif self.screen is not None:
             jpeg_bytes, skipped = await asyncio.to_thread(
                 self.screen.capture_if_changed,
                 self.config.monitor_index,
@@ -390,6 +435,7 @@ class StreamEngine:
         now_mono = time.monotonic()
         heartbeat_due = (
             skipped
+            and not privacy_blocked
             and not has_voice
             and not self.state.is_chat_paused()
             and (now_mono - self._last_llm_at) >= self.config.heartbeat_interval_sec
@@ -399,9 +445,10 @@ class StreamEngine:
             if (now_mono - self._last_skip_log_at) >= 15.0:
                 self._last_skip_log_at = now_mono
                 logger.info(
-                    "[TICK] skipped=static win=%s activity=%s",
+                    "[TICK] skipped=%s win=%s activity=%s",
+                    f"privacy({privacy_reason})" if privacy_blocked else "static",
                     _format_window_label(active_window),
-                    getattr(self.screen, "last_activity", "static") if self.screen else "none",
+                    "privacy_blocked" if privacy_blocked else (getattr(self.screen, "last_activity", "static") if self.screen else "none"),
                 )
             await self.maybe_emit_quiet_ambient()
             return 1.0
@@ -409,8 +456,12 @@ class StreamEngine:
         if not has_voice:
             voice_volume = "normal"
 
-        screen_activity = getattr(self.screen, "last_activity", "active") if self.screen is not None else "active"
-        if window_changed:
+        screen_activity = (
+            "privacy_blocked"
+            if privacy_blocked
+            else (getattr(self.screen, "last_activity", "active") if self.screen is not None else "active")
+        )
+        if window_changed and not privacy_blocked:
             screen_activity = "scene_change"
         can_skip = (not has_voice) and (not heartbeat_due) and (self.state.consecutive_skips < MAX_CONSECUTIVE_SKIPS)
 
@@ -425,6 +476,12 @@ class StreamEngine:
             q_text = speech_text or f"{self.state.stream_context.category} {self.state.stream_context.topic}"
             query_emb = await self.client.embed(q_text)
 
+        sincerity_mode = detect_sincerity_mode(
+            speech_text=speech_text,
+            recent_speeches=[t for _, t in list(self.state.recent_speeches)[-3:]],
+            mood_state=self.state.mood.to_context_dict(),
+        )
+        self._tick_counter += 1
         user_ctx = build_user_context(
             state=self.state,
             cast=self.cast,
@@ -442,6 +499,9 @@ class StreamEngine:
             can_skip=can_skip,
             conversational_heartbeat=heartbeat_due,
             desktop_audio=desktop_audio,
+            sincerity_mode=sincerity_mode,
+            tick_index=self._tick_counter,
+            privacy_paused=privacy_blocked,
         )
         dyn_temp = self.state.mood.suggested_temperature(self.config.llm_temperature)
         self.client.temperature = dyn_temp
@@ -462,6 +522,17 @@ class StreamEngine:
         )
         self._last_llm_at = time.monotonic()
         await self.bus.publish("llm.inflight", {"active": True})
+        chatpop_task: Optional[asyncio.Task[None]] = None
+        if (voice_volume in ("loud", "shouting") or desktop_audio == "spike") and self.chatpop_gate.try_acquire():
+            async def _emit_chatpop() -> None:
+                await asyncio.sleep(max(0.01, float(self.chatpop_delay_sec)))
+                msg = self.chatpop_gate.build_message(
+                    language=self.config.chat_language,
+                    include_streamers=self.config.include_streamers,
+                )
+                await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})
+
+            chatpop_task = asyncio.create_task(_emit_chatpop())
         try:
             resp = await self.client.analyze(
                 self.system_prompt,
@@ -470,6 +541,10 @@ class StreamEngine:
                 wav_bytes=wav_bytes,
             )
         finally:
+            if chatpop_task is not None and not chatpop_task.done():
+                chatpop_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await chatpop_task
             await self.bus.publish("llm.inflight", {"active": False})
         await self.apply_llm_response(
             resp,
@@ -644,6 +719,8 @@ class StreamEngine:
                 "text": m.text,
                 "is_echo": False,
             }
+            if profile.name_paint:
+                msg_dict["name_paint"] = profile.name_paint
             self.state.add_message(msg_dict)
             queued_msgs.append(msg_dict)
 
@@ -667,6 +744,7 @@ class StreamEngine:
             self.progression.update_peak_viewers(self.state.viewers)
 
         if queued_msgs:
+            self.cast.record_turn_speakers(qm["user"] for qm in queued_msgs)
             for qm in queued_msgs:
                 logger.info("[CHAT] [%s] %s: %s", qm["tier"], qm["user"], qm["text"])
             await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})

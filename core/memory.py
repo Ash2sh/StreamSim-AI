@@ -16,6 +16,15 @@ logger = logging.getLogger(__name__)
 
 MAX_MEMORIES = 150
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+_QUOTE_CHARS = "\"'«»“”„`"
+
+
+def strip_memory_quotes(text: str) -> str:
+    """Strip quote marks on memory writes to prevent quote-repetition loops."""
+    clean = str(text or "")
+    for ch in _QUOTE_CHARS:
+        clean = clean.replace(ch, "")
+    return " ".join(clean.split()).strip()
 
 
 def _tokenize(text: str) -> list[str]:
@@ -52,6 +61,11 @@ class MemoryEntry(BaseModel):
 
     summary: str
     tags: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    sticky_ticks: int = Field(default=0, ge=0, le=10)
+    cooldown_sec: float = Field(default=180.0, ge=0.0, le=3600.0)
+    last_triggered_at: float = 0.0
+    sticky_until_tick: int = 0
     importance: int = Field(default=3, ge=1, le=5)
     created_at: float = Field(default_factory=time.time)
     embedding: Optional[list[float]] = None
@@ -100,7 +114,7 @@ class StreamMemory:
         dim: Optional[int] = None
         for i, entry in enumerate(self.entries):
             tag_tokens: list[str] = []
-            for tag in entry.tags:
+            for tag in [*entry.tags, *entry.keywords]:
                 clean = tag.casefold().strip()
                 if clean:
                     tag_tokens.append(clean)
@@ -131,10 +145,18 @@ class StreamMemory:
         tags: Optional[list[str]] = None,
         importance: int = 3,
         embedding: Optional[list[float]] = None,
+        keywords: Optional[list[str]] = None,
+        sticky_ticks: int = 0,
+        cooldown_sec: float = 180.0,
     ) -> MemoryEntry:
-        clean_summary = summary.strip()
+        clean_summary = strip_memory_quotes(summary)
         clean_tags = [t.casefold().strip() for t in (tags or []) if t.strip()]
+        clean_keywords = [k.casefold().strip() for k in (keywords or []) if str(k).strip()]
+        if not clean_keywords and clean_tags:
+            clean_keywords = list(clean_tags[:4])
         imp = max(1, min(5, int(importance)))
+        sticky = max(0, min(10, int(sticky_ticks)))
+        cd = max(0.0, min(3600.0, float(cooldown_sec)))
 
         new_norm = " ".join(_tokenize(clean_summary))
         new_tokens = frozenset(_tokenize(clean_summary))
@@ -149,6 +171,9 @@ class StreamMemory:
                 existing.importance = max(existing.importance, imp)
                 merged_tags = list(dict.fromkeys([*existing.tags, *clean_tags]))
                 existing.tags = merged_tags
+                if clean_keywords:
+                    existing.keywords = list(dict.fromkeys([*existing.keywords, *clean_keywords]))
+                existing.sticky_ticks = max(existing.sticky_ticks, sticky)
                 if len(clean_summary) > len(existing.summary):
                     existing.summary = clean_summary
                 existing.created_at = now
@@ -160,6 +185,9 @@ class StreamMemory:
         entry = MemoryEntry(
             summary=clean_summary,
             tags=clean_tags,
+            keywords=clean_keywords,
+            sticky_ticks=sticky,
+            cooldown_sec=cd,
             importance=imp,
             created_at=now,
             embedding=embedding,
@@ -180,14 +208,96 @@ class StreamMemory:
         )
         self.entries = self.entries[:MAX_MEMORIES]
 
+    def list_entries(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "index": i,
+                "summary": e.summary,
+                "tags": list(e.tags),
+                "keywords": list(e.keywords),
+                "sticky_ticks": e.sticky_ticks,
+                "cooldown_sec": e.cooldown_sec,
+                "importance": e.importance,
+                "has_embedding": bool(e.embedding),
+            }
+            for i, e in enumerate(self.entries)
+        ]
+
+    def update_entry(
+        self,
+        index: int,
+        summary: Optional[str] = None,
+        tags: Optional[list[str]] = None,
+        keywords: Optional[list[str]] = None,
+        sticky_ticks: Optional[int] = None,
+        cooldown_sec: Optional[float] = None,
+        importance: Optional[int] = None,
+    ) -> bool:
+        if index < 0 or index >= len(self.entries):
+            return False
+        entry = self.entries[index]
+        if summary is not None:
+            clean = strip_memory_quotes(summary)
+            if clean:
+                entry.summary = clean
+        if tags is not None:
+            entry.tags = [str(t).casefold().strip() for t in tags if str(t).strip()]
+        if keywords is not None:
+            entry.keywords = [str(k).casefold().strip() for k in keywords if str(k).strip()]
+        if sticky_ticks is not None:
+            entry.sticky_ticks = max(0, min(10, int(sticky_ticks)))
+        if cooldown_sec is not None:
+            entry.cooldown_sec = max(0.0, min(3600.0, float(cooldown_sec)))
+        if importance is not None:
+            entry.importance = max(1, min(5, int(importance)))
+        self._rebuild_index()
+        return True
+
+    def delete_entry(self, index: int) -> bool:
+        if index < 0 or index >= len(self.entries):
+            return False
+        self.entries.pop(index)
+        self._rebuild_index()
+        return True
+
     def retrieve(
         self,
         query: str,
         top_k: int = 3,
         query_embedding: Optional[list[float]] = None,
+        tick_index: Optional[int] = None,
+        now: Optional[float] = None,
     ) -> list[dict[str, Any]]:
         if not self.entries or top_k <= 0:
             return []
+
+        ts = time.time() if now is None else float(now)
+
+        def _is_sticky(e: MemoryEntry) -> bool:
+            return tick_index is not None and e.sticky_until_tick >= tick_index
+
+        def _is_on_cooldown(e: MemoryEntry) -> bool:
+            if tick_index is None or _is_sticky(e):
+                return False
+            return e.cooldown_sec > 0.0 and e.last_triggered_at > 0.0 and (ts - e.last_triggered_at) < e.cooldown_sec
+
+        def _mark_triggered(chosen: list[tuple[float, MemoryEntry]]) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for s, e in chosen[:top_k]:
+                if tick_index is not None:
+                    was_sticky = _is_sticky(e)
+                    e.last_triggered_at = ts
+                    if e.sticky_ticks > 0 and not was_sticky:
+                        e.sticky_until_tick = tick_index + e.sticky_ticks
+                out.append(
+                    {
+                        "summary": e.summary,
+                        "tags": e.tags,
+                        "importance": e.importance,
+                        "score": round(float(s), 4),
+                    }
+                )
+            return out
 
         if query_embedding is not None and self._emb_matrix is not None:
             q = np.asarray(query_embedding, dtype=np.float32)
@@ -195,47 +305,42 @@ class StreamMemory:
             if q_norm > 0.0 and q.shape[0] == self._emb_matrix.shape[1]:
                 q_unit = q / q_norm
                 sims = self._emb_matrix @ q_unit
-                order = np.argsort(sims)[::-1][:top_k]
-                results: list[dict[str, Any]] = []
+                order = np.argsort(sims)[::-1]
+                emb_scored: list[tuple[float, MemoryEntry]] = []
                 for pos in order:
                     entry = self.entries[self._emb_indices[int(pos)]]
-                    results.append(
-                        {
-                            "summary": entry.summary,
-                            "tags": entry.tags,
-                            "importance": entry.importance,
-                            "score": round(float(sims[int(pos)]), 4),
-                        }
-                    )
-                return results
+                    if _is_on_cooldown(entry):
+                        continue
+                    emb_scored.append((float(sims[int(pos)]), entry))
+                    if len(emb_scored) >= top_k:
+                        break
+                if emb_scored:
+                    return _mark_triggered(emb_scored)
 
         # Pure-Python BM25-lite / keyword-tag overlap + importance + recency decay
+        q_lower = query.casefold()
         q_tokens = frozenset(_tokenize(query))
-        now = time.time()
         scored: list[tuple[float, MemoryEntry]] = []
         for idx, entry in enumerate(self.entries):
+            if _is_on_cooldown(entry):
+                continue
+            sticky_bonus = 6.0 if _is_sticky(entry) else 0.0
+            kw_hits = sum(1 for kw in entry.keywords if kw and kw in q_lower)
             doc_tokens, tag_tokens = self._token_cache[idx]
             overlap = len(q_tokens & doc_tokens) if q_tokens else 0
             tag_bonus = 1.5 * len(q_tokens & tag_tokens) if q_tokens else 0.0
-            age_hours = max(0.0, (now - entry.created_at) / 3600.0)
+            age_hours = max(0.0, (ts - entry.created_at) / 3600.0)
             recency = 1.0 / (1.0 + 0.05 * age_hours)
-            score = (overlap * 2.0) + tag_bonus + (entry.importance * 0.4) + recency
-            if overlap > 0 or not q_tokens:
+            score = sticky_bonus + (kw_hits * 3.0) + (overlap * 2.0) + tag_bonus + (entry.importance * 0.4) + recency
+            if sticky_bonus > 0.0 or kw_hits > 0 or overlap > 0 or not q_tokens:
                 scored.append((score, entry))
 
         if not scored:
             scored = [
-                ((e.importance * 0.5) + (1.0 / (1.0 + max(0.0, (now - e.created_at) / 3600.0))), e)
+                ((e.importance * 0.5) + (1.0 / (1.0 + max(0.0, (ts - e.created_at) / 3600.0))), e)
                 for e in self.entries
+                if not _is_on_cooldown(e)
             ]
 
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [
-            {
-                "summary": e.summary,
-                "tags": e.tags,
-                "importance": e.importance,
-                "score": round(s, 4),
-            }
-            for s, e in scored[:top_k]
-        ]
+        return _mark_triggered(scored)

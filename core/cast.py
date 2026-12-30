@@ -5,8 +5,9 @@ import logging
 import random
 import re
 import time
+from collections import deque
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -52,6 +53,19 @@ CHAT_PALETTE_COLORS = (
     "#FF7F50",
 )
 _NEWCOMER_COLORS = CHAT_PALETTE_COLORS
+NAME_PAINT_PRESETS = ("sunset", "cyber", "aurora", "gold", "neon")
+
+
+def compute_bond_tier(messages_seen: int, tier: ViewerTier, badges: Optional[list[str]] = None) -> str:
+    """Derive relationship bond depth (stranger -> acquaintance -> regular -> companion)."""
+    is_vip_or_mod = tier == ViewerTier.MOD or ("vip" in (badges or ()))
+    if messages_seen >= 25 or (is_vip_or_mod and messages_seen >= 15):
+        return "companion"
+    if messages_seen >= 10 or tier in (ViewerTier.REGULAR, ViewerTier.MOD):
+        return "regular"
+    if messages_seen >= 3 or tier == ViewerTier.FAMILIAR:
+        return "acquaintance"
+    return "stranger"
 
 
 def _get_emote_names_lower() -> frozenset[str]:
@@ -134,6 +148,7 @@ class ViewerProfile(BaseModel):
     total_donated: float = 0.0
     personal_notes: list[str] = Field(default_factory=list)
     traits: dict[str, Any] = Field(default_factory=dict)
+    name_paint: str = ""
     first_seen: float = Field(default_factory=time.time)
     last_seen: float = Field(default_factory=time.time)
 
@@ -201,6 +216,7 @@ def _seed_regulars() -> dict[str, ViewerProfile]:
                 streamer_replies=3 + (3 - i),
                 total_donated=50.0 if i == 0 else 0.0,
                 personal_notes=[_ARCHETYPE_SEED_NOTES.get(arch, "Longtime stream regular")],
+                name_paint=NAME_PAINT_PRESETS[i % len(NAME_PAINT_PRESETS)] if i < 2 else "",
                 last_seen=now,
             )
         )
@@ -215,6 +231,7 @@ class CastManager:
         self.viewers: dict[str, ViewerProfile] = {}
         self.promoted_recent: list[str] = []
         self._pending_promotions: list[tuple[str, str, str]] = []
+        self._recent_speakers: deque[set[str]] = deque(maxlen=3)
         self.load()
         if bus is not None:
             bus.subscribe("donation.accepted", self._on_donation_accepted)
@@ -425,22 +442,49 @@ class CastManager:
         self._evaluate_promotion(v)
         self.save()
 
+    def record_turn_speakers(self, users: Iterable[str]) -> None:
+        names = {str(u).strip().casefold() for u in users if str(u).strip()}
+        if names:
+            self._recent_speakers.append(names)
+
     def sample_known_viewers(
         self,
         regular_count: int = 4,
         familiar_count: int = 2,
+        mentioned_users: Optional[Iterable[str]] = None,
+        recent_speakers: Optional[Iterable[str]] = None,
     ) -> list[dict[str, Any]]:
+        mention_set = {str(u).strip().lstrip("@").casefold() for u in (mentioned_users or ()) if str(u).strip()}
+        recent_set: set[str] = set()
+        if recent_speakers is not None:
+            recent_set = {str(u).strip().casefold() for u in recent_speakers if str(u).strip()}
+        else:
+            for turn_set in self._recent_speakers:
+                recent_set.update(turn_set)
+
         regulars = [
             v for v in self.viewers.values() if v.tier in (ViewerTier.REGULAR, ViewerTier.MOD)
         ]
         familiars = [v for v in self.viewers.values() if v.tier == ViewerTier.FAMILIAR]
 
-        picked_regs = (
-            random.sample(regulars, k=min(regular_count, len(regulars))) if regulars else []
-        )
-        picked_fams = (
-            random.sample(familiars, k=min(familiar_count, len(familiars))) if familiars else []
-        )
+        def _pick_balanced(pool: list[ViewerProfile], k: int) -> list[ViewerProfile]:
+            if not pool or k <= 0:
+                return []
+            mentioned = [v for v in pool if v.username.casefold() in mention_set]
+            cooled = [v for v in pool if v.username.casefold() not in mention_set and v.username.casefold() not in recent_set]
+            warm = [v for v in pool if v.username.casefold() not in mention_set and v.username.casefold() in recent_set]
+            chosen: list[ViewerProfile] = []
+            if mentioned:
+                random.shuffle(mentioned)
+                chosen.extend(mentioned[: min(k, len(mentioned))])
+            if len(chosen) < k and cooled:
+                chosen.extend(random.sample(cooled, k=min(k - len(chosen), len(cooled))))
+            if len(chosen) < k and warm:
+                chosen.extend(random.sample(warm, k=min(k - len(chosen), len(warm))))
+            return chosen
+
+        picked_regs = _pick_balanced(regulars, regular_count)
+        picked_fams = _pick_balanced(familiars, familiar_count)
 
         now = time.time()
         out: list[dict[str, Any]] = []
@@ -456,9 +500,11 @@ class CastManager:
                 {
                     "user": v.username,
                     "tier": v.tier.value,
+                    "bond": compute_bond_tier(v.messages_seen, v.tier, v.badges),
                     "archetype": v.archetype.value,
                     "badges": v.badges,
                     "color": v.color,
+                    "name_paint": v.name_paint,
                     "voice_style": v.voice_style,
                     "messages_seen": v.messages_seen,
                     "streamer_replies": v.streamer_replies,

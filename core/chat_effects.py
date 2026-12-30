@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from core.usernames import get_username_pool
@@ -42,6 +43,44 @@ _GREETINGS_RU = (
     "здарова, во что сегодня играем?",
     "заварил чай, погнали",
 )
+
+_CHATPOPS_EN = ("👀", "wait", "PauseChamp", "?")
+_CHATPOPS_RU = ("👀", "стоп", "PauseChamp", "опа", "?")
+
+
+class ChatpopGate:
+    """Cooldown-gated latency-masking micro-reaction emitter (~25-40s cooldown)."""
+
+    def __init__(self, cooldown_sec: float = 30.0) -> None:
+        self.cooldown_sec = max(5.0, float(cooldown_sec))
+        self._last_fired_at: float = 0.0
+
+    def can_fire(self, now: Optional[float] = None) -> bool:
+        ts = time.monotonic() if now is None else float(now)
+        return self._last_fired_at <= 0.0 or (ts - self._last_fired_at) >= self.cooldown_sec
+
+    def try_acquire(self, now: Optional[float] = None) -> bool:
+        ts = time.monotonic() if now is None else float(now)
+        if not self.can_fire(ts):
+            return False
+        self._last_fired_at = ts
+        return True
+
+    def build_message(
+        self,
+        language: str = "en",
+        include_streamers: bool = True,
+    ) -> dict[str, Any]:
+        pool = _CHATPOPS_RU if (language or "en").strip().lower().startswith("ru") else _CHATPOPS_EN
+        user = get_username_pool().sample_one(include_streamers=include_streamers)
+        return {
+            "user": user,
+            "tier": "newcomer",
+            "badges": [],
+            "color": random.choice(["#9147FF", "#1E90FF", "#00FF7F", "#FF69B4", "#DAA520"]),
+            "text": random.choice(pool),
+            "is_echo": True,
+        }
 
 
 def sample_organic_delay(

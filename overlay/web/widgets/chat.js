@@ -2,16 +2,19 @@
   const MAX_CHAT_NODES = 40;
   const MAX_TRACKED_USERS = 200;
   const VALID_BADGES = new Set(["mod", "vip", "sub", "prime", "founder"]);
+  const VALID_PAINTS = new Set(["sunset", "cyber", "aurora", "gold", "neon"]);
   const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
   const MENTION_RE = /^([(\["']*)(@[A-Za-z0-9_]{2,32})([.,!?:;)\]"']*)$/;
+  const LEADING_MENTION_RE = /^@([A-Za-z0-9_]{2,32})\b/;
   const userColors = new Map();
+  const recentMessages = new Map();
 
   function sanitizeColor(color) {
     const raw = String(color || "").trim();
     return HEX_COLOR_RE.test(raw) ? raw : "#9147FF";
   }
 
-  function rememberUserColor(username, color) {
+  function rememberUser(username, color, text) {
     const key = String(username || "").trim().toLowerCase();
     if (!key) return;
     if (userColors.has(key)) {
@@ -21,28 +24,64 @@
       if (oldest !== undefined) userColors.delete(oldest);
     }
     userColors.set(key, sanitizeColor(color));
+
+    if (recentMessages.has(key)) {
+      recentMessages.delete(key);
+    } else if (recentMessages.size >= MAX_TRACKED_USERS) {
+      const oldestMsg = recentMessages.keys().next().value;
+      if (oldestMsg !== undefined) recentMessages.delete(oldestMsg);
+    }
+    recentMessages.set(key, { user: String(username || "").trim(), text: String(text || "") });
   }
 
   function renderTextWithEmotes(text) {
     const emotes = window.OverlayWidgets.getEmotes();
+    const zwSet =
+      typeof window.OverlayWidgets.getZeroWidthEmotes === "function"
+        ? window.OverlayWidgets.getZeroWidthEmotes()
+        : new Set();
     const esc = window.OverlayWidgets.escapeHtml;
     const tokens = String(text || "").split(/(\s+)/);
-    return tokens
-      .map((tok) => {
-        if (Object.prototype.hasOwnProperty.call(emotes, tok)) {
-          const url = esc(emotes[tok]);
-          return `<img class="chat-emote" src="${url}" alt="${esc(tok)}" title="${esc(tok)}" />`;
+
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (Object.prototype.hasOwnProperty.call(emotes, tok)) {
+        const url = esc(emotes[tok]);
+        const baseImg = `<img class="chat-emote" src="${url}" alt="${esc(tok)}" title="${esc(tok)}" />`;
+        const zwOverlays = [];
+        let lookahead = i + 1;
+        while (lookahead + 1 < tokens.length && /^\s+$/.test(tokens[lookahead])) {
+          const nextTok = tokens[lookahead + 1];
+          if (zwSet.has(nextTok) && Object.prototype.hasOwnProperty.call(emotes, nextTok)) {
+            const zwUrl = esc(emotes[nextTok]);
+            zwOverlays.push(
+              `<img class="chat-emote chat-emote-zw" src="${zwUrl}" alt="${esc(nextTok)}" title="${esc(nextTok)}" />`
+            );
+            lookahead += 2;
+          } else {
+            break;
+          }
         }
-        const m = MENTION_RE.exec(tok);
-        if (m) {
-          const [, prefix, mention, suffix] = m;
-          const knownColor = userColors.get(mention.slice(1).toLowerCase());
-          const styleAttr = knownColor ? ` style="color:${esc(knownColor)}"` : "";
-          return `${esc(prefix)}<span class="chat-mention"${styleAttr}>${esc(mention)}</span>${esc(suffix)}`;
+        if (zwOverlays.length > 0) {
+          i = lookahead - 1;
+          out.push(`<span class="chat-emote-stack">${baseImg}${zwOverlays.join("")}</span>`);
+        } else {
+          out.push(baseImg);
         }
-        return esc(tok);
-      })
-      .join("");
+        continue;
+      }
+      const m = MENTION_RE.exec(tok);
+      if (m) {
+        const [, prefix, mention, suffix] = m;
+        const knownColor = userColors.get(mention.slice(1).toLowerCase());
+        const styleAttr = knownColor ? ` style="color:${esc(knownColor)}"` : "";
+        out.push(`${esc(prefix)}<span class="chat-mention"${styleAttr}>${esc(mention)}</span>${esc(suffix)}`);
+        continue;
+      }
+      out.push(esc(tok));
+    }
+    return out.join("");
   }
 
   window.OverlayWidgets.register("chat_message", (msg) => {
@@ -50,8 +89,12 @@
     if (!feed) return;
 
     const esc = window.OverlayWidgets.escapeHtml;
+    const rawText = String(msg.text || "");
+    const isAction = rawText.startsWith("/me ") && rawText.length > 4;
+    const displayText = isAction ? rawText.slice(4) : rawText;
+
     const row = document.createElement("div");
-    row.className = `chat-line${msg.is_echo ? " is-echo" : ""}`;
+    row.className = `chat-line${msg.is_echo ? " is-echo" : ""}${isAction ? " is-action" : ""}`;
     if (msg.msg_id) row.dataset.msgId = String(msg.msg_id);
 
     const badgesHtml = (msg.badges || [])
@@ -61,12 +104,30 @@
       .join("");
 
     const safeColor = sanitizeColor(msg.color);
-    rememberUserColor(msg.user, safeColor);
+    const paint = VALID_PAINTS.has(msg.name_paint) ? ` paint-${msg.name_paint}` : "";
     const color = esc(safeColor);
-    const user = esc(msg.user || "Viewer");
-    const bodyHtml = renderTextWithEmotes(msg.text || "");
+    const userName = String(msg.user || "Viewer");
+    const userEsc = esc(userName);
 
-    row.innerHTML = `${badgesHtml}<span class="chat-user" style="color:${color}">${user}:</span><span class="chat-text">${bodyHtml}</span>`;
+    let replyHdrHtml = "";
+    if (!isAction && !msg.is_echo) {
+      const lm = LEADING_MENTION_RE.exec(displayText.trim());
+      if (lm) {
+        const targetKey = lm[1].toLowerCase();
+        const prev = recentMessages.get(targetKey);
+        if (prev && targetKey !== userName.trim().toLowerCase()) {
+          const snippet = prev.text.length > 44 ? `${prev.text.slice(0, 41)}...` : prev.text;
+          replyHdrHtml = `<div class="chat-reply-hdr">Replying to @${esc(prev.user)}: ${esc(snippet)}</div>`;
+        }
+      }
+    }
+
+    rememberUser(userName, safeColor, displayText);
+    const bodyHtml = renderTextWithEmotes(displayText);
+    const userHtml = `<span class="chat-user${paint}" style="color:${color}">${userEsc}${isAction ? "" : ":"}</span>`;
+    const textStyle = isAction ? ` style="color:${color}"` : "";
+
+    row.innerHTML = `${replyHdrHtml}<div class="chat-main">${badgesHtml}${userHtml}<span class="chat-text"${textStyle}>${bodyHtml}</span></div>`;
     feed.appendChild(row);
 
     while (feed.children.length > MAX_CHAT_NODES) {

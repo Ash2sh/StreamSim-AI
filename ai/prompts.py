@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 from typing import Any, Optional
@@ -58,7 +59,9 @@ DEFAULT_CORE_REALISM = (
     "If 'desktop_audio' is present ('spike'|'loud_action'|'music'|'quiet'), react to the sound/music energy naturally. "
     "When 'can_skip' is true and nothing warrants a reaction, reply {\"skip\":true}.\n"
     "- THREADS & INTERACTIONS: In calmer moments (hype < 50), 1 chatter may ask a genuine question or share a brief life snippet "
-    "(put the boolean \"opens_thread\":true on that message object). When the streamer answers a pending_thread or viewer, emit an 'interaction_updates' entry."
+    "(put the boolean \"opens_thread\":true on that message object). When the streamer answers a pending_thread or viewer, emit an 'interaction_updates' entry.\n"
+    "- BOND & SINCERITY: 'known_viewers.bond' shows closeness: 'stranger'/'acquaintance' stay casual; 'regular'/'companion' can banter, mildly disagree, playfully tease, or callback past jokes. "
+    "If 'sincerity_mode' is true, drop all teasing/roasting and respond warmly and empathetically."
 )
 
 DEFAULT_USERNAME_RULES = (
@@ -206,6 +209,10 @@ def build_user_context(
     can_skip: bool = False,
     conversational_heartbeat: bool = False,
     desktop_audio: str = "normal",
+    sincerity_mode: bool = False,
+    mentioned_users: Optional[list[str]] = None,
+    tick_index: Optional[int] = None,
+    privacy_paused: bool = False,
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -230,7 +237,9 @@ def build_user_context(
         for t in state.pending_threads
     ]
 
-    raw_known = cast.sample_known_viewers()
+    if mentioned_users is None:
+        mentioned_users = re.findall(r"@([A-Za-z0-9_]{2,32})", " ".join(messages[-6:] + [fresh_speech]))
+    raw_known = cast.sample_known_viewers(mentioned_users=mentioned_users)
     known_names = {v["user"] for v in raw_known}
     suggested_newcomers = get_username_pool().sample_many(
         6,
@@ -243,6 +252,7 @@ def build_user_context(
         entry: dict[str, Any] = {
             "user": v["user"],
             "tier": v["tier"],
+            "bond": v.get("bond", "acquaintance"),
             "archetype": v["archetype"],
             "presence": v["presence"],
         }
@@ -254,7 +264,13 @@ def build_user_context(
         [state.stream_context.category, state.stream_context.topic]
         + [s["summary"] for s in scenes[-2:]]
     )
-    raw_memories = memory.retrieve(effective_query, top_k=3, query_embedding=query_embedding)
+    raw_memories = memory.retrieve(
+        effective_query,
+        top_k=3,
+        query_embedding=query_embedding,
+        tick_index=tick_index,
+        now=now,
+    )
     memories = [
         {"summary": m["summary"]}
         for m in raw_memories
@@ -292,7 +308,11 @@ def build_user_context(
         "feature_states": registry.collect_context_states(state),
     }
     if active_window:
-        ctx["active_window"] = active_window
+        clean_win = {k: v for k, v in active_window.items() if k != "raw_title"}
+        if clean_win:
+            ctx["active_window"] = clean_win
+    if privacy_paused:
+        ctx["privacy_paused"] = True
     if timeline:
         ctx["session_timeline"] = timeline
     if scenes:
@@ -309,6 +329,9 @@ def build_user_context(
         ctx["suggested_newcomer_handles"] = suggested_newcomers
     if memories:
         ctx["long_term_memories"] = memories
+    earlier_summary = state.summarizer.get_summaries(3)
+    if earlier_summary:
+        ctx["earlier_summary"] = earlier_summary
     if has_fresh_voice or fresh_speech.strip():
         ctx["streamer_just_spoke"] = fresh_speech.strip() or "[voice clip attached]"
         if voice_volume and voice_volume != "normal":
@@ -323,6 +346,8 @@ def build_user_context(
         ctx["conversational_heartbeat"] = True
     if desktop_audio and desktop_audio != "normal":
         ctx["desktop_audio"] = desktop_audio
+    if sincerity_mode:
+        ctx["sincerity_mode"] = True
     rotated_emotes = get_emote_manager().select_for_prompt(
         mood_label=state.mood.mood_label(),
         recent_messages=state.recent_messages,

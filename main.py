@@ -35,9 +35,11 @@ from core.event_bus import EventBus
 from core.features.challenges import ChallengesFeature
 from core.features.donations import DonationsFeature
 from core.features.echo_burst import EchoBurstFeature
+from core.features.polls import PollsFeature
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.pacing import HypePacer
+from core.port_guard import ensure_port_available
 from core.progression import ProgressionManager
 from core.state import StreamState
 from core.ws_server import create_app
@@ -286,9 +288,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     echo_feat = EchoBurstFeature()
     dono_feat = DonationsFeature(cooldown_sec=cfg.donation_cooldown_sec, cast=cast)
     chal_feat = ChallengesFeature()
+    poll_feat = PollsFeature()
     registry.register(echo_feat)
     registry.register(dono_feat)
     registry.register(chal_feat)
+    registry.register(poll_feat)
 
     screen = ScreenCapturer(
         diff_threshold=cfg.frame_diff_threshold,
@@ -416,6 +420,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         progression=progression,
         stt_model_mgr=stt_model_mgr,
     )
+
+    port_res = ensure_port_available(host, port)
+    if not port_res.ok:
+        logger.error("%s", port_res.message)
+        return 1
 
     t_backend = threading.Thread(target=_backend_thread, daemon=True, name="StreamSimBackend")
     t_backend.start()

@@ -55,6 +55,14 @@
       <div class="resize-handle" data-resize="donation"></div>
     </section>
 
+    <!-- Poll Widget (Standalone outside #chat-feed) -->
+    <section id="widget-poll" class="hud-widget" data-widget="poll">
+      <div class="widget-handle">Poll</div>
+      <div id="poll-slot" class="poll-slot hidden"></div>
+      <div class="edit-placeholder">Poll Area</div>
+      <div class="resize-handle" data-resize="poll"></div>
+    </section>
+
     <!-- Chat Feed Widget (Right side by default, 100% transparent, 40-node cap) -->
     <section id="widget-chat" class="hud-widget" data-widget="chat">
       <div class="widget-handle">Twitch Chat</div>
@@ -69,5 +77,6 @@
   <script src="/widgets/chat.js"></script>
   <script src="/widgets/donations.js"></script>
   <script src="/widgets/challenges.js"></script>
+  <script src="/widgets/polls.js"></script>
 </body>
 </html>

@@ -81,6 +81,9 @@ CURATED_7TV_PACK: dict[str, tuple[str, str]] = {
 }
 
 _FALLBACK_EMOTES = ["KEKW", "OMEGALUL", "PogChamp", "catJAM", "monkaS", "Sadge", "LULW", "EZ", "Clap"]
+ZERO_WIDTH_EMOTES: frozenset[str] = frozenset(
+    {"cvHazmat", "SoSnowy", "IceCold", "SantaHat", "RainTime", "CandyCane", "Mask"}
+)
 
 
 def select_prompt_emotes(
@@ -166,6 +169,9 @@ class EmoteManager:
 
     def get_emote_names(self) -> list[str]:
         return sorted(self.get_all_emotes().keys())
+
+    def get_zero_width_emotes(self) -> list[str]:
+        return sorted(ZERO_WIDTH_EMOTES)
 
     def select_for_prompt(
         self,

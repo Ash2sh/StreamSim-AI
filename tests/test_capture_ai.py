@@ -156,7 +156,7 @@ def test_screen_capturer_fallback_overlay_mask_ignores_diff_and_redacts_jpeg() -
     assert arr[50, 1000].max() < 30
 
     rects = widget_layout_to_rects(WidgetLayout(), 1920, 1080)
-    assert len(rects) == 4
+    assert len(rects) == 5
     for x1, y1, x2, y2 in rects:
         assert 0 <= x1 < x2 <= 1920
         assert 0 <= y1 < y2 <= 1080
@@ -1099,7 +1099,11 @@ def test_active_window_info_sanitization_and_self_ignore() -> None:
         get_process_name=lambda _p: "hollow_knight.exe",
         own_pid=9999,
     )
-    assert info == {"process": "hollow_knight.exe", "title": "Hollow Knight"}
+    assert info == {
+        "process": "hollow_knight.exe",
+        "title": "Hollow Knight",
+        "raw_title": "Hollow Knight - [InPrivate]",
+    }
 
 
 def test_adaptive_voice_volume_classification() -> None:

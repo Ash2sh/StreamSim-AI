@@ -9,9 +9,11 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from capture.privacy_guard import DEFAULT_PRIVACY_DENYLIST
+
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 DEFAULT_API_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -98,6 +100,9 @@ class WidgetLayout(BaseModel):
     stats: WidgetRect = Field(
         default_factory=lambda: WidgetRect(left_pct=77.0, top_pct=29.0, width=400, height=34)
     )
+    poll: WidgetRect = Field(
+        default_factory=lambda: WidgetRect(left_pct=77.0, top_pct=14.0, width=400, height=140)
+    )
 
 
 class HotkeyConfig(BaseModel):
@@ -179,6 +184,8 @@ class AppConfig(BaseModel):
     family_friendly: bool = False
     has_camera: bool = False
     headphones_tip_dismissed: bool = False
+    privacy_guard_enabled: bool = True
+    privacy_denylist: list[str] = Field(default_factory=lambda: list(DEFAULT_PRIVACY_DENYLIST))
 
     # Server & Hotkeys
     server_host: str = DEFAULT_SERVER_HOST

@@ -1,11 +1,13 @@
 window.OverlayWidgets = (() => {
   const handlers = new Map();
   let emotesManifest = {};
+  let zeroWidthEmotes = new Set(["cvHazmat", "SoSnowy", "IceCold", "SantaHat", "RainTime", "CandyCane", "Mask"]);
   let currentLayout = {
     chat: { left_pct: 77.0, top_pct: 34.0, width: 400, height: 540 },
     donation: { left_pct: 34.0, top_pct: 56.0, width: 520, height: 260 },
     challenge: { left_pct: 35.0, top_pct: 3.0, width: 480, height: 78 },
     stats: { left_pct: 77.0, top_pct: 29.0, width: 400, height: 34 },
+    poll: { left_pct: 77.0, top_pct: 14.0, width: 400, height: 140 },
   };
 
   function register(eventType, handler) {
@@ -14,6 +16,10 @@ window.OverlayWidgets = (() => {
 
   function getEmotes() {
     return emotesManifest;
+  }
+
+  function getZeroWidthEmotes() {
+    return zeroWidthEmotes;
   }
 
   function escapeHtml(str) {
@@ -26,6 +32,15 @@ window.OverlayWidgets = (() => {
   }
 
   async function loadManifest() {
+    try {
+      const metaRes = await fetch("/api/emotes/meta");
+      if (metaRes.ok) {
+        const meta = await metaRes.json();
+        if (Array.isArray(meta && meta.zero_width)) {
+          zeroWidthEmotes = new Set(meta.zero_width.map(String));
+        }
+      }
+    } catch (_err) {}
     try {
       const res = await fetch("/api/emotes");
       if (res.ok) {
@@ -236,5 +251,5 @@ window.OverlayWidgets = (() => {
     connectWS();
   });
 
-  return { register, getEmotes, escapeHtml, dispatch, resetLayout, lockEditMode };
+  return { register, getEmotes, getZeroWidthEmotes, escapeHtml, dispatch, resetLayout, lockEditMode };
 })();

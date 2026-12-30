@@ -412,6 +412,16 @@
               Streamer Has Webcam (Allow Camera/Face Reactions)
             </label>
           </div>
+          <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+              <input type="checkbox" id="privacy_guard_enabled" style="width:auto;" />
+              Privacy Guard (Pause Screen Capture on Sensitive Windows)
+            </label>
+          </div>
+        </div>
+        <div style="margin-top:10px;">
+          <label>Privacy Guard Denylist (comma-separated app/title keywords)</label>
+          <input id="privacy_denylist" placeholder="1password, keepass, incognito, online banking, netflix" />
         </div>
         <div class="grid3" style="margin-top:12px;">
           <div><label>Manual Category</label><input id="ctx-category" placeholder="Just Chatting" /></div>
@@ -429,6 +439,18 @@
         <div style="margin-top:8px;">
           <button class="secondary" onclick="applyStreamContext()">Update Stream Context</button>
         </div>
+      </div>
+
+      <!-- Saved Channel Memories -->
+      <div class="card">
+        <details id="memories-details" ontoggle="if (this.open) refreshMemories();">
+          <summary style="cursor:pointer;font-weight:700;font-size:14px;">Saved Stream Memories (View / Edit / Delete)</summary>
+          <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
+            <span class="hint">Cooldown-aware channel memes, lore &amp; inside jokes.</span>
+            <button class="secondary" onclick="refreshMemories()">Refresh</button>
+          </div>
+          <div id="memories-list" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto;"></div>
+        </details>
       </div>
 
       <!-- Hotkeys & OBS -->
@@ -676,6 +698,8 @@
       document.getElementById("include_streamers").checked = cfg.include_streamers !== false;
       document.getElementById("family_friendly").checked = Boolean(cfg.family_friendly);
       document.getElementById("has_camera").checked = Boolean(cfg.has_camera);
+      document.getElementById("privacy_guard_enabled").checked = cfg.privacy_guard_enabled !== false;
+      document.getElementById("privacy_denylist").value = Array.isArray(cfg.privacy_denylist) ? cfg.privacy_denylist.join(", ") : "";
       document.getElementById("demo_mode").checked = Boolean(cfg.demo_mode);
       document.getElementById("debug_mode").checked = Boolean(cfg.debug_mode);
 
@@ -962,6 +986,8 @@
         include_streamers: document.getElementById("include_streamers").checked,
         family_friendly: document.getElementById("family_friendly").checked,
         has_camera: document.getElementById("has_camera").checked,
+        privacy_guard_enabled: document.getElementById("privacy_guard_enabled").checked,
+        privacy_denylist: document.getElementById("privacy_denylist").value.split(",").map(s => s.trim()).filter(Boolean),
         debug_mode: document.getElementById("debug_mode").checked,
         hotkeys: {
           mic_mute: document.getElementById("hk-mic").value.trim().toLowerCase(),
@@ -1082,6 +1108,50 @@
         wsReconnectDelay = Math.min(30000, Math.round(wsReconnectDelay * 1.8));
         setTimeout(connectWS, wait);
       };
+    }
+
+    async function refreshMemories() {
+      const box = document.getElementById("memories-list");
+      if (!box) return;
+      try {
+        const res = await fetch("/api/memories");
+        if (!res.ok) return;
+        const data = await res.json();
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (!entries.length) {
+          box.innerHTML = '<div class="hint">No saved memories yet.</div>';
+          return;
+        }
+        box.innerHTML = entries.map((e) => `
+          <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <input id="mem-sum-${e.index}" value="${String(e.summary || "").replace(/"/g, "&quot;")}" style="margin-bottom:6px;" />
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input id="mem-kw-${e.index}" value="${(e.keywords || []).join(", ")}" placeholder="keywords (comma-separated)" style="flex:1;" />
+              <input id="mem-cd-${e.index}" type="number" min="0" max="3600" value="${Number(e.cooldown_sec ?? 180)}" style="width:90px;" title="Cooldown (sec)" />
+              <button class="secondary" onclick="saveMemoryEntry(${e.index})">Save</button>
+              <button class="danger" onclick="deleteMemoryEntry(${e.index})">Delete</button>
+            </div>
+          </div>
+        `).join("");
+      } catch (_err) {}
+    }
+
+    async function saveMemoryEntry(idx) {
+      const summary = (document.getElementById(`mem-sum-${idx}`)?.value || "").trim();
+      const kwRaw = document.getElementById(`mem-kw-${idx}`)?.value || "";
+      const keywords = kwRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      const cooldown_sec = Number(document.getElementById(`mem-cd-${idx}`)?.value || 180);
+      await fetch(`/api/memories/${idx}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ summary, keywords, cooldown_sec }),
+      });
+      await refreshMemories();
+    }
+
+    async function deleteMemoryEntry(idx) {
+      await fetch(`/api/memories/${idx}`, { method: "DELETE" });
+      await refreshMemories();
     }
 
     window.addEventListener("DOMContentLoaded", () => {

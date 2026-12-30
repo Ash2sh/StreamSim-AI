@@ -16,12 +16,6 @@ _MIC_CHECK_RE = re.compile(
     re.IGNORECASE,
 )
 
-_POLL_RE = re.compile(
-    r"(?:\b(?:left or right|yes or no|1 or 2|a or b|this or that)\b|"
-    r"(?:лево\s+или\s+право|да\s+или\s+нет|1\s+или\s+2|первое\s+или\s+второе))",
-    re.IGNORECASE,
-)
-
 _PAUSE_RE = re.compile(
     r"(?:\b(?:pause chat|wait chat|let me read|hold on chat)\b|"
     r"(?:пауза\s+чат|дайте\s+почитать|стоп\s+чат|погодите\s+чат))",
@@ -47,9 +41,6 @@ _MIC_REPLIES_RU = (
     "слышно норм",
     "дада, микро пушка",
 )
-
-_POLL_REPLIES_EN = ("1", "2", "definitely 1", "2 for sure", "left!", "right PogChamp")
-_POLL_REPLIES_RU = ("1", "2", "точно 1", "за 2 голосую", "лево!", "право KEKW")
 
 
 @dataclass
@@ -113,12 +104,5 @@ def match_voice_trigger(
         chatters = _pick_chatters(cast, count, include_streamers=include_streamers)
         msgs = [{**c, "text": pool[i % len(pool)], "is_echo": False} for i, c in enumerate(chatters)]
         return VoiceTriggerResult(kind="mic_check", messages=msgs, skip_llm=True)
-
-    if _POLL_RE.search(clean):
-        pool = list(_POLL_REPLIES_RU if is_ru else _POLL_REPLIES_EN)
-        count = random.randint(4, 6)
-        chatters = _pick_chatters(cast, count, include_streamers=include_streamers)
-        msgs = [{**c, "text": random.choice(pool), "is_echo": False} for c in chatters]
-        return VoiceTriggerResult(kind="poll", messages=msgs, skip_llm=True)
 
     return None

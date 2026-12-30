@@ -72,6 +72,7 @@ class HypePacer:
         self.bus.subscribe("chat.queued", self._on_chat_queued)
         self.bus.subscribe("echo.burst", self._on_echo_burst)
         self.bus.subscribe("llm.inflight", self._on_llm_inflight)
+        self.bus.subscribe("pacer.cancel_pending", lambda _p: self.cancel_pending_llm_replies())
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -185,6 +186,23 @@ class HypePacer:
         while len(kept) > 12:
             kept.popleft()
         self._buffer = kept
+
+    def cancel_pending_llm_replies(self) -> int:
+        """Drop queued un-displayed non-echo LLM replies when the streamer resumes speaking."""
+        if not self._buffer:
+            return 0
+        kept: deque[dict[str, Any]] = deque()
+        dropped = 0
+        for item in self._buffer:
+            if item.get("is_echo"):
+                kept.append(item)
+            else:
+                dropped += 1
+        self._buffer = kept
+        if not self._buffer:
+            self._has_items.clear()
+            self._drained.set()
+        return dropped
 
     async def enqueue_batch(self, messages: list[dict[str, Any]]) -> None:
         for m in messages:

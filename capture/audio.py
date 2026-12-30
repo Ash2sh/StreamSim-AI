@@ -106,7 +106,7 @@ class AudioCapturer:
         vad_threshold: float = 0.005,
         silence_sec: float = 0.8,
         max_utterance_sec: float = 15.0,
-        pre_speech_chunks: int = 4,
+        pre_speech_chunks: int = 10,
         min_trigger_chunks: int = 2,
         min_speech_sec: float = 0.3,
         highpass_hz: float = 70.0,
@@ -115,6 +115,8 @@ class AudioCapturer:
         noise_floor_margin: float = 0.0015,
         device: Optional[int] = None,
         on_utterance: Optional[Callable[[np.ndarray], Any]] = None,
+        on_speech_start: Optional[Callable[[], Any]] = None,
+        turn_endpoint_checker: Optional[Callable[[np.ndarray], bool]] = None,
     ) -> None:
         self.sample_rate = sample_rate
         self.chunk_samples = chunk_samples
@@ -126,6 +128,9 @@ class AudioCapturer:
         self.noise_floor_margin = float(noise_floor_margin)
         self.device = device
         self.on_utterance = on_utterance
+        self.on_speech_start = on_speech_start
+        self.turn_endpoint_checker = turn_endpoint_checker
+        self._turn_extensions: int = 0
         self.muted: bool = False
         self.preview_mode: bool = False
         self._preview_deadline: float = 0.0
@@ -217,6 +222,7 @@ class AudioCapturer:
         self._voiced_rms_sum = 0.0
         self._voiced_chunk_count = 0
         self._silence_samples = 0
+        self._turn_extensions = 0
         self._speaking = False
         self.is_speaking = False
         if voiced_ok and audio is not None and audio.size > 0:
@@ -271,6 +277,11 @@ class AudioCapturer:
                 if len(self._onset_chunks) >= self.min_trigger_chunks:
                     self._speaking = True
                     self.is_speaking = True
+                    if self.on_speech_start is not None:
+                        try:
+                            self.on_speech_start()
+                        except Exception:
+                            pass
                     self._active_chunks.extend(self._pre_buffer)
                     self._pre_buffer.clear()
                     self._active_chunks.extend(self._onset_chunks)
@@ -306,6 +317,19 @@ class AudioCapturer:
         if self._active_samples >= self._max_samples:
             self._emit_utterance()
         elif self._silence_samples >= self._hangover_samples:
+            if (
+                self.turn_endpoint_checker is not None
+                and self._turn_extensions < 2
+                and self._active_chunks
+            ):
+                try:
+                    preview_audio = np.concatenate(self._active_chunks).astype(np.float32, copy=False)
+                    if not self.turn_endpoint_checker(preview_audio):
+                        self._turn_extensions += 1
+                        self._silence_samples = max(0, self._hangover_samples - int(self.sample_rate * 0.4))
+                        return
+                except Exception:
+                    pass
             self._emit_utterance()
 
     def _sd_callback(self, indata: np.ndarray, _frames: int, _time_info: Any, status: Any) -> None:
