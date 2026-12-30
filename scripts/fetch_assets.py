@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.emotes import CURATED_7TV_PACK
+from core.emotes import CURATED_7TV_PACK, CURATED_ZERO_WIDTH_PACK, ZERO_WIDTH_EMOTES
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 logger = logging.getLogger("fetch_assets")
@@ -31,7 +31,17 @@ BADGES_DIR = ASSETS_DIR / "badges"
 # Curated 7TV emote IDs shared from core.emotes
 CURATED_7TV_EMOTES: dict[str, str] = {name: eid for name, (eid, _cat) in CURATED_7TV_PACK.items()}
 
-TARGET_EMOTE_NAMES = list(CURATED_7TV_EMOTES.keys())
+TARGET_EMOTE_NAMES = list(CURATED_7TV_EMOTES.keys()) + list(CURATED_ZERO_WIDTH_PACK.keys())
+
+_ZERO_WIDTH_SVG_FALLBACKS: dict[str, str] = {
+    "cvHazmat": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="17" r="11" fill="none" stroke="#f5c542" stroke-width="2.5"/><path d="M9 12h14l-2-5H11z" fill="#f5c542" opacity="0.85"/></svg>',
+    "SoSnowy": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><g fill="#e6f7ff"><circle cx="6" cy="6" r="2"/><circle cx="16" cy="4" r="1.8"/><circle cx="26" cy="8" r="2"/><circle cx="10" cy="16" r="1.5"/><circle cx="24" cy="20" r="1.8"/></g></svg>',
+    "IceCold": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><polygon points="4,30 8,20 12,30 16,22 20,30 24,19 28,30" fill="#7ce8ff" opacity="0.85"/></svg>',
+    "SantaHat": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path d="M6 14 L16 3 L26 14 Z" fill="#e02424"/><rect x="5" y="13" width="22" height="4" rx="2" fill="#fff"/><circle cx="26" cy="10" r="2.5" fill="#fff"/></svg>',
+    "RainTime": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><g stroke="#6ec6ff" stroke-width="2" stroke-linecap="round"><line x1="7" y1="4" x2="5" y2="12"/><line x1="16" y1="6" x2="14" y2="14"/><line x1="25" y1="3" x2="23" y2="11"/><line x1="11" y1="18" x2="9" y2="26"/><line x1="22" y1="17" x2="20" y2="25"/></g></svg>',
+    "CandyCane": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path d="M22 28 V11 A6 6 0 0 0 10 11" fill="none" stroke="#ff3b3b" stroke-width="4" stroke-linecap="round"/><path d="M22 28 V11 A6 6 0 0 0 10 11" fill="none" stroke="#ffffff" stroke-width="4" stroke-dasharray="4 4" stroke-linecap="round"/></svg>',
+    "Mask": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="6" y="16" width="20" height="11" rx="4" fill="#d9f2ff" stroke="#5bb5e0" stroke-width="1.5"/></svg>',
+}
 
 # Open CC0 SFX URLs (Mixkit/Wikimedia/freesound mirrors) with local multi-harmonic WAV fallback
 SFX_SPECS: list[tuple[str, list[str], float, list[float]]] = [
@@ -186,7 +196,7 @@ def fetch_emotes(client: httpx.Client) -> dict[str, str]:
         gql_id = _query_7tv_emote_id(client, name)
         if gql_id:
             candidates.append(gql_id)
-        fallback_id = CURATED_7TV_EMOTES.get(name)
+        fallback_id = CURATED_7TV_EMOTES.get(name) or CURATED_ZERO_WIDTH_PACK.get(name)
         if fallback_id and fallback_id not in candidates:
             candidates.append(fallback_id)
 
@@ -205,7 +215,13 @@ def fetch_emotes(client: httpx.Client) -> dict[str, str]:
                 logger.debug("Emote %s (%s) failed: %s", name, eid, exc)
 
         if not downloaded:
-            logger.warning("Could not download 7TV emote %s", name)
+            if name in ZERO_WIDTH_EMOTES and name in _ZERO_WIDTH_SVG_FALLBACKS:
+                svg_path = EMOTES_DIR / f"{name}.svg"
+                svg_path.write_text(_ZERO_WIDTH_SVG_FALLBACKS[name], encoding="utf-8")
+                manifest[name] = f"/assets/emotes/{name}.svg"
+                logger.info("Wrote SVG fallback for zero-width emote %s", name)
+            else:
+                logger.warning("Could not download 7TV emote %s", name)
 
     manifest_path = EMOTES_DIR / "emotes_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")

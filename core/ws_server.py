@@ -580,6 +580,8 @@ def create_app(
             "recent_messages": list(state.recent_messages),
             "stt_status": stt_status,
             "stt_log": stt_log,
+            "turn_status": engine.turn_detector.status_dict(),
+            "active_poll": state.active_poll.to_dict() if state.active_poll else None,
             "llm_status": llm_status,
         }
 

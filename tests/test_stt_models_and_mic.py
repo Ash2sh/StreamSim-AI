@@ -165,3 +165,72 @@ def test_stream_start_returns_409_when_stt_model_missing_and_allows_when_install
     r_200 = client.post("/api/stream/start")
     assert r_200.status_code == 200
     client.post("/api/stream/stop")
+
+
+def test_hf_progress_tqdm_satisfies_real_huggingface_hub_contract(capsys) -> None:
+    import importlib
+    import logging
+    from unittest.mock import patch
+
+    from huggingface_hub.utils import tqdm as hf_tqdm
+
+    from ai.hf_progress import build_hf_progress_tqdm
+    from ai.stt_models import _default_download
+    from ai.turn_models import _default_download_smart_turn
+
+    hf_tqdm_mod = importlib.import_module("huggingface_hub.utils.tqdm")
+
+    updates: list[tuple[int, str]] = []
+    tqdm_cls = build_hf_progress_tqdm("tiny.en", lambda pct, msg: updates.append((pct, msg)))
+    assert issubclass(tqdm_cls, hf_tqdm)
+
+    # Instantiate via REAL huggingface_hub._create_progress_bar (including disable=True/None)
+    bar = hf_tqdm_mod._create_progress_bar(
+        cls=tqdm_cls,
+        log_level=logging.WARNING,
+        name="huggingface_hub.snapshot_download.transfer",
+        desc="Downloading bytes",
+        total=1000,
+        initial=0,
+        unit="B",
+        unit_scale=True,
+    )
+    assert bar.disable is False
+    with bar:
+        bar.update(250)
+        bar.refresh()
+        bar.update(500)
+        bar.set_postfix_str("12MB/s")
+        bar.set_description_str("Download complete")
+        bar.set_description("Reconstruction complete")
+        bar.reset(total=2000)
+        bar.update(1000)
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+    pcts = [p for p, _ in updates]
+    assert pcts and pcts == sorted(pcts)
+    assert all(5 <= p <= 98 for p in pcts)
+    assert pcts[-1] >= 70
+
+    # Verify _default_download and _default_download_smart_turn pass a real hf_tqdm subclass
+    seen_classes: list[type] = []
+
+    def _fake_snapshot(*args, **kwargs):
+        seen_classes.append(kwargs["tqdm_class"])
+        return "C:/fake"
+
+    def _fake_hub_dl(*args, **kwargs):
+        seen_classes.append(kwargs["tqdm_class"])
+        return "C:/fake/model.onnx"
+
+    with (
+        patch("huggingface_hub.snapshot_download", side_effect=_fake_snapshot),
+        patch("huggingface_hub.hf_hub_download", side_effect=_fake_hub_dl),
+    ):
+        _default_download("tiny.en", lambda _p, _m: None)
+        _default_download_smart_turn(lambda _p, _m: None)
+
+    assert len(seen_classes) == 2
+    assert all(isinstance(c, type) and issubclass(c, hf_tqdm) for c in seen_classes)

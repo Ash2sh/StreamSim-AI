@@ -84,6 +84,15 @@ _FALLBACK_EMOTES = ["KEKW", "OMEGALUL", "PogChamp", "catJAM", "monkaS", "Sadge",
 ZERO_WIDTH_EMOTES: frozenset[str] = frozenset(
     {"cvHazmat", "SoSnowy", "IceCold", "SantaHat", "RainTime", "CandyCane", "Mask"}
 )
+CURATED_ZERO_WIDTH_PACK: dict[str, str] = {
+    "cvHazmat": "01F6N02C80000A352M8X0R9X86",
+    "SoSnowy": "01FM3R7E1R0007C1J9H689Z1S6",
+    "IceCold": "01FM3R9X0G0007C1J9H689Z1S9",
+    "SantaHat": "01FM3R4A180007C1J9H689Z1S4",
+    "RainTime": "01F6N01Z90000A352M8X0R9X81",
+    "CandyCane": "01FM3R6B200007C1J9H689Z1S5",
+    "Mask": "01F6N04Z00000A352M8X0R9X8D",
+}
 
 
 def select_prompt_emotes(
@@ -95,7 +104,7 @@ def select_prompt_emotes(
 ) -> list[str]:
     """Select a rotated subset of emotes prioritizing mood fit and avoiding recent fixation."""
     r = rng or random
-    all_emotes = list(dict.fromkeys(str(e) for e in available if str(e).strip()))
+    all_emotes = list(dict.fromkeys(str(e) for e in available if str(e).strip() and str(e) not in ZERO_WIDTH_EMOTES))
     if not all_emotes:
         return list(_FALLBACK_EMOTES[:count])
 

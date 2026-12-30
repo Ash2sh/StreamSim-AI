@@ -129,6 +129,7 @@ class StreamEngine:
         self._speech_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=4)
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
         self._tick_counter: int = 0
+        self._llm_tick_counter: int = 0
         self._last_activity_at: float = time.monotonic()
         self._last_llm_at: float = time.monotonic()
         self._last_skip_log_at: float = 0.0
@@ -241,6 +242,8 @@ class StreamEngine:
         self.state.peak_viewers = self.state.viewers
         self.state.consecutive_skips = 0
         self.state.session_timeline.clear()
+        self._pending_speech_frag = ""
+        self._pending_speech_at = 0.0
         self._last_llm_at = time.monotonic()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
@@ -283,6 +286,8 @@ class StreamEngine:
         self.state.session_started_at = None
         self.state.consecutive_skips = 0
         self.state.session_timeline.clear()
+        self._pending_speech_frag = ""
+        self._pending_speech_at = 0.0
         self._last_llm_at = time.monotonic()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
@@ -391,12 +396,13 @@ class StreamEngine:
                     speech_text = f"{self._pending_speech_frag} {speech_text}".strip()
                     self._pending_speech_frag = ""
                     self._pending_speech_at = 0.0
-                self.state.add_speech(speech_text)
             elif wav_bytes is not None:
                 self.state.add_speech("[voice clip attached]")
 
+        turn_mode = self.turn_detector.status_dict().get("mode", "heuristic")
         if (
             speech_text
+            and turn_mode != "onnx"
             and self._speech_queue.empty()
             and not self.turn_detector.is_text_turn_complete(speech_text, silence_sec=self.config.vad_silence_sec)
         ):
@@ -408,6 +414,9 @@ class StreamEngine:
             speech_text = self._pending_speech_frag
             self._pending_speech_frag = ""
             self._pending_speech_at = 0.0
+
+        if speech_text:
+            self.state.add_speech(speech_text)
 
         has_voice = bool(speech_text or wav_bytes)
 
@@ -512,7 +521,7 @@ class StreamEngine:
             recent_speeches=[t for _, t in list(self.state.recent_speeches)[-3:]],
             mood_state=self.state.mood.to_context_dict(),
         )
-        self._tick_counter += 1
+        self._llm_tick_counter += 1
         user_ctx = build_user_context(
             state=self.state,
             cast=self.cast,
@@ -531,7 +540,7 @@ class StreamEngine:
             conversational_heartbeat=heartbeat_due,
             desktop_audio=desktop_audio,
             sincerity_mode=sincerity_mode,
-            tick_index=self._tick_counter,
+            tick_index=self._llm_tick_counter,
             privacy_paused=privacy_blocked,
         )
         dyn_temp = self.state.mood.suggested_temperature(self.config.llm_temperature)

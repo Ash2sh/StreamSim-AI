@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ai.hf_progress import build_hf_progress_tqdm
 from ai.turn_detector import SMART_TURN_FILENAME, SMART_TURN_REPO_ID
 from config import user_data_path
 from core.event_bus import EventBus
@@ -41,6 +42,7 @@ def _default_download_smart_turn(progress_cb: Callable[[int, str], None]) -> Pat
         repo_id=SMART_TURN_REPO_ID,
         filename=SMART_TURN_FILENAME,
         local_dir=str(models_dir),
+        tqdm_class=build_hf_progress_tqdm(SMART_TURN_FILENAME, progress_cb),
     )
     progress_cb(100, f"{SMART_TURN_FILENAME} ready")
     return Path(downloaded)

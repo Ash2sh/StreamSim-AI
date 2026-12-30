@@ -227,6 +227,65 @@ def test_turn_model_manager_and_api_endpoints(tmp_data_dir: Path) -> None:
     assert "turn-install-btn" in dash
 
 
+def test_engine_turn_hold_does_not_duplicate_partial_speech_and_skips_heuristic_when_onnx_active(
+    tmp_data_dir: Path,
+) -> None:
+    async def _run() -> None:
+        cfg = AppConfig(demo_mode=False, api_key="test-key", api_cooldown_sec=4.0)
+        bus = EventBus()
+        state = StreamState()
+        state.is_live = True
+        cast = CastManager(bus=bus)
+        mem = StreamMemory()
+        reg = FeatureRegistry()
+
+        client = MagicMock()
+        client.can_call.return_value = True
+        client.analyze = AsyncMock(return_value=LLMResponse(scene_summary="Playing", hype_delta=0, messages=[]))
+        stt = MagicMock()
+        stt.transcribe_or_wav = AsyncMock(
+            side_effect=[
+                ("I was thinking that", None),
+                ("we should go left", None),
+            ]
+        )
+
+        engine = StreamEngine(
+            config=cfg,
+            state=state,
+            cast=cast,
+            memory=mem,
+            registry=reg,
+            bus=bus,
+            client=client,
+            stt=stt,
+        )
+        # 1. Heuristic mode: first fragment held -> NOT added to recent_speeches yet
+        engine._speech_queue.put_nowait((np.zeros(16000, dtype=np.float32), "normal"))
+        sleep_s = await engine._run_live_tick()
+        assert sleep_s > 0
+        assert len(state.recent_speeches) == 0
+        client.analyze.assert_not_called()
+
+        # 2. Second fragment arrives -> merged cleanly once in recent_speeches
+        engine._speech_queue.put_nowait((np.zeros(16000, dtype=np.float32), "normal"))
+        await engine._run_live_tick()
+        assert len(state.recent_speeches) == 1
+        assert state.recent_speeches[-1][1] == "I was thinking that we should go left"
+        client.analyze.assert_awaited_once()
+
+        # 3. When ONNX mode is active, heuristic hold is skipped (single fragment goes straight to LLM)
+        fake_sess = MagicMock()
+        fake_sess.get_inputs.return_value = [MagicMock(name="input_features")]
+        engine.turn_detector = TurnDetector(session=fake_sess, enabled=True)
+        stt.transcribe_or_wav = AsyncMock(return_value=("я подумал что", None))
+        engine._speech_queue.put_nowait((np.zeros(16000, dtype=np.float32), "normal"))
+        await engine._run_live_tick()
+        assert client.analyze.await_count == 2
+
+    asyncio.run(_run())
+
+
 def test_chatpop_gate_cooldown_and_engine_emits_chatpop_during_slow_llm(tmp_data_dir: Path) -> None:
     gate = ChatpopGate(cooldown_sec=30.0)
     assert gate.try_acquire(now=100.0) is True

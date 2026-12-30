@@ -154,3 +154,20 @@ def test_port_guard_free_port_recovers_orphan_and_refuses_unrelated_process(capl
         other_proc.terminate.assert_not_called()
         other_proc.kill.assert_not_called()
         assert "424242" in caplog.text and "nginx.exe" in caplog.text
+
+    # 4. Stale StreamSim-AI ignoring terminate() escalates to kill()
+    import psutil as _psutil
+
+    stubborn_proc = MagicMock()
+    stubborn_proc.name.return_value = "StreamSim-AI.exe"
+    stubborn_proc.cmdline.return_value = ["StreamSim-AI.exe"]
+    stubborn_proc.wait.side_effect = _psutil.TimeoutExpired(1.0)
+    with (
+        patch("core.port_guard._is_port_free", side_effect=[False, True]),
+        patch("psutil.net_connections", return_value=[fake_conn]),
+        patch("psutil.Process", return_value=stubborn_proc),
+    ):
+        res_kill = ensure_port_available("127.0.0.1", 8765, wait_sec=0.2)
+        assert res_kill.ok is True
+        stubborn_proc.terminate.assert_called_once()
+        stubborn_proc.kill.assert_called_once()

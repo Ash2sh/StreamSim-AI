@@ -140,3 +140,30 @@ def test_memories_consumer_api_and_debug_gating(tmp_data_dir: Path) -> None:
 
     # Debug memory endpoint remains strictly 403
     assert client.get("/api/debug/memory").status_code == 403
+
+
+def test_engine_uses_separate_llm_tick_counter_for_sticky_memories(tmp_data_dir: Path) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+    from ai.schemas import LLMResponse
+
+    cfg = AppConfig(demo_mode=False, api_key="test-key", api_cooldown_sec=4.0)
+    state = StreamState()
+    state.is_live = True
+    cast = CastManager()
+    mem = StreamMemory()
+    mem.add_memory(summary="Bread meme", tags=["meme"], keywords=["bread"], sticky_ticks=2, cooldown_sec=180.0)
+    reg = FeatureRegistry()
+    bus = EventBus()
+    client = MagicMock()
+    client.can_call.return_value = True
+    client.analyze = AsyncMock(return_value=LLMResponse(scene_summary="Playing", hype_delta=0, messages=[]))
+    engine = StreamEngine(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, client=client)
+
+    # Simulate 10 seconds of 1 Hz background ticks
+    engine._tick_counter = 10
+    assert engine._llm_tick_counter == 0
+
+    import asyncio
+    asyncio.run(engine._run_live_tick())
+    assert engine._llm_tick_counter == 1
+    assert engine._tick_counter == 10

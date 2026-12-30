@@ -84,6 +84,11 @@ def _inspect_and_recover_port(host: str, port: int, wait_sec: float) -> PortGuar
 
         logger.warning("Terminating stale StreamSim-AI process %s (PID %s) holding port %s.", proc_name, listener_pid, port)
         proc.terminate()
+        try:
+            proc.wait(timeout=min(1.0, max(0.1, float(wait_sec))))
+        except psutil.TimeoutExpired:
+            logger.warning("Stale StreamSim-AI PID %s did not exit after terminate(); killing.", listener_pid)
+            proc.kill()
     except psutil.NoSuchProcess:
         pass
     except Exception as exc:

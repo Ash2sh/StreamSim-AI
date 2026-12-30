@@ -5,6 +5,7 @@ import logging
 import threading
 from typing import Any, Callable, Optional
 
+from ai.hf_progress import build_hf_progress_tqdm
 from ai.stt import SUPPORTED_LOCAL_WHISPER_MODELS
 from core.event_bus import EventBus
 
@@ -41,30 +42,10 @@ def _default_download(model_id: str, progress_cb: Callable[[int, str], None]) ->
     repo_id = _MODELS.get(model_id, model_id)
     progress_cb(5, f"Connecting to download {model_id}...")
 
-    class _ProgressTqdm:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            self.total = float(kwargs.get("total") or 0.0)
-            self.n = float(kwargs.get("initial") or 0.0)
-
-        def update(self, n: float = 1) -> None:
-            self.n += float(n or 0)
-            if self.total > 0:
-                pct = max(5, min(98, int((self.n / self.total) * 100)))
-                progress_cb(pct, f"Downloading {model_id}... {pct}%")
-
-        def close(self) -> None:
-            pass
-
-        def __enter__(self) -> "_ProgressTqdm":
-            return self
-
-        def __exit__(self, *_args: Any) -> None:
-            self.close()
-
     snapshot_download(
         repo_id,
         allow_patterns=["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"],
-        tqdm_class=_ProgressTqdm,
+        tqdm_class=build_hf_progress_tqdm(model_id, progress_cb),
     )
     progress_cb(100, f"{model_id} installed")
 

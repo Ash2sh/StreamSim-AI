@@ -56,3 +56,20 @@ def test_api_emotes_endpoint_returns_map(tmp_data_dir: Path) -> None:
     data = r.json()
     assert isinstance(data, dict)
     assert "KEKW" in data
+
+
+def test_zero_width_emotes_are_bundled_and_excluded_from_standalone_prompt_pool() -> None:
+    from core.emotes import ZERO_WIDTH_EMOTES, get_emote_manager
+
+    mgr = get_emote_manager()
+    mgr.reload()
+    all_emotes = mgr.get_all_emotes()
+    root = Path(__file__).resolve().parent.parent
+    for zw in sorted(ZERO_WIDTH_EMOTES):
+        assert zw in all_emotes, f"Missing zero-width emote {zw} in emotes_manifest.json"
+        rel = all_emotes[zw].lstrip("/")
+        asset_path = root / "overlay" / "web" / rel
+        assert asset_path.exists() and asset_path.stat().st_size > 16
+
+    selected = select_prompt_emotes(available=all_emotes.keys(), mood_label="funny", count=20)
+    assert not (set(selected) & ZERO_WIDTH_EMOTES)
