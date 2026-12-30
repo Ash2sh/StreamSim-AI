@@ -10,14 +10,36 @@ from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from ai.schemas import Archetype, ViewerTier
-from config import atomic_write_text, user_data_path
+from config import atomic_write_text, resource_path, user_data_path
 from core.event_bus import EventBus
+from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
 
 MAX_NEWCOMERS = 250
 MAX_PERSONAL_NOTES = 5
 NEWCOMER_ALLOWED_BADGES = frozenset({"prime"})
+VOICE_STYLES = (
+    "male_energetic",
+    "male_deep",
+    "male_calm",
+    "female_warm",
+    "female_hype",
+    "female_sassy",
+)
+NEWCOMER_ARCHETYPES = (
+    Archetype.HYPE,
+    Archetype.CURIOUS,
+    Archetype.WHOLESOME,
+    Archetype.TROLL,
+    Archetype.BACKSEATER,
+    Archetype.SPAMMER,
+)
+_SYSTEM_USER_BLACKLIST = frozenset({"chat bounty", "system", "moderator", "nightbot", "streamelements"})
+_FALLBACK_EMOTE_NAMES = frozenset(
+    {"kekw", "omegalul", "pogchamp", "poggers", "catjam", "pepejam", "monkas", "sadge", "lulw", "ez", "clap", "gigachad", "modcheck", "pepehands", "icant"}
+)
+_EMOTE_NAMES_CACHE: Optional[frozenset[str]] = None
 CHAT_PALETTE_COLORS = (
     "#9147FF",
     "#1E90FF",
@@ -29,6 +51,37 @@ CHAT_PALETTE_COLORS = (
     "#FF7F50",
 )
 _NEWCOMER_COLORS = CHAT_PALETTE_COLORS
+
+
+def _get_emote_names_lower() -> frozenset[str]:
+    global _EMOTE_NAMES_CACHE
+    if _EMOTE_NAMES_CACHE is None:
+        names = set(_FALLBACK_EMOTE_NAMES)
+        manifest = resource_path("overlay/web/assets/emotes/emotes_manifest.json")
+        if manifest.exists():
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    names.update(str(k).strip().casefold() for k in data.keys())
+            except Exception:
+                pass
+        _EMOTE_NAMES_CACHE = frozenset(names)
+    return _EMOTE_NAMES_CACHE
+
+
+def sanitize_username(raw: str) -> Optional[str]:
+    """Strip '@' and trailing ':', and reject emotes, system/bounty labels, or invalid handles."""
+    clean = (raw or "").strip()
+    while clean.endswith(":"):
+        clean = clean[:-1].strip()
+    if clean.startswith("@"):
+        clean = clean[1:].strip()
+    if not clean or " " in clean or len(clean) > 32:
+        return None
+    low = clean.casefold()
+    if low in _SYSTEM_USER_BLACKLIST or low in _get_emote_names_lower():
+        return None
+    return clean
 
 
 def _pick_newcomer_color(username: str) -> str:
@@ -62,77 +115,65 @@ class ViewersStore(BaseModel):
     viewers: dict[str, ViewerProfile] = Field(default_factory=dict)
 
 
+_ARCHETYPE_SEED_NOTES: dict[Archetype, str] = {
+    Archetype.MOD: "Longtime channel mod who keeps chat in check",
+    Archetype.TROLL: "Loves roasting obvious gameplay fails with playful banter",
+    Archetype.WHOLESOME: "Always asks how the streamer's day is going",
+    Archetype.BACKSEATER: "Obsessed with optimal strats and frame data",
+    Archetype.HYPE: "Brings high energy and spams emotes during clutches",
+    Archetype.CURIOUS: "Always curious about settings, builds, and lore",
+}
+
+
 def _seed_regulars() -> dict[str, ViewerProfile]:
     now = time.time()
-    seeds = [
+    handles = get_username_pool().sample_many(5, include_streamers=False)
+    while len(handles) < 5:
+        handles.append(f"regular_{len(handles) + 1}")
+
+    colors = list(CHAT_PALETTE_COLORS)
+    random.shuffle(colors)
+    voices = list(VOICE_STYLES)
+    random.shuffle(voices)
+    reg_archetypes = [Archetype.TROLL, Archetype.WHOLESOME, Archetype.BACKSEATER, Archetype.HYPE, Archetype.CURIOUS]
+    random.shuffle(reg_archetypes)
+
+    profiles: list[ViewerProfile] = [
         ViewerProfile(
-            username="kaizer_mod",
+            username=handles[0],
             tier=ViewerTier.MOD,
             archetype=Archetype.MOD,
             color="#00AD03",
             badges=["mod", "founder"],
-            voice_style="male_calm",
+            voice_style=voices[0],
             loyalty=25,
             messages_seen=40,
             streamer_replies=10,
-            personal_notes=["Longtime channel mod who keeps chat in check"],
+            personal_notes=[_ARCHETYPE_SEED_NOTES[Archetype.MOD]],
             last_seen=now,
-        ),
-        ViewerProfile(
-            username="dante_btw",
-            tier=ViewerTier.REGULAR,
-            archetype=Archetype.TROLL,
-            color="#FF4500",
-            badges=["founder", "sub"],
-            voice_style="male_energetic",
-            loyalty=20,
-            messages_seen=30,
-            streamer_replies=6,
-            total_donated=65.0,
-            personal_notes=["Loves roasting obvious gameplay fails with big donos"],
-            last_seen=now,
-        ),
-        ViewerProfile(
-            username="ariavibes",
-            tier=ViewerTier.REGULAR,
-            archetype=Archetype.WHOLESOME,
-            color="#FF69B4",
-            badges=["vip", "sub"],
-            voice_style="female_warm",
-            loyalty=16,
-            messages_seen=24,
-            streamer_replies=5,
-            personal_notes=["Always asks how the streamer's day is going"],
-            last_seen=now,
-        ),
-        ViewerProfile(
-            username="ryuu_fps",
-            tier=ViewerTier.REGULAR,
-            archetype=Archetype.BACKSEATER,
-            color="#1E90FF",
-            badges=["sub"],
-            voice_style="male_deep",
-            loyalty=12,
-            messages_seen=18,
-            streamer_replies=4,
-            personal_notes=["Obsessed with optimal strats and frame data"],
-            last_seen=now,
-        ),
-        ViewerProfile(
-            username="mochi_irl",
-            tier=ViewerTier.REGULAR,
-            archetype=Archetype.HYPE,
-            color="#DAA520",
-            badges=["prime", "sub"],
-            voice_style="female_hype",
-            loyalty=11,
-            messages_seen=15,
-            streamer_replies=3,
-            personal_notes=["Shows up late-night with iced coffee"],
-            last_seen=now,
-        ),
+        )
     ]
-    return {v.username: v for v in seeds}
+
+    reg_badges_pool = [["founder", "sub"], ["vip", "sub"], ["sub"], ["prime", "sub"]]
+    for i in range(4):
+        arch = reg_archetypes[i]
+        profiles.append(
+            ViewerProfile(
+                username=handles[i + 1],
+                tier=ViewerTier.REGULAR,
+                archetype=arch,
+                color=colors[i % len(colors)],
+                badges=list(reg_badges_pool[i]),
+                voice_style=voices[(i + 1) % len(voices)],
+                loyalty=11 + (3 - i) * 3,
+                messages_seen=15 + (3 - i) * 5,
+                streamer_replies=3 + (3 - i),
+                total_donated=50.0 if i == 0 else 0.0,
+                personal_notes=[_ARCHETYPE_SEED_NOTES.get(arch, "Longtime stream regular")],
+                last_seen=now,
+            )
+        )
+    return {v.username: v for v in profiles}
 
 
 class CastManager:
@@ -156,7 +197,15 @@ class CastManager:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             store = ViewersStore.model_validate(raw)
-            self.viewers = store.viewers or _seed_regulars()
+            cleaned: dict[str, ViewerProfile] = {}
+            for raw_name, profile in store.viewers.items():
+                sanitized = sanitize_username(raw_name) or sanitize_username(profile.username)
+                if not sanitized:
+                    continue
+                profile.username = sanitized
+                if sanitized not in cleaned:
+                    cleaned[sanitized] = profile
+            self.viewers = cleaned or _seed_regulars()
         except Exception as exc:
             logger.warning("Failed to load viewers from %s (%s); seeding defaults.", self.path, exc)
             self.viewers = _seed_regulars()
@@ -225,29 +274,32 @@ class CastManager:
     def upsert_from_message(
         self,
         username: str,
-        archetype: Archetype = Archetype.HYPE,
+        archetype: Optional[Archetype] = None,
         color: str = "#9147FF",
         badges: Optional[list[str]] = None,
-        voice_style: str = "male_energetic",
+        voice_style: Optional[str] = None,
     ) -> ViewerProfile:
-        key = self._find_key(username)
+        clean_name = sanitize_username(username) or username.strip()
+        key = self._find_key(clean_name)
         now = time.time()
         if key is None:
             safe_badges = [b for b in dict.fromkeys(badges or []) if b in NEWCOMER_ALLOWED_BADGES]
-            resolved_color = (color or "").strip() or _pick_newcomer_color(username)
+            resolved_color = (color or "").strip() or _pick_newcomer_color(clean_name)
+            resolved_arch = archetype if archetype is not None else random.choice(NEWCOMER_ARCHETYPES)
+            resolved_voice = (voice_style or "").strip() or random.choice(VOICE_STYLES)
             v = ViewerProfile(
-                username=username,
+                username=clean_name,
                 tier=ViewerTier.NEWCOMER,
-                archetype=archetype,
+                archetype=resolved_arch,
                 color=resolved_color,
                 badges=safe_badges,
-                voice_style=voice_style,
+                voice_style=resolved_voice,
                 loyalty=1,
                 messages_seen=1,
                 first_seen=now,
                 last_seen=now,
             )
-            self.viewers[username] = v
+            self.viewers[clean_name] = v
         else:
             v = self.viewers[key]
             v.messages_seen += 1
@@ -267,9 +319,10 @@ class CastManager:
         viewer_note: str = "",
         loyalty_boost: int = 2,
     ) -> ViewerProfile:
-        key = self._find_key(username)
+        clean_name = sanitize_username(username) or username.strip()
+        key = self._find_key(clean_name)
         if key is None:
-            v = self.upsert_from_message(username)
+            v = self.upsert_from_message(clean_name)
         else:
             v = self.viewers[key]
         v.streamer_replies += 1

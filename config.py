@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
+APP_VERSION = "1.1.0"
 DEFAULT_API_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -173,6 +174,7 @@ class AppConfig(BaseModel):
     hype_sensitivity: float = Field(default=1.0, ge=0.2, le=2.5)
     include_streamers: bool = True
     chat_language: str = "en"
+    family_friendly: bool = False
     headphones_tip_dismissed: bool = False
 
     # Server & Hotkeys

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections import deque
 from typing import Any, Callable, Optional
 
@@ -55,6 +56,34 @@ def compute_vad_rms(chunk: np.ndarray, sample_rate: int = 16000, highpass_hz: fl
     return float(np.sqrt(max(0.0, power)))
 
 
+def classify_voice_volume(
+    utterance_rms: float,
+    baseline_rms: float = 0.0,
+    noise_floor: float = 0.0,
+) -> str:
+    """Classify speaking delivery intensity into whisper/normal/loud/shouting."""
+    rms = max(1e-6, float(utterance_rms))
+    if baseline_rms > 0.0:
+        db_diff = 20.0 * math.log10(rms / max(1e-6, float(baseline_rms)))
+        if db_diff <= -7.5:
+            return "whisper"
+        if db_diff >= 9.5:
+            return "shouting"
+        if db_diff >= 4.5:
+            return "loud"
+        return "normal"
+
+    # Initial utterances before a speaking baseline is established: use noise-floor / absolute thresholds
+    ref = max(0.002, float(noise_floor) * 4.5)
+    if rms < max(0.012, ref * 1.4):
+        return "whisper"
+    if rms >= 0.11:
+        return "shouting"
+    if rms >= 0.065:
+        return "loud"
+    return "normal"
+
+
 def list_microphones() -> list[dict[str, Any]]:
     devices: list[dict[str, Any]] = []
     try:
@@ -100,6 +129,10 @@ class AudioCapturer:
         self.last_rms: float = 0.0
         self.is_speaking: bool = False
         self._noise_floor: float = 0.0
+        self._speech_rms_baseline: float = 0.0
+        self._speech_utterance_count: int = 0
+        self.last_utterance_rms: float = 0.0
+        self.last_utterance_volume: str = "normal"
 
         self._silence_sec: float = float(silence_sec)
         self._max_utterance_sec: float = float(max_utterance_sec)
@@ -113,6 +146,8 @@ class AudioCapturer:
         self._active_chunks: list[np.ndarray] = []
         self._active_samples: int = 0
         self._voiced_samples: int = 0
+        self._voiced_rms_sum: float = 0.0
+        self._voiced_chunk_count: int = 0
         self._silence_samples: int = 0
         self._speaking: bool = False
         self._stream: Optional[sd.InputStream] = None
@@ -157,19 +192,46 @@ class AudioCapturer:
         self._min_speech_sec = max(0.0, float(value))
         self._min_speech_samples = int(self.sample_rate * self._min_speech_sec)
 
+    def reset_voice_baseline(self) -> None:
+        self._speech_rms_baseline = 0.0
+        self._speech_utterance_count = 0
+        self.last_utterance_rms = 0.0
+        self.last_utterance_volume = "normal"
+
     def _emit_utterance(self) -> None:
         if not self._active_chunks:
             return
         voiced_ok = self._voiced_samples >= self._min_speech_samples
         audio = np.concatenate(self._active_chunks).astype(np.float32, copy=False) if voiced_ok else None
+        avg_voiced_rms = (
+            self._voiced_rms_sum / float(self._voiced_chunk_count)
+            if self._voiced_chunk_count > 0
+            else 0.0
+        )
         self._active_chunks.clear()
         self._active_samples = 0
         self._voiced_samples = 0
+        self._voiced_rms_sum = 0.0
+        self._voiced_chunk_count = 0
         self._silence_samples = 0
         self._speaking = False
         self.is_speaking = False
-        if voiced_ok and audio is not None and self.on_utterance is not None and audio.size > 0:
-            self.on_utterance(audio)
+        if voiced_ok and audio is not None and audio.size > 0:
+            vol = classify_voice_volume(
+                avg_voiced_rms,
+                baseline_rms=self._speech_rms_baseline,
+                noise_floor=self._noise_floor,
+            )
+            self.last_utterance_rms = avg_voiced_rms
+            self.last_utterance_volume = vol
+            if avg_voiced_rms > 0.0:
+                if self._speech_utterance_count == 0 or self._speech_rms_baseline <= 0.0:
+                    self._speech_rms_baseline = avg_voiced_rms
+                elif vol in ("normal", "loud", "whisper"):
+                    self._speech_rms_baseline = (0.85 * self._speech_rms_baseline) + (0.15 * avg_voiced_rms)
+                self._speech_utterance_count += 1
+            if self.on_utterance is not None:
+                self.on_utterance(audio)
 
     def _update_noise_floor(self, rms: float) -> None:
         if rms <= 0.0:
@@ -201,6 +263,8 @@ class AudioCapturer:
                     self._pre_buffer.clear()
                     self._active_chunks.extend(self._onset_chunks)
                     self._voiced_samples = sum(c.size for c in self._onset_chunks)
+                    self._voiced_rms_sum = rms * float(len(self._onset_chunks))
+                    self._voiced_chunk_count = len(self._onset_chunks)
                     self._onset_chunks.clear()
                     self._active_samples = sum(c.size for c in self._active_chunks)
                     self._silence_samples = 0
@@ -222,6 +286,8 @@ class AudioCapturer:
         if rms >= thr:
             self._silence_samples = 0
             self._voiced_samples += mono.size
+            self._voiced_rms_sum += rms
+            self._voiced_chunk_count += 1
         else:
             self._silence_samples += mono.size
 
@@ -253,6 +319,7 @@ class AudioCapturer:
             return
         self.device = new_device
         self._noise_floor = 0.0
+        self.reset_voice_baseline()
         if self._stream is not None:
             self.stop()
             try:

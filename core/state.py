@@ -48,8 +48,8 @@ class StreamState:
         self.is_live: bool = False
         self.demo_mode: bool = False
         self.mic_muted: bool = False
-        self.viewers: int = DEFAULT_STARTING_VIEWERS
-        self.peak_viewers: int = DEFAULT_STARTING_VIEWERS
+        self.viewers: int = 0
+        self.peak_viewers: int = 0
         self.session_started_at: Optional[float] = None
         self.hype: int = BASELINE_HYPE
         self.donations_total: float = 0.0
@@ -61,10 +61,13 @@ class StreamState:
         self.visual_focus: str = ""
         self.focus_refresh_pending: bool = False
         self.focus_refresh_used_in_static_streak: bool = False
-        self.recent_scenes: deque[tuple[float, str]] = deque(maxlen=5)
-        self.recent_speeches: deque[tuple[float, str]] = deque(maxlen=4)
-        self.recent_messages: deque[dict[str, Any]] = deque(maxlen=12)
+        self.last_speech_at: Optional[float] = None
+        self.active_window: Optional[dict[str, str]] = None
+        self.recent_scenes: deque[tuple[float, str]] = deque(maxlen=10)
+        self.recent_speeches: deque[tuple[float, str]] = deque(maxlen=12)
+        self.recent_messages: deque[dict[str, Any]] = deque(maxlen=24)
         self.pending_threads: deque[PendingThread] = deque(maxlen=5)
+        self.session_timeline: deque[dict[str, Any]] = deque(maxlen=12)
 
         self.active_challenge: Optional[ActiveChallenge] = None
 
@@ -74,7 +77,26 @@ class StreamState:
 
     def add_speech(self, transcript: str) -> None:
         if transcript:
-            self.recent_speeches.append((time.time(), transcript))
+            now = time.time()
+            self.last_speech_at = now
+            self.recent_speeches.append((now, transcript))
+
+    def record_timeline_event(self, category: str, topic: str = "") -> None:
+        cat = (category or "").strip()
+        top = (topic or "").strip()
+        if not cat and not top:
+            return
+        if self.session_timeline:
+            last = self.session_timeline[-1]
+            if last.get("category") == cat and last.get("topic") == top:
+                return
+        self.session_timeline.append(
+            {
+                "ts": time.time(),
+                "category": cat,
+                "topic": top,
+            }
+        )
 
     def add_message(self, msg: dict[str, Any]) -> None:
         self.recent_messages.append(msg)
@@ -128,10 +150,13 @@ class StreamState:
         self.visual_focus = ""
         self.focus_refresh_pending = False
         self.focus_refresh_used_in_static_streak = False
+        self.last_speech_at = None
+        self.active_window = None
         self.recent_scenes.clear()
         self.recent_speeches.clear()
         self.recent_messages.clear()
         self.pending_threads.clear()
+        self.session_timeline.clear()
         self.active_challenge = None
         self.last_donation_user = ""
         self.last_challenge_ended_at = 0.0

@@ -230,6 +230,39 @@ class DemoSimulator:
         self.engine = engine
         self._cycle = itertools.cycle(_DEMO_SCENES)
 
+    def _remap_demo_handles(self, resp: LLMResponse) -> LLMResponse:
+        cast_viewers = getattr(getattr(self.engine, "cast", None), "viewers", {}) or {}
+        regs = [v for v in cast_viewers.values() if v.tier.value == "regular"]
+        mods = [v for v in cast_viewers.values() if v.tier.value == "mod"]
+        if not regs and not mods:
+            return resp
+        alias_map: dict[str, tuple[str, ViewerTier, list[str], str]] = {}
+        if mods:
+            m = mods[0]
+            alias_map["kaizer_mod"] = (m.username, m.tier, list(m.badges), m.color)
+        for idx, legacy_name in enumerate(("dante_btw", "ariavibes", "ryuu_fps", "mochi_irl")):
+            if regs:
+                r = regs[idx % len(regs)]
+                alias_map[legacy_name] = (r.username, r.tier, list(r.badges), r.color)
+        if not alias_map:
+            return resp
+
+        new_msgs = []
+        for msg in resp.messages:
+            mapped = alias_map.get(msg.user)
+            if mapped:
+                u, t, b, c = mapped
+                new_msgs.append(msg.model_copy(update={"user": u, "tier": t, "badges": b, "color": c}))
+            else:
+                new_msgs.append(msg)
+        new_events = []
+        for ev in resp.events:
+            if isinstance(ev, dict) and ev.get("user") in alias_map:
+                new_events.append({**ev, "user": alias_map[ev["user"]][0]})
+            else:
+                new_events.append(ev)
+        return resp.model_copy(update={"messages": new_msgs, "events": new_events})
+
     async def run_one_tick(self) -> None:
-        resp = next(self._cycle)
+        resp = self._remap_demo_handles(next(self._cycle))
         await self.engine.apply_llm_response(resp, retrieved_memories=[], frame_diff_skipped=False)

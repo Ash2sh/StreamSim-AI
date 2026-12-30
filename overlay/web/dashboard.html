@@ -79,7 +79,7 @@
     <div id="tab-live" class="tab-pane" style="display:grid;gap:14px;">
       <!-- Live KPI Strip -->
       <div class="kpi-strip">
-        <div class="kpi"><div class="k-lbl">Viewers (Peak)</div><div class="k-val"><span id="kpi-viewers">128</span> <small style="color:var(--muted);font-size:12px;">(<span id="kpi-peak">128</span>)</small></div></div>
+        <div class="kpi"><div class="k-lbl">Viewers (Peak)</div><div class="k-val"><span id="kpi-viewers">0</span> <small style="color:var(--muted);font-size:12px;">(<span id="kpi-peak">0</span>)</small></div></div>
         <div class="kpi"><div class="k-lbl">Donations</div><div class="k-val" id="kpi-donos">$0.00</div></div>
         <div class="kpi"><div class="k-lbl">Session Time</div><div class="k-val" id="kpi-timer">00:00</div></div>
         <div class="kpi">
@@ -159,7 +159,7 @@
         <div class="kpi-strip" style="margin-top:14px;">
           <div class="kpi"><div class="k-lbl">Total XP</div><div class="k-val" id="prog-total-xp">0</div></div>
           <div class="kpi"><div class="k-lbl">Streams</div><div class="k-val" id="prog-streams">0</div></div>
-          <div class="kpi"><div class="k-lbl">All-Time Peak</div><div class="k-val" id="prog-peak">128</div></div>
+          <div class="kpi"><div class="k-lbl">All-Time Peak</div><div class="k-val" id="prog-peak">0</div></div>
           <div class="kpi"><div class="k-lbl">Lifetime Donos</div><div class="k-val" id="prog-donos">$0.00</div></div>
           <div class="kpi"><div class="k-lbl">Challenge Streak</div><div class="k-val" id="prog-streak">0</div></div>
         </div>
@@ -376,6 +376,12 @@
             <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
               <input type="checkbox" id="include_streamers" style="width:auto;" />
               Include Real Twitch Streamer Handles in Chat
+            </label>
+          </div>
+          <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--text);">
+              <input type="checkbox" id="family_friendly" style="width:auto;" />
+              Family-Friendly Mode (Kid-Safe Chat &amp; Profanity/NSFW Filter)
             </label>
           </div>
         </div>
@@ -636,6 +642,7 @@
       document.getElementById("hype_sensitivity").value = cfg.hype_sensitivity ?? 1.0;
       document.getElementById("chat_language").value = cfg.chat_language || "en";
       document.getElementById("include_streamers").checked = cfg.include_streamers !== false;
+      document.getElementById("family_friendly").checked = Boolean(cfg.family_friendly);
       document.getElementById("demo_mode").checked = Boolean(cfg.demo_mode);
       document.getElementById("debug_mode").checked = Boolean(cfg.debug_mode);
 
@@ -863,6 +870,7 @@
         hype_sensitivity: Number(document.getElementById("hype_sensitivity").value),
         chat_language: document.getElementById("chat_language").value || "en",
         include_streamers: document.getElementById("include_streamers").checked,
+        family_friendly: document.getElementById("family_friendly").checked,
         debug_mode: document.getElementById("debug_mode").checked,
         hotkeys: {
           mic_mute: document.getElementById("hk-mic").value.trim().toLowerCase(),

@@ -455,9 +455,11 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
         assert omitted in sys_p
 
     state = StreamState()
+    cast = CastManager()
+    seeded_reg = next(k for k, v in cast.viewers.items() if v.tier.value == "regular")
     state.add_message(
         {
-            "user": "dante_btw",
+            "user": seeded_reg,
             "tier": "regular",
             "badges": ["founder", "sub"],
             "color": "#FF4500",
@@ -465,7 +467,6 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
             "is_echo": False,
         }
     )
-    cast = CastManager()
     for _ in range(3):
         cast.upsert_from_message("no_notes_fam", archetype=Archetype.CURIOUS, color="#DAA520")
 
@@ -473,14 +474,14 @@ async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -
     mem.add_memory("Clipped a funny fail", tags=["fail"], importance=4)
 
     ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
-    assert ctx["recent_messages"] == ["dante_btw: nice play"]
+    assert ctx["recent_messages"] == [f"{seeded_reg}: nice play"]
     for kv in ctx["known_viewers"]:
         assert {"user", "tier", "archetype", "presence"}.issubset(kv.keys())
         for dropped in ("color", "badges", "voice_style", "messages_seen", "streamer_replies", "total_donated", "last_seen_ago_sec", "can_use_long_term_memories"):
             assert dropped not in kv
         if kv["user"] == "no_notes_fam":
             assert "personal_notes" not in kv
-        elif kv["user"] == "dante_btw":
+        elif kv["user"] == seeded_reg:
             assert "personal_notes" in kv
 
     assert "memory_access_policy" not in ctx
@@ -990,8 +991,8 @@ def test_prompt_visual_reaction_priority_rule() -> None:
 
 
 def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
-    assert MAX_PROMPT_RECENT_SCENES == 3
-    assert MAX_PROMPT_RECENT_MESSAGES == 8
+    assert MAX_PROMPT_RECENT_SCENES == 7
+    assert MAX_PROMPT_RECENT_MESSAGES == 18
 
     reg = FeatureRegistry()
     state = StreamState()
@@ -1015,10 +1016,10 @@ def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
     assert "live_state" in empty_ctx
     assert "feature_states" in empty_ctx
 
-    # 2. Populated lists: recent_scenes capped to last 3, recent_messages capped to last 8 as "user: text"
-    for i in range(5):
+    # 2. Populated lists: recent_scenes capped to last 7, recent_messages capped to last 18 as "user: text"
+    for i in range(10):
         state.add_scene(f"Scene {i}")
-    for i in range(12):
+    for i in range(24):
         state.add_message({"user": f"user_{i}", "text": f"msg {i}"})
     state.add_speech("check this out")
     state.add_pending_thread("dante_btw", "what build?")
@@ -1034,9 +1035,9 @@ def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
         has_fresh_voice=True,
         screen_unchanged=True,
     )
-    assert [s["summary"] for s in pop_ctx["recent_scenes"]] == ["Scene 2", "Scene 3", "Scene 4"]
-    assert len(pop_ctx["recent_messages"]) == 8
-    assert pop_ctx["recent_messages"] == [f"user_{i}: msg {i}" for i in range(4, 12)]
+    assert [s["summary"] for s in pop_ctx["recent_scenes"]] == [f"Scene {i}" for i in range(3, 10)]
+    assert len(pop_ctx["recent_messages"]) == 18
+    assert pop_ctx["recent_messages"] == [f"user_{i}: msg {i}" for i in range(6, 24)]
     assert len(pop_ctx["recent_speeches"]) == 1
     assert len(pop_ctx["pending_threads"]) == 1
     assert pop_ctx["long_term_memories"] == [{"summary": "Beat Malenia hitless"}]
@@ -1056,3 +1057,180 @@ def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
     assert "regular" in DEFAULT_MEMORY_RULES
     assert "personal_notes" in DEFAULT_MEMORY_RULES
     assert "long_term_memories" in DEFAULT_MEMORY_RULES
+
+
+def test_active_window_info_sanitization_and_self_ignore() -> None:
+    from capture.window_info import get_active_window_info, sanitize_window_title
+
+    assert sanitize_window_title("YouTube - Google Chrome [Incognito]") == "YouTube - Google Chrome"
+    assert sanitize_window_title("YouTube - Google Chrome - Incognito") == "YouTube - Google Chrome"
+    assert sanitize_window_title("Docs - Microsoft Edge (InPrivate)") == "Docs - Microsoft Edge"
+    assert sanitize_window_title("Private Browsing — Mozilla Firefox") == "Mozilla Firefox"
+    assert sanitize_window_title("Поиск - Яндекс (Инкогнито)") == "Поиск - Яндекс"
+    long_title = "A" * 100
+    assert len(sanitize_window_title(long_title)) <= 80
+
+    # Ignores StreamSim-AI's own PID or window title
+    assert (
+        get_active_window_info(
+            get_foreground_hwnd=lambda: 10,
+            get_window_title=lambda _h: "Elden Ring",
+            get_window_pid=lambda _h: 9999,
+            get_process_name=lambda _p: "eldenring.exe",
+            own_pid=9999,
+        )
+        is None
+    )
+    assert (
+        get_active_window_info(
+            get_foreground_hwnd=lambda: 10,
+            get_window_title=lambda _h: "StreamSim-AI Overlay",
+            get_window_pid=lambda _h: 1234,
+            get_process_name=lambda _p: "python.exe",
+            own_pid=9999,
+        )
+        is None
+    )
+
+    info = get_active_window_info(
+        get_foreground_hwnd=lambda: 10,
+        get_window_title=lambda _h: "Hollow Knight - [InPrivate]",
+        get_window_pid=lambda _h: 4444,
+        get_process_name=lambda _p: "hollow_knight.exe",
+        own_pid=9999,
+    )
+    assert info == {"process": "hollow_knight.exe", "title": "Hollow Knight"}
+
+
+def test_adaptive_voice_volume_classification() -> None:
+    from capture.audio import AudioCapturer, classify_voice_volume
+
+    # Initial utterances with noise-floor fallback
+    assert classify_voice_volume(0.008, baseline_rms=0.0, noise_floor=0.002) == "whisper"
+    assert classify_voice_volume(0.030, baseline_rms=0.0, noise_floor=0.002) == "normal"
+    assert classify_voice_volume(0.120, baseline_rms=0.0, noise_floor=0.002) == "shouting"
+
+    # Established baseline: relative dB classification
+    assert classify_voice_volume(0.008, baseline_rms=0.03, noise_floor=0.002) == "whisper"
+    assert classify_voice_volume(0.032, baseline_rms=0.03, noise_floor=0.002) == "normal"
+    assert classify_voice_volume(0.080, baseline_rms=0.03, noise_floor=0.002) == "loud"
+    assert classify_voice_volume(0.150, baseline_rms=0.03, noise_floor=0.002) == "shouting"
+
+    emitted: list[np.ndarray] = []
+    cap = AudioCapturer(
+        sample_rate=16000,
+        chunk_samples=1600,
+        vad_threshold=0.005,
+        silence_sec=0.1,
+        min_speech_sec=0.1,
+        adaptive_vad=False,
+        on_utterance=emitted.append,
+    )
+    t = np.arange(1600, dtype=np.float32) / 16000.0
+    # Feed normal-level utterances to establish baseline
+    for _ in range(3):
+        voiced = 0.04 * np.sin(2.0 * np.pi * 440.0 * t).astype(np.float32)
+        cap.process_chunk(voiced)
+        cap.process_chunk(voiced)
+        cap.process_chunk(np.zeros(1600, dtype=np.float32))
+    assert len(emitted) == 3
+    assert cap.last_utterance_volume == "normal"
+
+    # Loud / shouting utterance
+    shout = 0.25 * np.sin(2.0 * np.pi * 440.0 * t).astype(np.float32)
+    cap.process_chunk(shout)
+    cap.process_chunk(shout)
+    cap.process_chunk(np.zeros(1600, dtype=np.float32))
+    assert len(emitted) == 4
+    assert cap.last_utterance_volume in ("loud", "shouting")
+
+    cap.reset_voice_baseline()
+    assert cap._speech_rms_baseline == 0.0
+    assert cap.last_utterance_volume == "normal"
+
+
+def test_user_context_session_signals_timeline_and_expanded_windows(tmp_data_dir: Path) -> None:
+    import time
+    from datetime import datetime
+    from ai.prompts import MAX_PROMPT_RECENT_SPEECHES, day_period_for_hour
+
+    assert MAX_PROMPT_RECENT_SCENES == 7
+    assert MAX_PROMPT_RECENT_SPEECHES == 9
+    assert MAX_PROMPT_RECENT_MESSAGES == 18
+
+    assert day_period_for_hour(8) == "morning"
+    assert day_period_for_hour(14) == "afternoon"
+    assert day_period_for_hour(19) == "evening"
+    assert day_period_for_hour(2) == "late_night"
+
+    reg = FeatureRegistry()
+    state = StreamState()
+    state.is_live = True
+    state.session_started_at = time.time() - 750  # ~12 min uptime
+    cast = CastManager()
+    mem = StreamMemory()
+
+    for i in range(11):
+        state.add_speech(f"speech {i}")
+    state.record_timeline_event("Just Chatting", "Intro")
+    state.record_timeline_event("Just Chatting", "Intro")  # duplicate skipped
+    state.record_timeline_event("Hades", "Heat 16")
+
+    # Normal voice_volume is omitted; non-normal with speech is included
+    ctx_norm = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        active_window={"process": "hades.exe", "title": "Hades"},
+        fresh_speech="let's go",
+        has_fresh_voice=True,
+        voice_volume="normal",
+        local_dt=datetime(2026, 12, 30, 23, 15),
+    )
+    assert "voice_volume" not in ctx_norm
+    assert ctx_norm["active_window"] == {"process": "hades.exe", "title": "Hades"}
+    assert ctx_norm["session"]["day_period"] == "late_night"
+    assert ctx_norm["session"]["local_time"] == "23:15"
+    assert ctx_norm["session"]["uptime_min"] >= 12
+    assert "sec_since_last_speech" in ctx_norm["session"]
+    assert len(ctx_norm["recent_speeches"]) == 9
+    assert len(ctx_norm["session_timeline"]) == 2
+
+    ctx_shout = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        fresh_speech="NO WAY!",
+        has_fresh_voice=True,
+        voice_volume="shouting",
+        local_dt=datetime(2026, 12, 30, 9, 5),
+    )
+    assert ctx_shout["voice_volume"] == "shouting"
+    assert ctx_shout["session"]["day_period"] == "morning"
+
+
+def test_system_prompt_optional_shapes_activity_hierarchy_realism_and_asr() -> None:
+    reg = FeatureRegistry()
+    sys_p = build_system_prompt(reg, emotes=["KEKW", "PogChamp"])
+
+    # Exact compact JSON key shapes for optional objects in OUTPUT FORMAT
+    assert '"stream_context_update":{"should_update":true,"category":"...","topic":"...","vibe":"chill|chaotic|tryhard|funny"}' in sys_p
+    assert '"memorable_moment":{"should_save":true,"summary":"...","tags":["..."],"importance":4}' in sys_p
+    assert '"interaction_updates":[{"user":"handle","viewer_note":"...","loyalty_boost":3}]' in sys_p
+    assert "SINGLE compact line" in sys_p
+
+    # Primary activity hierarchy + sticky rule + no "what game is this?" when known
+    low = sys_p.lower()
+    assert "primary activity" in low or "sticky" in low
+    assert "just chatting" in low
+    assert "what game is this" in low
+    assert "что за игра" in low
+
+    # Voice delivery, RU/EN Twitch few-shot style, anti-cliché, and Whisper ASR tolerance
+    assert "voice_volume" in sys_p
+    assert "whisper" in low
+    assert "asr" in low or "speech-to-text" in low
+    assert "anti-clich" in low or "clich" in low
+    assert "стил" in low or "вайб" in low or "вжух" in low or "1-6" in low

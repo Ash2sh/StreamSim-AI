@@ -426,6 +426,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     def _shutdown(_icon: Any = None, _item: Any = None) -> None:
         shutdown_event.set()
+        overlay_ctrl.stop_watchdog()
         srv = loop_holder.get("server")
         if srv is not None:
             srv.should_exit = True

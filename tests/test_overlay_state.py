@@ -9,9 +9,12 @@ import numpy as np
 from capture.screen import ScreenCapturer
 from config import AppConfig, load_config
 from overlay.window import (
+    COLORKEY_RGB,
+    LWA_COLORKEY,
     WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE,
     WS_EX_LAYERED,
+    WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST,
     WS_EX_TRANSPARENT,
@@ -50,7 +53,7 @@ def test_win32_helper_click_through_preserves_child_d3d_styles() -> None:
     )
 
     helper.set_click_through(100, enabled=True)
-    parent_expected = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW
+    parent_expected = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
     assert (styles[100] & parent_expected) == parent_expected
     # Child HWNDs MUST remain completely untouched so Chromium DirectComposition never blanks
     assert styles[101] == 0x00200020
@@ -58,6 +61,7 @@ def test_win32_helper_click_through_preserves_child_d3d_styles() -> None:
 
     helper.set_click_through(100, enabled=False)
     assert (styles[100] & WS_EX_TRANSPARENT) == 0
+    assert (styles[100] & WS_EX_NOACTIVATE) == 0
     assert styles[101] == 0x00200020
     assert styles[102] == 0x00280024
 
@@ -320,3 +324,76 @@ def test_screen_capturer_fast_diff_skips_grab_and_preserves_color_zonal_mask() -
     assert sct.grab.call_count == 3
     assert cap._prev_fast_mon == 2
     cap.close()
+
+
+def test_overlay_reapplies_transparency_on_toggle_visible_move_and_watchdog(tmp_data_dir: Path) -> None:
+    cfg = AppConfig()
+    colorkey_calls: list[int] = []
+    win32 = Win32WindowHelper(
+        get_ex_style=lambda _h: 0,
+        set_ex_style=lambda _h, _s: None,
+        enum_children=lambda _h: [],
+        set_topmost=MagicMock(),
+        set_display_affinity=lambda _h, _a: True,
+        set_layered_attrs=lambda hwnd, key, alpha, flags: colorkey_calls.append((hwnd, key, alpha, flags)) or True,
+    )
+    hook_calls: list[tuple[int, bool]] = []
+    ctrl = OverlayController(
+        config=cfg,
+        win32=win32,
+        edit_transparency_hook=lambda _win, hwnd, edit: hook_calls.append((hwnd, edit)),
+        watchdog_interval_sec=0.05,
+    )
+    win = MagicMock()
+    win.native = SimpleNamespace(
+        Handle=SimpleNamespace(ToInt64=lambda: 4321),
+        InvokeRequired=False,
+        TopMost=False,
+        Visible=True,
+    )
+    ctrl.attach_window(win, hwnd=1111)
+    hook_calls.clear()
+    colorkey_calls.clear()
+
+    # toggle_visible(): hide -> show should refresh native handle and reapply transparency + colorkey
+    assert ctrl.toggle_visible() is False
+    assert len(hook_calls) == 0
+    assert ctrl.toggle_visible() is True
+    assert ctrl.hwnd == 4321
+    assert (4321, False) in hook_calls
+    assert (4321, COLORKEY_RGB, 255, LWA_COLORKEY) in colorkey_calls
+    win32._set_topmost.assert_called_with(4321)
+
+    # move_to_monitor() while visible should also reapply transparency + click-through
+    hook_calls.clear()
+    colorkey_calls.clear()
+    ctrl.move_to_monitor(1)
+    assert (4321, False) in hook_calls
+    assert (4321, COLORKEY_RGB, 255, LWA_COLORKEY) in colorkey_calls
+
+    # Watchdog tick refreshes when visible & not in edit_mode
+    hook_calls.clear()
+    assert ctrl._watchdog_tick() is True
+    assert (4321, False) in hook_calls
+
+    # Watchdog skips in edit_mode or when hidden
+    ctrl.set_edit_mode(True)
+    hook_calls.clear()
+    assert ctrl._watchdog_tick() is False
+    assert hook_calls == []
+
+    ctrl.set_edit_mode(False)
+    ctrl.toggle_visible()  # hidden
+    hook_calls.clear()
+    assert ctrl._watchdog_tick() is False
+    assert hook_calls == []
+
+    # Start/stop watchdog thread cleanly without leaking
+    ctrl.toggle_visible()  # visible again
+    ctrl.start_watchdog()
+    try:
+        assert ctrl._watchdog_thread is not None
+        assert ctrl._watchdog_thread.is_alive()
+    finally:
+        ctrl.stop_watchdog()
+    assert ctrl._watchdog_thread is None

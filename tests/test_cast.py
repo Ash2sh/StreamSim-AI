@@ -183,3 +183,65 @@ def test_cast_sample_known_viewers_includes_presence_and_memory_flags(tmp_data_d
             assert entry["can_use_long_term_memories"] is True
         else:
             assert entry["can_use_long_term_memories"] is False
+
+
+def test_procedural_seed_regulars_and_username_sanitization(tmp_data_dir: Path) -> None:
+    from core.cast import _seed_regulars, sanitize_username
+    from core.usernames import get_username_pool
+
+    old_hardcoded = {"kaizer_mod", "dante_btw", "ariavibes", "ryuu_fps", "mochi_irl"}
+    pool_handles = set(get_username_pool().all_handles)
+
+    seed1 = _seed_regulars()
+    seed2 = _seed_regulars()
+    assert len(seed1) == 5
+    assert len(seed2) == 5
+    assert set(seed1.keys()).isdisjoint(old_hardcoded)
+    assert set(seed2.keys()).isdisjoint(old_hardcoded)
+    assert set(seed1.keys()).issubset(pool_handles)
+    # Procedural generation varies across fresh resets
+    assert set(seed1.keys()) != set(seed2.keys())
+
+    # 1 MOD + 4 REGULARs with varied archetypes and voice styles
+    tiers1 = [v.tier for v in seed1.values()]
+    assert tiers1.count(ViewerTier.MOD) == 1
+    assert tiers1.count(ViewerTier.REGULAR) == 4
+    assert len({v.archetype for v in seed1.values()}) >= 4
+    assert len({v.voice_style for v in seed1.values()}) >= 3
+
+    # Username sanitization
+    assert sanitize_username("ariavibes:") == "ariavibes"
+    assert sanitize_username("@astat1zm:") == "astat1zm"
+    assert sanitize_username("catJAM") is None
+    assert sanitize_username("KEKW") is None
+    assert sanitize_username("Chat Bounty") is None
+    assert sanitize_username("System") is None
+    assert sanitize_username("   ") is None
+
+    # Loading corrupted legacy viewers.json strips/cleans invalid usernames
+    legacy = {
+        "schema_version": 1,
+        "viewers": {
+            "clean_reg": {"username": "clean_reg", "tier": "regular"},
+            "dirty_user:": {"username": "dirty_user:", "tier": "newcomer"},
+            "catJAM": {"username": "catJAM", "tier": "newcomer"},
+            "Chat Bounty": {"username": "Chat Bounty", "tier": "newcomer"},
+        },
+    }
+    (tmp_data_dir / "viewers.json").write_text(json.dumps(legacy), encoding="utf-8")
+    cast = CastManager()
+    assert "clean_reg" in cast.viewers
+    assert "dirty_user" in cast.viewers
+    assert "dirty_user:" not in cast.viewers
+    assert "catJAM" not in cast.viewers
+    assert "Chat Bounty" not in cast.viewers
+
+    # Newcomers with omitted archetype/voice_style get varied assignments
+    archs = set()
+    voices = set()
+    for i in range(18):
+        p = cast.upsert_from_message(f"rand_newbie_{i}", archetype=None, voice_style=None)
+        archs.add(p.archetype)
+        voices.add(p.voice_style)
+    assert len(archs) >= 3
+    assert len(voices) >= 3

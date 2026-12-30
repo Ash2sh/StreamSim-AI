@@ -8,23 +8,24 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
 
 - **Real-Time Screen Vision & Voice/STT Simulation:**
   - Captures your selected monitor via a single reused `mss` context with fast 64×36 zonal color-aware frame diffing, skipping LLM calls when the screen is static and the streamer has not spoken.
+  - Reads the active foreground window (title & process name via Win32 `ctypes`, stripping private-browsing tags), tracks session uptime/time-of-day/rolling timeline, and classifies adaptive voice delivery (`whisper`, `normal`, `loud`, `shouting`) with Whisper ASR phonetic tolerance.
   - Listens continuously via `sounddevice` using a pure-NumPy 70 Hz high-pass adaptive RMS Voice Activity Detector (VAD)—with **zero microphone auto-muting** during TTS playback.
   - Includes an offline **Demo Mode** (`--demo`) for testing chat pacing, donations, challenges, and progression without an API key.
 - **Self-Guided Dynamic Visual Focus (`next_focus`):**
   - The AI model can emit `next_focus` to steer what UI element, dialog, HUD counter, or character action to inspect on the next tick.
   - Triggers at most **one forced frame refresh** (`force=True`) per unchanged static-screen streak when a new `next_focus` appears, while `VISUAL REACTION PRIORITY` keeps chat messages grounded in concrete visible details rather than generic filler.
 - **Living Viewer Cast, Long-Term Memory & Channel Progression:**
-  - Persistent community tiers (`newcomer` → `familiar` → `regular` / `mod`) stored in `viewers.json`, with per-viewer `personal_notes`, Q&A thread tracking, and tier-scoped memory access.
+  - Procedurally generates a fresh cast of regulars and a moderator from `data/usernames.csv` on new installs or resets, with persistent community tiers (`newcomer` → `familiar` → `regular` / `mod`) stored in `viewers.json`, per-viewer `personal_notes`, Q&A thread tracking, and tier-scoped memory access.
   - Sub-millisecond hybrid long-term memory (`stream_memory.json`) combining pure-Python BM25/tag scoring with optional NumPy float32 cosine similarity (zero `torch` or local embedding weights).
   - Channel progression (`progression.json`) with XP, levels, ranks (**New Streamer**, **Affiliate**, **Partner**, **Star Creator**), 8 unlockable achievements, per-session goals, and an end-of-stream session recap.
 - **Transparent Win32 Click-Through Overlay & OBS Support:**
-  - Full-monitor frameless Edge WebView2 overlay using Win32 `LWA_COLORKEY` in live click-through mode, `LWA_ALPHA` in interactive Edit Mode, and `WDA_EXCLUDEFROMCAPTURE` (with capture-mask fallback) to prevent LLM self-feedback.
+  - Full-monitor frameless Edge WebView2 overlay using Win32 `LWA_COLORKEY` + `WS_EX_NOACTIVATE` in live click-through mode, `LWA_ALPHA` in interactive Edit Mode, `WDA_EXCLUDEFROMCAPTURE` (with capture-mask fallback) to prevent LLM self-feedback, and a periodic Z-order/transparency watchdog for fullscreen apps.
   - Draggable and resizable widgets (**Chat**, **Stats/Hype Bar**, **Donations**, **Challenges**) with animated 7TV `.webp` emotes, SVG badges (`mod`, `vip`, `sub`, `prime`, `founder`), 3-tier donation alerts, and a 40-node DOM cap (`overlay/web/widgets/chat.js`).
   - Works directly as an **OBS Browser Source** at `http://127.0.0.1:8765/overlay`.
 - **4-Tab Consumer Dashboard (`/dashboard`):**
   - **Live:** Stream start/stop, mic mute, Demo Mode toggle, overlay edit/reset controls, active challenge controls, session goals, live activity feed, and end-of-stream recap.
   - **Progression & Achievements:** Rank perks, level XP progress bar, lifetime stats, and achievement grid.
-  - **Settings:** Streamer persona & safe resets, AI provider presets & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls, capture/language/context settings, and editable global hotkeys.
+  - **Settings:** Streamer persona & safe resets, **Family-Friendly Mode** (top-priority prompt override + built-in RU/EN profanity/NSFW filter), AI provider presets & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls, capture/language/context settings, and editable global hotkeys.
   - **Advanced:** Editable system prompt sections (with one-click defaults while protecting the JSON output contract) and a gated Developer Debug Mode toggle.
 - **Local & Cloud OpenAI-Compatible AI Support:**
   - Built-in presets for **OpenAI**, **OpenRouter**, **Google Gemini (OpenAI API)**, **Groq**, **Ollama (Local)**, **LM Studio (Local)**, and any custom OpenAI-compatible endpoint (including **Gemma 4** and empty-key `localhost` / `127.0.0.1` servers).

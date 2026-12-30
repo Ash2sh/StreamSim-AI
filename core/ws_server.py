@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from ai.prompts import get_default_prompts
 from ai.schemas import StreamContext
 from capture.audio import list_microphones
-from config import AppConfig, PromptOverrides, WidgetLayout, resource_path, save_config
+from config import APP_VERSION, AppConfig, PromptOverrides, WidgetLayout, resource_path, save_config
 from core.cast import CastManager, _seed_regulars
 from core.engine import StreamEngine
 from core.event_bus import EventBus
@@ -76,7 +76,7 @@ def create_app(
         yield
         await ws_mgr.close_all()
 
-    app = FastAPI(title="StreamSim-AI", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="StreamSim-AI", version=APP_VERSION, lifespan=lifespan)
 
     async def _forward_ws(payload: dict[str, Any]) -> None:
         await ws_mgr.broadcast_json(payload)
@@ -247,6 +247,7 @@ def create_app(
         merged = state.stream_context.model_dump()
         merged.update({k: v for k, v in body.items() if k in ("category", "topic", "vibe") and v})
         state.stream_context = StreamContext.model_validate(merged)
+        state.record_timeline_event(state.stream_context.category, state.stream_context.topic)
         if state.stream_context.category.strip().casefold() != prev_cat:
             state.visual_focus = ""
             state.focus_refresh_pending = False
@@ -370,15 +371,30 @@ def create_app(
     @app.post("/api/test/{event}")
     async def trigger_test_event(event: str) -> dict[str, Any]:
         _require_debug()
+        def _pick_regular(idx: int, fallback: str) -> tuple[str, str, list[str], str]:
+            regs = [v for v in cast.viewers.values() if v.tier.value == "regular"]
+            mods = [v for v in cast.viewers.values() if v.tier.value == "mod"]
+            if idx == -1 and mods:
+                p = mods[0]
+                return p.username, p.tier.value, p.badges, p.color
+            if regs:
+                p = regs[idx % len(regs)]
+                return p.username, p.tier.value, p.badges, p.color
+            return fallback, "regular", ["sub"], "#9147FF"
+
+        reg_u, _, _, _ = _pick_regular(0, "stream_reg")
+        mod_u, mod_t, mod_b, mod_c = _pick_regular(-1, "stream_mod")
+        reg2_u, reg2_t, reg2_b, reg2_c = _pick_regular(1, "stream_vip")
+
         if event == "donation":
             await registry.dispatch(
-                [{"type": "donation", "_force": True, "user": "dante_btw", "amount": 15.0, "voice_style": "male_energetic", "text": "Test tier 2 donation!"}],
+                [{"type": "donation", "_force": True, "user": reg_u, "amount": 15.0, "voice_style": "male_energetic", "text": "Test tier 2 donation!"}],
                 state,
                 bus,
             )
         elif event == "mega_donation":
             await registry.dispatch(
-                [{"type": "donation", "_force": True, "user": "dante_btw", "amount": 100.0, "voice_style": "male_deep", "text": "MEGA WHALE INCOMING!"}],
+                [{"type": "donation", "_force": True, "user": reg_u, "amount": 100.0, "voice_style": "male_deep", "text": "MEGA WHALE INCOMING!"}],
                 state,
                 bus,
             )
@@ -398,8 +414,8 @@ def create_app(
                 "chat.queued",
                 {
                     "messages": [
-                        {"user": "ariavibes", "tier": "regular", "badges": ["vip", "sub"], "color": "#FF69B4", "text": "test chat burst catJAM", "is_echo": False},
-                        {"user": "kaizer_mod", "tier": "mod", "badges": ["mod", "founder"], "color": "#00AD03", "text": "debug mode active PogChamp", "is_echo": False},
+                        {"user": reg2_u, "tier": reg2_t, "badges": reg2_b, "color": reg2_c, "text": "test chat burst catJAM", "is_echo": False},
+                        {"user": mod_u, "tier": mod_t, "badges": mod_b, "color": mod_c, "text": "debug mode active PogChamp", "is_echo": False},
                     ],
                     "hype": state.hype,
                 },

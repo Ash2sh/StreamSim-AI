@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
+import threading
 from ctypes import wintypes
 from typing import Any, Callable, Optional
 
@@ -16,6 +17,10 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
+WS_EX_NOACTIVATE = 0x08000000
+
+LWA_COLORKEY = 0x00000001
+COLORKEY_RGB = 0x00010001  # RGB(1, 0, 1) -> #010001 colorkey in COLORREF (0x00BBGGRR)
 
 HWND_TOPMOST = -1
 SWP_NOMOVE = 0x0002
@@ -88,6 +93,8 @@ def apply_winforms_transparency(window: Any, hwnd: int, edit_mode: bool = False)
                 form.Opacity = 1.0
                 form.BackColor = chroma
                 form.TransparencyKey = chroma
+                if hwnd:
+                    Win32WindowHelper._win32_set_layered_attrs(hwnd, COLORKEY_RGB, 255, LWA_COLORKEY)
             if getattr(form, "browser", None) is not None and getattr(form.browser, "webview", None) is not None:
                 form.browser.webview.DefaultBackgroundColor = Color.Transparent
 
@@ -109,12 +116,14 @@ class Win32WindowHelper:
         enum_children: Optional[Callable[[int], list[int]]] = None,
         set_topmost: Optional[Callable[[int], Any]] = None,
         set_display_affinity: Optional[Callable[[int, int], bool]] = None,
+        set_layered_attrs: Optional[Callable[[int, int, int, int], bool]] = None,
     ) -> None:
         self._get_ex_style = get_ex_style or self._win32_get_ex_style
         self._set_ex_style = set_ex_style or self._win32_set_ex_style
         self._enum_children = enum_children or self._win32_enum_children
         self._set_topmost = set_topmost or self._win32_set_topmost
         self._set_display_affinity = set_display_affinity or self._win32_set_display_affinity
+        self._set_layered_attrs = set_layered_attrs or self._win32_set_layered_attrs
 
     @staticmethod
     def _win32_get_ex_style(hwnd: int) -> int:
@@ -152,14 +161,14 @@ class Win32WindowHelper:
     def set_click_through(self, hwnd: int, enabled: bool) -> None:
         if not hwnd:
             return
-        # Toggle WS_EX_TRANSPARENT ONLY on top-level HWND; never touch Chromium child D3D HWNDs.
+        # Toggle WS_EX_TRANSPARENT / WS_EX_NOACTIVATE ONLY on top-level HWND; never touch Chromium child D3D HWNDs.
         parent_base = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW
         try:
             cur = self._get_ex_style(hwnd) & ~WS_EX_APPWINDOW
             if enabled:
-                new_style = cur | parent_base | WS_EX_TRANSPARENT
+                new_style = cur | parent_base | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
             else:
-                new_style = (cur | parent_base) & ~WS_EX_TRANSPARENT
+                new_style = (cur | parent_base) & ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
             self._set_ex_style(hwnd, new_style)
         except Exception as exc:
             logger.debug("Failed updating parent HWND %s style: %s", hwnd, exc)
@@ -168,6 +177,29 @@ class Win32WindowHelper:
             self._set_topmost(hwnd)
         except Exception as exc:
             logger.debug("Failed SetWindowPos on HWND %s: %s", hwnd, exc)
+
+    @staticmethod
+    def _win32_set_layered_attrs(hwnd: int, colorkey: int, alpha: int, flags: int) -> bool:
+        if sys.platform != "win32" or not hwnd:
+            return False
+        try:
+            fn = ctypes.windll.user32.SetLayeredWindowAttributes
+            fn.argtypes = [wintypes.HWND, wintypes.COLORREF, wintypes.BYTE, wintypes.DWORD]
+            fn.restype = wintypes.BOOL
+            return bool(fn(hwnd, colorkey, alpha, flags))
+        except Exception as exc:
+            logger.debug("SetLayeredWindowAttributes(%s) failed: %s", hwnd, exc)
+            return False
+
+    def reapply_colorkey(self, hwnd: int) -> bool:
+        """Re-apply LWA_COLORKEY (#010001) on layered HWND so DWM/display resets never turn opaque."""
+        if not hwnd:
+            return False
+        try:
+            return bool(self._set_layered_attrs(hwnd, COLORKEY_RGB, 255, LWA_COLORKEY))
+        except Exception as exc:
+            logger.debug("reapply_colorkey(%s) failed: %s", hwnd, exc)
+            return False
 
     @staticmethod
     def _win32_set_display_affinity(hwnd: int, affinity: int) -> bool:
@@ -219,17 +251,21 @@ class OverlayController:
         win32: Optional[Win32WindowHelper] = None,
         on_mode_change: Optional[Callable[[dict[str, Any]], Any]] = None,
         edit_transparency_hook: Optional[Callable[[Any, int, bool], Any]] = None,
+        watchdog_interval_sec: float = 1.75,
     ) -> None:
         self.config = config
         self.win32 = win32 or Win32WindowHelper()
         self.on_mode_change = on_mode_change
         self._edit_transparency_hook = edit_transparency_hook or apply_winforms_transparency
+        self.watchdog_interval_sec = max(0.02, float(watchdog_interval_sec))
         self.window: Any = None
         self.hwnd: int = 0
         self.edit_mode: bool = False
         self.visible: bool = True
         self.exclude_from_capture: bool = bool(config.exclude_overlay_from_capture)
         self.capture_excluded_active: bool = False
+        self._watchdog_stop = threading.Event()
+        self._watchdog_thread: Optional[threading.Thread] = None
 
     def _run_on_ui_thread(self, fn: Callable[[], None]) -> None:
         native = getattr(self.window, "native", None) if self.window is not None else None
@@ -295,6 +331,77 @@ class OverlayController:
             "hotkeys": self.config.hotkeys.model_dump(),
         }
 
+    def _resolve_hwnd(self) -> int:
+        native = getattr(self.window, "native", None) if self.window is not None else None
+        if native is not None and getattr(native, "Handle", None) is not None:
+            try:
+                resolved = int(native.Handle.ToInt64())
+                if resolved:
+                    return resolved
+            except Exception:
+                pass
+        if self.hwnd:
+            return self.hwnd
+        title = getattr(self.window, "title", "") if self.window is not None else ""
+        if isinstance(title, str) and title:
+            return find_hwnd_by_title(title)
+        return 0
+
+    def refresh_overlay_state(self) -> bool:
+        """Re-apply transparency, extended styles, HWND_TOPMOST, and capture exclusion."""
+        if self.window is None or not self.visible:
+            return False
+        resolved = self._resolve_hwnd()
+        if resolved:
+            self.hwnd = resolved
+        self._edit_transparency_hook(self.window, self.hwnd, self.edit_mode)
+
+        def _apply_native() -> None:
+            if self.hwnd:
+                self.win32.set_click_through(self.hwnd, enabled=not self.edit_mode)
+                if not self.edit_mode:
+                    self.win32.reapply_colorkey(self.hwnd)
+                ok = bool(self.win32.set_exclude_from_capture(self.hwnd, self.exclude_from_capture))
+                self.capture_excluded_active = bool(self.exclude_from_capture and ok)
+            native = getattr(self.window, "native", None) if self.window is not None else None
+            if native is not None:
+                try:
+                    native.TopMost = True
+                except Exception:
+                    pass
+
+        self._run_on_ui_thread(_apply_native)
+        return True
+
+    def _watchdog_tick(self) -> bool:
+        if not self.visible or self.edit_mode or self.window is None:
+            return False
+        return self.refresh_overlay_state()
+
+    def _watchdog_loop(self) -> None:
+        while not self._watchdog_stop.wait(self.watchdog_interval_sec):
+            try:
+                self._watchdog_tick()
+            except Exception as exc:
+                logger.debug("Overlay watchdog tick error: %s", exc)
+
+    def start_watchdog(self) -> None:
+        if self._watchdog_thread is not None and self._watchdog_thread.is_alive():
+            return
+        self._watchdog_stop.clear()
+        self._watchdog_thread = threading.Thread(
+            target=self._watchdog_loop,
+            daemon=True,
+            name="OverlayWatchdog",
+        )
+        self._watchdog_thread.start()
+
+    def stop_watchdog(self) -> None:
+        self._watchdog_stop.set()
+        if self._watchdog_thread is not None and self._watchdog_thread.is_alive():
+            self._watchdog_thread.join(timeout=1.0)
+        self._watchdog_thread = None
+
     def move_to_monitor(self, monitor_index: int) -> None:
         if self.window is None:
             return
@@ -304,6 +411,8 @@ class OverlayController:
             self.window.resize(mw, mh)
         except Exception as exc:
             logger.debug("move_to_monitor skipped: %s", exc)
+        if self.visible:
+            self.refresh_overlay_state()
 
     def set_edit_mode(self, enabled: bool) -> bool:
         self.edit_mode = bool(enabled)
@@ -346,6 +455,8 @@ class OverlayController:
                     self.window.hide()
             except Exception as exc:
                 logger.debug("Window visibility toggle failed: %s", exc)
+            if self.visible:
+                self.refresh_overlay_state()
         self._notify()
         return self.visible
 
@@ -386,6 +497,7 @@ def create_overlay_window(
             hwnd = find_hwnd_by_title(title)
         apply_winforms_transparency(win, hwnd, edit_mode=controller.edit_mode)
         controller.attach_window(win, hwnd=hwnd)
+        controller.start_watchdog()
 
     win.events.shown += _sync_native
     win.events.loaded += _sync_native

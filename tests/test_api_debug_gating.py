@@ -271,13 +271,17 @@ def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Pat
     dash = c.get("/dashboard").text
     assert "streamer_name" in dash
     assert "streamer_bio" in dash
+    assert "family_friendly" in dash
     assert "Set Default" in dash
+    assert ">128<" not in dash
+    ov = c.get("/overlay").text
+    assert ">128<" not in ov
     assert "tab-live" in dash and "tab-progression" in dash and "tab-settings" in dash and "tab-advanced" in dash
 
-    # Verify debug test triggers use updated seeded handles (not GigaWhale42/pixel_aria)
+    # Verify debug test triggers do not use legacy hardcoded handles
     ws_src = (Path(__file__).resolve().parent.parent / "core" / "ws_server.py").read_text(encoding="utf-8")
-    assert "dante_btw" in ws_src
     assert "GigaWhale42" not in ws_src
+    assert "kaizer_mod" not in ws_src
 
 
 def test_exclude_overlay_from_capture_and_vad_silence_config_and_dashboard(tmp_data_dir: Path) -> None:

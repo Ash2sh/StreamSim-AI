@@ -51,7 +51,7 @@ class ProgressionStore(BaseModel):
     total_challenges_failed: int = 0
     challenge_streak: int = 0
     best_challenge_streak: int = 0
-    peak_viewers_all_time: int = 128
+    peak_viewers_all_time: int = 0
     unlocked_achievements: list[str] = Field(default_factory=list)
 
 
@@ -67,7 +67,7 @@ class ProgressionManager:
         self.last_recap: Optional[dict[str, Any]] = None
 
         self._session_xp: int = 0
-        self._session_peak_viewers: int = 128
+        self._session_peak_viewers: int = 0
         self._session_donations: float = 0.0
         self._session_donors: dict[str, float] = {}
         self._session_wins: int = 0

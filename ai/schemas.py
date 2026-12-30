@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -94,7 +94,7 @@ class ChatMessageOut(BaseModel):
 
     user: str
     tier: ViewerTier = ViewerTier.NEWCOMER
-    archetype: Archetype = Archetype.HYPE
+    archetype: Optional[Archetype] = None
     badges: list[str] = Field(default_factory=list)
     color: str = ""
     text: str
@@ -125,7 +125,9 @@ class ChatMessageOut(BaseModel):
 
     @field_validator("archetype", mode="before")
     @classmethod
-    def _coerce_archetype(cls, v: Any) -> Archetype:
+    def _coerce_archetype(cls, v: Any) -> Optional[Archetype]:
+        if v is None:
+            return None
         try:
             return Archetype(v)
         except ValueError:
@@ -168,8 +170,11 @@ class LLMResponse(BaseModel):
         if cleaned.get("memorable_moment") is None:
             cleaned["memorable_moment"] = {}
         for list_key in ("interaction_updates", "messages", "events"):
-            if cleaned.get(list_key) is None:
+            val = cleaned.get(list_key)
+            if val is None:
                 cleaned[list_key] = []
+            elif isinstance(val, dict):
+                cleaned[list_key] = [val]
         return cleaned
 
 

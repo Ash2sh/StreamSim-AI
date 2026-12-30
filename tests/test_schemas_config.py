@@ -217,6 +217,19 @@ def test_compact_llm_response_parsing_and_null_safety() -> None:
     assert r4.stream_context_update.should_update is False
     assert r4.memorable_moment.should_save is False
 
+    # Single dict values for list fields coerce cleanly to 1-element lists
+    single_dicts = (
+        '{"scene_summary":"Coerce","interaction_updates":{"user":"fan_1","viewer_note":"said hi","loyalty_boost":2},'
+        '"messages":{"user":"fan_1","text":"yo!"},"events":{"type":"echo_burst","tokens":["KEKW"],"count":3}}'
+    )
+    r5 = parse_llm_response(single_dicts)
+    assert len(r5.interaction_updates) == 1
+    assert r5.interaction_updates[0].user == "fan_1"
+    assert len(r5.messages) == 1
+    assert r5.messages[0].text == "yo!"
+    assert len(r5.events) == 1
+    assert r5.events[0]["type"] == "echo_burst"
+
 
 def test_llm_response_next_focus_parsing() -> None:
     from ai.client import parse_llm_response

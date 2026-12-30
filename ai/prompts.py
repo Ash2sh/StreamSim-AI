@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 from typing import Any, Optional
 
 from config import PromptOverrides, resource_path
@@ -10,6 +11,13 @@ from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.state import StreamState
 from core.usernames import get_username_pool
+
+FAMILY_FRIENDLY_HEADER = (
+    "FAMILY-FRIENDLY MODE (STRICT TOP-PRIORITY OVERRIDE):\n"
+    "- Keep ALL chat messages, donation texts, and challenge titles/descriptions 100% kid-safe and PG/PG-13.\n"
+    "- ZERO profanity, ZERO slurs, ZERO sexual/NSFW/18+ jokes or innuendo in any language.\n"
+    "- Soften the 'troll' archetype into lighthearted, playful, kid-safe teasing only.\n\n"
+)
 
 _LANGUAGE_NAMES: dict[str, str] = {
     "en": "English",
@@ -40,14 +48,27 @@ DEFAULT_CORE_REALISM = (
     "emit generic filler (e.g., \"vibing\", \"good energy\", \"what are we doing today?\"). When 'visual_focus' is active and inspected, "
     "steer chatters to react specifically to that focused detail rather than repeating stale topics from 'recent_messages'.\n"
     "- SPEECH PRIORITY: Whenever 'streamer_just_spoke' (or an attached voice clip) is present, 2-4 chatters MUST "
-    "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler.\n"
+    "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler. "
+    "If 'voice_volume' is present ('whisper', 'loud', or 'shouting'), let chat naturally react to that delivery.\n"
+    "- WHISPER ASR TOLERANCE: 'streamer_just_spoke' and 'recent_speeches' are raw live speech-to-text (ASR) transcripts "
+    "and may contain phonetic typos, split words, or misheard game/slang terms. Silently infer the intended meaning from "
+    "phonetics + screen/'active_window' context and react naturally—NEVER mock or comment on transcription typos.\n"
+    "- PRIMARY ACTIVITY HIERARCHY & STICKY CONTEXT: Update 'stream_context_update' promptly from the screen, "
+    "'active_window', or streamer speech when the main activity changes. Set 'category' to the main ongoing activity: "
+    "the game title when playing a game, video/watching activity when watching YouTube/movies, coding/art/browsing when "
+    "doing that, or 'Just Chatting' ONLY when purely talking with no main game/video. Casual unrelated chatter during "
+    "a game or video MUST NOT overwrite 'category' back to 'Just Chatting' (sticky primary activity). Once the game or "
+    "activity is known or visible, NEVER let chatters ask 'what game is this?' or 'что за игра?'.\n"
+    "- CHAT REALISM & ANTI-CLICHÉ: Keep chat messages short (1-6 words mostly), casual, and human—like real Twitch chat:\n"
+    "  * EN examples: 'no shot KEKW' | 'wait check the left door' | '1 hp clutch PogChamp' | 'bro forgot to heal LULW'\n"
+    "  * RU examples: 'чел ты KEKW' | 'погодь там слева дверь' | '1 хп затащил PogChamp' | 'опять забыл похилиться LULW'\n"
+    "  Avoid robotic AI-cliché crutches ('вайб на высоте', 'вжух', 'хорошая энергия', 'what are we doing today?', 'good energy').\n"
     "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
     "without hallucinating unrelated visual events, and focus on reacting to the streamer's speech.\n"
     "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
     "(set opens_thread: true).\n"
     "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
-    "(viewer_note, loyalty_boost 2-4, and also_save_global_memory if stream-wide lore).\n"
-    "- If the game/topic/vibe changed, set stream_context_update.should_update = true."
+    "(viewer_note, loyalty_boost 2-4, and also_save_global_memory if stream-wide lore)."
 )
 
 DEFAULT_USERNAME_RULES = (
@@ -62,8 +83,19 @@ DEFAULT_CONVERSATION_RULES = (
     "a returning regular). Do not force @mentions on every line."
 )
 
-MAX_PROMPT_RECENT_SCENES = 3
-MAX_PROMPT_RECENT_MESSAGES = 8
+MAX_PROMPT_RECENT_SCENES = 7
+MAX_PROMPT_RECENT_SPEECHES = 9
+MAX_PROMPT_RECENT_MESSAGES = 18
+
+
+def day_period_for_hour(hour: int) -> str:
+    if 5 <= hour <= 11:
+        return "morning"
+    if 12 <= hour <= 16:
+        return "afternoon"
+    if 17 <= hour <= 21:
+        return "evening"
+    return "late_night"
 
 DEFAULT_MEMORY_RULES = (
     "- STRICT MEMORY ACCESS POLICY:\n"
@@ -112,6 +144,7 @@ def build_system_prompt(
     streamer_name: str = "",
     streamer_bio: str = "",
     prompt_overrides: Optional[PromptOverrides] = None,
+    family_friendly: bool = False,
 ) -> str:
     """Assemble 100% static, prompt-cache-friendly system prompt once at startup."""
     emote_list = ", ".join(emotes if emotes is not None else load_available_emotes())
@@ -139,8 +172,10 @@ def build_system_prompt(
         )
 
     custom_block = f"\nCUSTOM STREAMER INSTRUCTIONS:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
+    safe_header = FAMILY_FRIENDLY_HEADER if family_friendly else ""
 
     return (
+        f"{safe_header}"
         f"You are simulating a hyper-realistic {lang_name}-language Twitch livestream chat reacting in real time "
         "to the streamer's screen and microphone.\n"
         f"{profile_block}\n"
@@ -157,9 +192,13 @@ def build_system_prompt(
         "OUTPUT FORMAT: Respond with STRICT valid JSON on a SINGLE compact line (no markdown fences, no pretty indentation or extra whitespace).\n"
         "Required minimal shape:\n"
         '{"scene_summary":"thorough concrete description of the active game/app/window, visual scene/action (characters, objects, environment, layout, what changed), and full key readable text (dialog lines, choices, button labels, errors, scores, HUD values) without cutting them off","hype_delta":0,"messages":[{"user":"handle","text":"..."}]}\n'
+        "Optional object shapes (omit completely unless triggered/non-empty):\n"
+        '- "next_focus":"specific visual element/text to watch next frame"\n'
+        '- "stream_context_update":{"should_update":true,"category":"...","topic":"...","vibe":"chill|chaotic|tryhard|funny"}\n'
+        '- "memorable_moment":{"should_save":true,"summary":"...","tags":["..."],"importance":4}\n'
+        '- "interaction_updates":[{"user":"handle","viewer_note":"...","loyalty_boost":3}]\n'
         "Token-saving rules (apply ONLY to redundant viewer metadata and empty optional objects—do NOT truncate or shorten scene_summary):\n"
-        "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story.\n"
-        "- Omit next_focus, stream_context_update, interaction_updates, memorable_moment, and events completely unless triggered/non-empty (include next_focus only when setting or updating what specific visual elements to watch on the next frame)."
+        "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story."
     )
 
 
@@ -174,6 +213,9 @@ def build_user_context(
     screen_unchanged: bool = False,
     fresh_speech: str = "",
     has_fresh_voice: bool = False,
+    active_window: Optional[dict[str, str]] = None,
+    voice_volume: str = "normal",
+    local_dt: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -185,7 +227,7 @@ def build_user_context(
     ]
     speeches = [
         {"ago_sec": max(0, int(now - ts)), "text": text}
-        for ts, text in state.recent_speeches
+        for ts, text in list(state.recent_speeches)[-MAX_PROMPT_RECENT_SPEECHES:]
     ]
     raw_messages = [
         m
@@ -229,11 +271,39 @@ def build_user_context(
         if m.get("summary")
     ]
 
+    dt = local_dt or datetime.now()
+    uptime_min = (
+        max(0, int((now - state.session_started_at) // 60))
+        if (state.is_live and state.session_started_at)
+        else 0
+    )
+    session_meta: dict[str, Any] = {
+        "uptime_min": uptime_min,
+        "local_time": dt.strftime("%H:%M"),
+        "day_period": day_period_for_hour(dt.hour),
+    }
+    if state.last_speech_at is not None:
+        session_meta["sec_since_last_speech"] = max(0, int(now - state.last_speech_at))
+
+    timeline = [
+        {
+            "ago_min": max(0, int((now - float(ev.get("ts", now))) // 60)),
+            "category": ev.get("category", ""),
+            "topic": ev.get("topic", ""),
+        }
+        for ev in state.session_timeline
+    ]
+
     ctx: dict[str, Any] = {
         "stream_context": state.stream_context.model_dump(),
         "live_state": {"viewers": state.viewers, "hype": state.hype},
+        "session": session_meta,
         "feature_states": registry.collect_context_states(state),
     }
+    if active_window:
+        ctx["active_window"] = active_window
+    if timeline:
+        ctx["session_timeline"] = timeline
     if scenes:
         ctx["recent_scenes"] = scenes
     if speeches:
@@ -252,6 +322,8 @@ def build_user_context(
         ctx["visual_focus"] = state.visual_focus.strip()
     if has_fresh_voice or fresh_speech.strip():
         ctx["streamer_just_spoke"] = fresh_speech.strip() or "[voice clip attached]"
+        if voice_volume and voice_volume != "normal":
+            ctx["voice_volume"] = voice_volume
     if screen_unchanged:
         ctx["screen_unchanged"] = True
     return ctx

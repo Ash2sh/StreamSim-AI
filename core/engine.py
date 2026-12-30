@@ -13,20 +13,25 @@ from ai.schemas import LLMResponse
 from ai.stt import SpeechToText, build_stt_initial_prompt
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer, resolve_capture_size
+from capture.window_info import get_active_window_info
 from config import AppConfig
-from core.cast import CHAT_PALETTE_COLORS, CastManager
+from core.cast import CHAT_PALETTE_COLORS, CastManager, sanitize_username
+from core.content_filter import contains_unsafe_content
 from core.demo_mode import DemoSimulator
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.progression import DEFAULT_VIEWER_CEILING, ProgressionManager
-from core.state import BASELINE_HYPE, StreamState
+from core.state import BASELINE_HYPE, DEFAULT_STARTING_VIEWERS, StreamState
 from core.usernames import get_username_pool
 
 logger = logging.getLogger(__name__)
 
 _AMBIENT_EMOTES = ("catJAM", "pepeJAM", "Clap", "modCheck", "monkaS", "KEKW")
 _AMBIENT_COLORS = CHAT_PALETTE_COLORS
+_BROWSER_PROCESSES = frozenset(
+    {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "browser.exe"}
+)
 
 
 class StreamEngine:
@@ -45,6 +50,7 @@ class StreamEngine:
         screen: Optional[ScreenCapturer] = None,
         audio: Optional[AudioCapturer] = None,
         progression: Optional[ProgressionManager] = None,
+        active_window_provider: Optional[Any] = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -76,6 +82,7 @@ class StreamEngine:
         self.screen = screen
         self.audio = audio
         self.progression = progression
+        self._active_window_provider = active_window_provider or get_active_window_info
         self.system_prompt = build_system_prompt(
             self.registry,
             custom_instructions=config.custom_instructions,
@@ -83,6 +90,7 @@ class StreamEngine:
             streamer_name=config.streamer_name,
             streamer_bio=config.streamer_bio,
             prompt_overrides=config.prompt_overrides,
+            family_friendly=config.family_friendly,
         )
         self.demo = DemoSimulator(self)
 
@@ -93,6 +101,7 @@ class StreamEngine:
         self._tick_counter: int = 0
         self._last_activity_at: float = time.monotonic()
         self.quiet_ambient_sec: float = 18.0
+        self._primary_activity_process: str = ""
 
     def apply_config(self, cfg: AppConfig) -> None:
         """Hot-reload AI provider, STT, feature, and capture settings when config changes."""
@@ -118,6 +127,7 @@ class StreamEngine:
             streamer_name=cfg.streamer_name,
             streamer_bio=cfg.streamer_bio,
             prompt_overrides=cfg.prompt_overrides,
+            family_friendly=cfg.family_friendly,
         )
         self.client = LLMClient(
             base_url=cfg.api_base_url,
@@ -153,9 +163,14 @@ class StreamEngine:
         self.state.is_live = True
         self.state.demo_mode = self.config.demo_mode
         self.state.session_started_at = time.time()
+        if self.state.viewers <= 0:
+            self.state.viewers = DEFAULT_STARTING_VIEWERS
         self.state.peak_viewers = self.state.viewers
         self.state.focus_refresh_pending = False
         self.state.focus_refresh_used_in_static_streak = False
+        self.state.session_timeline.clear()
+        if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
+            self.audio.reset_voice_baseline()
         if self.progression is not None:
             self.progression.on_stream_start(starting_viewers=self.state.viewers)
             await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
@@ -177,6 +192,9 @@ class StreamEngine:
         self.state.session_started_at = None
         self.state.focus_refresh_pending = False
         self.state.focus_refresh_used_in_static_streak = False
+        self.state.session_timeline.clear()
+        if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
+            self.audio.reset_voice_baseline()
         for task in (self._loop_task, self._tick_task):
             if task is not None:
                 task.cancel()
@@ -195,14 +213,23 @@ class StreamEngine:
         if self.progression is not None:
             recap = self.progression.on_stream_stop()
             await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
+        self.state.viewers = 0
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
         return recap
+
+    def _enqueue_speech_on_loop(self, item: Any) -> None:
+        while self._speech_queue.full():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                self._speech_queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            self._speech_queue.put_nowait(item)
 
     def _on_audio_utterance_threadsafe(self, audio_arr: Any) -> None:
         if self._event_loop is None or self._event_loop.is_closed():
             return
-        with contextlib.suppress(asyncio.QueueFull):
-            self._event_loop.call_soon_threadsafe(self._speech_queue.put_nowait, audio_arr)
+        vol = getattr(self.audio, "last_utterance_volume", "normal") if self.audio is not None else "normal"
+        with contextlib.suppress(RuntimeError):
+            self._event_loop.call_soon_threadsafe(self._enqueue_speech_on_loop, (audio_arr, vol))
 
     async def _feature_tick_loop(self) -> None:
         while self.state.is_live:
@@ -234,8 +261,13 @@ class StreamEngine:
             topic=self.state.stream_context.topic,
             streamer_name=self.config.streamer_name,
         )
+        voice_volume = getattr(self.audio, "last_utterance_volume", "normal") if self.audio is not None else "normal"
         while not self._speech_queue.empty() and not (speech_text or wav_bytes):
-            audio_arr = self._speech_queue.get_nowait()
+            queued_item = self._speech_queue.get_nowait()
+            if isinstance(queued_item, tuple) and len(queued_item) == 2:
+                audio_arr, voice_volume = queued_item
+            else:
+                audio_arr = queued_item
             speech_text, wav_bytes = await self.stt.transcribe_or_wav(audio_arr, initial_prompt=stt_prompt)
             if speech_text:
                 self.state.add_speech(speech_text)
@@ -267,8 +299,16 @@ class StreamEngine:
             await self.maybe_emit_quiet_ambient()
             return 1.0
 
+        active_window = None
+        if self._active_window_provider is not None:
+            active_window = await asyncio.to_thread(self._active_window_provider)
+            self.state.active_window = active_window
+
+        if not has_voice:
+            voice_volume = "normal"
+
         query_emb = None
-        if self.config.embedding_model:
+        if self.config.embedding_model and self.memory.entries:
             q_text = speech_text or f"{self.state.stream_context.category} {self.state.stream_context.topic}"
             query_emb = await self.client.embed(q_text)
 
@@ -283,6 +323,8 @@ class StreamEngine:
             screen_unchanged=skipped,
             fresh_speech=speech_text,
             has_fresh_voice=has_voice,
+            active_window=active_window,
+            voice_volume=voice_volume,
         )
         await self.bus.publish("llm.inflight", {"active": True})
         try:
@@ -357,17 +399,44 @@ class StreamEngine:
             self.state.adjust_hype(resp.hype_delta, sensitivity=self.config.hype_sensitivity)
 
         prev_category = self.state.stream_context.category.strip().casefold()
+        cur_proc = (
+            str((self.state.active_window or {}).get("process", "")).strip().casefold()
+        )
         category_changed = False
         if resp.stream_context_update.should_update:
             upd = resp.stream_context_update
             if upd.category:
                 new_category = upd.category.strip().casefold()
-                if new_category and new_category != prev_category:
-                    category_changed = True
-                self.state.stream_context.category = upd.category
+                # Sticky primary activity guard: do not downgrade a game/non-browser activity back
+                # to "Just Chatting" while the same non-browser process remains focused.
+                keep_sticky = (
+                    new_category == "just chatting"
+                    and prev_category not in ("", "just chatting")
+                    and bool(self._primary_activity_process)
+                    and self._primary_activity_process not in _BROWSER_PROCESSES
+                    and cur_proc == self._primary_activity_process
+                )
+                if not keep_sticky:
+                    if new_category and new_category != prev_category:
+                        category_changed = True
+                    self.state.stream_context.category = upd.category
+                    if new_category == "just chatting":
+                        self._primary_activity_process = ""
+                    elif cur_proc:
+                        self._primary_activity_process = cur_proc
             if upd.topic:
                 self.state.stream_context.topic = upd.topic
             self.state.stream_context.vibe = upd.vibe
+            self.state.record_timeline_event(
+                self.state.stream_context.category,
+                self.state.stream_context.topic,
+            )
+            logger.info(
+                "[CONTEXT] category=%r topic=%r vibe=%r",
+                self.state.stream_context.category,
+                self.state.stream_context.topic,
+                self.state.stream_context.vibe,
+            )
 
         prev_focus = self.state.visual_focus.strip()
         next_focus = (resp.next_focus or "").strip()
@@ -382,14 +451,15 @@ class StreamEngine:
 
         # Process streamer reply -> viewer personal_notes + promotions
         for iu in resp.interaction_updates:
-            if not iu.user.strip():
+            clean_iu_user = sanitize_username(iu.user)
+            if not clean_iu_user:
                 continue
             self.cast.record_interaction(
-                iu.user,
+                clean_iu_user,
                 viewer_note=iu.viewer_note,
                 loyalty_boost=iu.loyalty_boost,
             )
-            self.state.resolve_thread(iu.user)
+            self.state.resolve_thread(clean_iu_user)
             if iu.also_save_global_memory and iu.global_summary.strip():
                 emb = await self.client.embed(iu.global_summary) if self.config.embedding_model else None
                 self.memory.add_memory(
@@ -406,16 +476,20 @@ class StreamEngine:
 
         queued_msgs: list[dict[str, Any]] = []
         for m in resp.messages:
-            if not m.user.strip() or self.state.is_duplicate_message(m.user, m.text):
+            clean_user = sanitize_username(m.user)
+            if not clean_user or self.state.is_duplicate_message(clean_user, m.text):
+                continue
+            if self.config.family_friendly and (contains_unsafe_content(m.text) or contains_unsafe_content(clean_user)):
                 continue
             profile = self.cast.upsert_from_message(
-                m.user,
+                clean_user,
                 archetype=m.archetype,
                 color=m.color,
                 badges=m.badges,
+                voice_style=None,
             )
             if m.opens_thread:
-                self.state.add_pending_thread(m.user, m.text)
+                self.state.add_pending_thread(clean_user, m.text)
             msg_dict = {
                 "user": profile.username,
                 "tier": profile.tier.value,
@@ -447,9 +521,15 @@ class StreamEngine:
             self.progression.update_peak_viewers(self.state.viewers)
 
         if queued_msgs:
+            for qm in queued_msgs:
+                logger.info("[CHAT] [%s] %s: %s", qm["tier"], qm["user"], qm["text"])
             await self.bus.publish("chat.queued", {"messages": queued_msgs, "hype": self.state.hype})
 
-        dispatched = await self.registry.dispatch(resp.events, self.state, self.bus)
+        events_to_dispatch = resp.events
+        if self.config.family_friendly and events_to_dispatch:
+            events_to_dispatch = self._filter_safe_events(events_to_dispatch)
+
+        dispatched = await self.registry.dispatch(events_to_dispatch, self.state, self.bus)
         # Flush any promotions triggered during feature dispatch (e.g. donations)
         self._flush_cast_promotions()
         await asyncio.to_thread(self.cast.save)
@@ -477,6 +557,27 @@ class StreamEngine:
                     },
                 },
             )
+
+    @staticmethod
+    def _filter_safe_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        safe: list[dict[str, Any]] = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            ev_type = str(ev.get("type", "")).strip().lower()
+            if ev_type == "donation":
+                if contains_unsafe_content(str(ev.get("text", ""))) or contains_unsafe_content(str(ev.get("user", ""))):
+                    continue
+            elif ev_type == "challenge":
+                if contains_unsafe_content(str(ev.get("title", ""))) or contains_unsafe_content(str(ev.get("description", ""))):
+                    continue
+            elif ev_type == "echo_burst":
+                tokens = [str(t) for t in ev.get("tokens", []) if not contains_unsafe_content(str(t))]
+                if not tokens:
+                    continue
+                ev = {**ev, "tokens": tokens}
+            safe.append(ev)
+        return safe
 
     def _flush_cast_promotions(self) -> None:
         promotions = self.cast.drain_promotions()

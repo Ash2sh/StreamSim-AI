@@ -688,17 +688,18 @@ async def test_engine_hydrates_cast_metadata_for_compact_messages(tmp_data_dir: 
         client=MagicMock(),
     )
 
+    reg_user = next(k for k, v in cast.viewers.items() if v.tier.value == "regular")
+    reg_profile = cast.viewers[reg_user]
     resp = parse_llm_response(
-        '{"scene_summary":"Nice parry","hype_delta":8,"messages":[{"user":"dante_btw","text":"CLEAN"},{"user":"fresh_compact","text":"first time here!","opens_thread":true}]}'
+        f'{{"scene_summary":"Nice parry","hype_delta":8,"messages":[{{"user":"{reg_user}","text":"CLEAN"}},{{"user":"fresh_compact","text":"first time here!","opens_thread":true}}]}}'
     )
     await engine.apply_llm_response(resp, retrieved_memories=[])
 
     assert len(queued) == 1
     by_user = {m["user"]: m for m in queued[0]}
-    assert by_user["dante_btw"]["tier"] == "regular"
-    assert "founder" in by_user["dante_btw"]["badges"]
-    assert "sub" in by_user["dante_btw"]["badges"]
-    assert by_user["dante_btw"]["color"] == "#FF4500"
+    assert by_user[reg_user]["tier"] == "regular"
+    assert by_user[reg_user]["badges"] == reg_profile.badges
+    assert by_user[reg_user]["color"] == reg_profile.color
 
     assert by_user["fresh_compact"]["tier"] == "newcomer"
     assert by_user["fresh_compact"]["badges"] == []
@@ -949,3 +950,180 @@ async def test_focus_refresh_edge_cases_and_resets(tmp_data_dir: Path) -> None:
     assert state.visual_focus == ""
     assert state.focus_refresh_pending is False
     assert state.focus_refresh_used_in_static_streak is False
+
+
+async def test_sticky_primary_activity_guards_against_just_chatting_downgrade(tmp_data_dir: Path) -> None:
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=MagicMock(),
+    )
+
+    # Set Elden Ring while eldenring.exe is focused
+    state.active_window = {"process": "eldenring.exe", "title": "ELDEN RING"}
+    await engine.apply_llm_response(
+        LLMResponse(
+            scene_summary="Fighting Margit",
+            stream_context_update=StreamContextUpdate(
+                should_update=True,
+                category="Elden Ring",
+                topic="Margit attempts",
+                vibe="tryhard",
+            ),
+        ),
+        retrieved_memories=[],
+    )
+    assert state.stream_context.category == "Elden Ring"
+
+    # Casual side-chatter while eldenring.exe is STILL focused tries to downgrade to Just Chatting -> blocked
+    await engine.apply_llm_response(
+        LLMResponse(
+            scene_summary="Streamer talking about coffee while running back to fog gate",
+            stream_context_update=StreamContextUpdate(
+                should_update=True,
+                category="Just Chatting",
+                topic="Coffee talk while running back",
+                vibe="chill",
+            ),
+        ),
+        retrieved_memories=[],
+    )
+    assert state.stream_context.category == "Elden Ring"
+    assert state.stream_context.topic == "Coffee talk while running back"
+
+    # Switching to a different process (e.g., explorer.exe / Discord.exe) allows changing category to Just Chatting
+    state.active_window = {"process": "Discord.exe", "title": "Discord"}
+    await engine.apply_llm_response(
+        LLMResponse(
+            scene_summary="Closed game and chatting on Discord",
+            stream_context_update=StreamContextUpdate(
+                should_update=True,
+                category="Just Chatting",
+                topic="Post-game chat",
+                vibe="chill",
+            ),
+        ),
+        retrieved_memories=[],
+    )
+    assert state.stream_context.category == "Just Chatting"
+
+
+async def test_offline_viewer_count_is_zero_and_resets_on_stop(tmp_data_dir: Path) -> None:
+    from core.progression import ProgressionManager
+
+    bus = EventBus()
+    state = StreamState()
+    assert state.is_live is False
+    assert state.viewers == 0
+    assert state.peak_viewers == 0
+
+    pm = ProgressionManager(bus=bus)
+    engine = StreamEngine(
+        config=AppConfig(demo_mode=True),
+        state=state,
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        progression=pm,
+    )
+    await engine.start()
+    assert state.is_live is True
+    assert state.viewers == 128
+    state.viewers = 215
+    state.peak_viewers = 215
+    pm.update_peak_viewers(215)
+
+    recap = await engine.stop()
+    assert state.is_live is False
+    assert state.viewers == 0
+    assert state.peak_viewers == 215
+    assert recap is not None
+    assert recap["peak_viewers"] == 215
+
+
+async def test_engine_speech_queue_overflow_skips_empty_embed_and_logs_chat(tmp_data_dir: Path, caplog) -> None:
+    import asyncio
+    import logging
+    import numpy as np
+
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+
+    mock_audio = MagicMock()
+    mock_audio.last_utterance_volume = "loud"
+    mock_client = MagicMock()
+    mock_client.can_call.return_value = True
+    mock_client.embed = AsyncMock(return_value=[0.1, 0.2])
+    mock_client.analyze = AsyncMock(
+        return_value=LLMResponse(
+            scene_summary="Boss fight",
+            stream_context_update=StreamContextUpdate(
+                should_update=True,
+                category="Balatro",
+                topic="Ante 8",
+                vibe="tryhard",
+            ),
+            messages=[ChatMessageOut(user="log_tester", text="NICE PLAY PogChamp")],
+        )
+    )
+    mock_stt = MagicMock()
+    mock_stt.transcribe_or_wav = AsyncMock(return_value=("let's go", None))
+
+    engine = StreamEngine(
+        config=AppConfig(embedding_model="text-embedding-3-small"),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=mock_client,
+        stt=mock_stt,
+        audio=mock_audio,
+    )
+    engine._event_loop = asyncio.get_running_loop()
+
+    # 1. Queue 6 utterances when maxsize=4 -> drops oldest, retains newest 4 with zero QueueFull errors
+    for i in range(6):
+        mock_audio.last_utterance_volume = f"vol_{i}"
+        engine._on_audio_utterance_threadsafe(np.full(10, float(i), dtype=np.float32))
+    await asyncio.sleep(0)
+
+    assert engine._speech_queue.qsize() == 4
+    items = []
+    while not engine._speech_queue.empty():
+        items.append(engine._speech_queue.get_nowait())
+    first_vals = [float(it[0][0]) if isinstance(it, tuple) else float(it[0]) for it in items]
+    assert first_vals == [2.0, 3.0, 4.0, 5.0]
+
+    # 2. Empty memory skips client.embed()
+    engine._speech_queue.put_nowait((np.ones(10, dtype=np.float32), "shouting"))
+    with caplog.at_level(logging.INFO, logger="core.engine"):
+        await engine._run_live_tick()
+    mock_client.embed.assert_not_called()
+
+    # 3. Non-empty memory DOES call client.embed()
+    mem.add_memory("Won Ante 8 earlier", tags=["balatro"], importance=4)
+    engine._speech_queue.put_nowait((np.ones(10, dtype=np.float32), "normal"))
+    await engine._run_live_tick()
+    mock_client.embed.assert_awaited_once()
+
+    # 4. Logs emitted [CHAT] and [CONTEXT] cleanly without base64 dumps
+    log_text = caplog.text
+    assert "[CONTEXT]" in log_text
+    assert "Balatro" in log_text
+    assert "[CHAT]" in log_text
+    assert "log_tester" in log_text
+    assert "NICE PLAY PogChamp" in log_text
