@@ -15,11 +15,18 @@ _MOOD_EMOTES: dict[str, tuple[str, ...]] = {
     "chill": ("catJAM", "pepeJAM", "Clap", "PogChamp"),
 }
 
-_MOOD_WORDS: dict[str, tuple[str, ...]] = {
+_MOOD_WORDS_EN: dict[str, tuple[str, ...]] = {
     "funny": ("lmao", "no way", "bro"),
     "chaotic": ("wait what", "monka", "chaos"),
     "tryhard": ("clean", "clutch", "gg"),
     "chill": ("cozy", "nice", "comfy"),
+}
+
+_MOOD_WORDS_RU: dict[str, tuple[str, ...]] = {
+    "funny": ("ахаха", "ну ты выдал", "жесть)"),
+    "chaotic": ("что творится", "ойойой", "афигеть"),
+    "tryhard": ("чисто", "мощно", "гг"),
+    "chill": ("уютно", "найс", "кайф)"),
 }
 
 _GREETINGS_EN = (
@@ -70,13 +77,15 @@ def sample_organic_delay(
 
 def build_mood_echo_tokens(
     vibe: str,
+    language: str = "en",
     rng: Optional[random.Random] = None,
 ) -> list[str]:
     """Return mood-matched emotes (exact case) plus subtle casing-varied plain words."""
     r = rng or random
     key = (vibe or "chill").strip().lower()
     emotes = list(_MOOD_EMOTES.get(key, _MOOD_EMOTES["chill"]))
-    words = list(_MOOD_WORDS.get(key, _MOOD_WORDS["chill"]))
+    word_bank = _MOOD_WORDS_RU if (language or "en").strip().lower().startswith("ru") else _MOOD_WORDS_EN
+    words = list(word_bank.get(key, word_bank["chill"]))
     out = list(emotes)
     for w in words:
         roll = r.random()

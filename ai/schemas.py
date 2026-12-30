@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
+import re
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -89,6 +90,12 @@ class MemorableMoment(BaseModel):
         return data
 
 
+_LEAKED_OPENS_THREAD_RE = re.compile(
+    r'[\s,;(\["\']*["\']?opens_thread["\']?\s*[:=]\s*(true|false)[\s,;\])"\']*',
+    re.IGNORECASE,
+)
+
+
 class ChatMessageOut(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -99,6 +106,26 @@ class ChatMessageOut(BaseModel):
     color: str = ""
     text: str
     opens_thread: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_leaked_metadata(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        cleaned = dict(data)
+        raw_text = cleaned.get("text")
+        if raw_text is None:
+            cleaned["text"] = ""
+            return cleaned
+        text = str(raw_text)
+        matches = _LEAKED_OPENS_THREAD_RE.findall(text)
+        if matches:
+            text = _LEAKED_OPENS_THREAD_RE.sub(" ", text).strip()
+            text = re.sub(r"\s+([?!.,])", r"\1", text).rstrip(",; ").strip()
+            cleaned["text"] = text
+            if any(m.lower() == "true" for m in matches) and not cleaned.get("opens_thread"):
+                cleaned["opens_thread"] = True
+        return cleaned
 
     @field_validator("badges", mode="before")
     @classmethod
@@ -139,20 +166,12 @@ class LLMResponse(BaseModel):
 
     skip: bool = False
     scene_summary: str = ""
-    next_focus: str = ""
     hype_delta: int = Field(default=0, ge=-50, le=50)
     stream_context_update: StreamContextUpdate = Field(default_factory=StreamContextUpdate)
     interaction_updates: list[InteractionUpdate] = Field(default_factory=list)
     memorable_moment: MemorableMoment = Field(default_factory=MemorableMoment)
     messages: list[ChatMessageOut] = Field(default_factory=list)
     events: list[dict[str, Any]] = Field(default_factory=list)
-
-    @field_validator("next_focus", mode="before")
-    @classmethod
-    def _coerce_next_focus(cls, v: Any) -> str:
-        if v is None:
-            return ""
-        return str(v).strip()
 
     @model_validator(mode="before")
     @classmethod
@@ -162,8 +181,6 @@ class LLMResponse(BaseModel):
         cleaned = dict(data)
         if cleaned.get("scene_summary") is None:
             cleaned["scene_summary"] = ""
-        if cleaned.get("next_focus") is None:
-            cleaned["next_focus"] = ""
         if cleaned.get("hype_delta") is None:
             cleaned["hype_delta"] = 0
         if cleaned.get("stream_context_update") is None:

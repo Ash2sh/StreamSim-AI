@@ -13,6 +13,7 @@ from ai.schemas import LLMResponse
 from ai.stt import SpeechToText, build_stt_initial_prompt
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer, resolve_capture_size
+from capture.system_audio import SystemAudioMonitor
 from capture.window_info import get_active_window_info
 from config import AppConfig
 from core.cast import CHAT_PALETTE_COLORS, CastManager, sanitize_username
@@ -20,6 +21,7 @@ from core.chat_effects import build_greeting_wave
 from core.content_filter import contains_unsafe_content
 from core.echo_guard import TTSEchoGuard
 from core.demo_mode import DemoSimulator
+from core.voice_triggers import match_voice_trigger
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
@@ -34,6 +36,23 @@ _AMBIENT_COLORS = CHAT_PALETTE_COLORS
 _BROWSER_PROCESSES = frozenset(
     {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "browser.exe"}
 )
+
+
+def _format_window_label(win: Optional[dict[str, str]]) -> str:
+    if not win:
+        return "none"
+    proc = str(win.get("process", "")).strip()
+    title = str(win.get("title", "")).strip()
+    if proc and title:
+        return f"{proc} ({title[:40]})"
+    return proc or title or "none"
+
+
+def _clip_log(text: str, max_len: int = 80) -> str:
+    clean = " ".join((text or "").split())
+    if len(clean) <= max_len:
+        return clean
+    return clean[: max_len - 3].rstrip() + "..."
 
 
 class StreamEngine:
@@ -53,6 +72,7 @@ class StreamEngine:
         audio: Optional[AudioCapturer] = None,
         progression: Optional[ProgressionManager] = None,
         active_window_provider: Optional[Any] = None,
+        system_audio: Optional[SystemAudioMonitor] = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -85,6 +105,7 @@ class StreamEngine:
         self.audio = audio
         self.progression = progression
         self._active_window_provider = active_window_provider or get_active_window_info
+        self.system_audio = system_audio
         self.system_prompt = build_system_prompt(
             self.registry,
             custom_instructions=config.custom_instructions,
@@ -99,10 +120,13 @@ class StreamEngine:
 
         self._loop_task: Optional[asyncio.Task[None]] = None
         self._tick_task: Optional[asyncio.Task[None]] = None
+        self._preload_task: Optional[asyncio.Task[None]] = None
         self._speech_queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=4)
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
         self._tick_counter: int = 0
         self._last_activity_at: float = time.monotonic()
+        self._last_llm_at: float = time.monotonic()
+        self._last_skip_log_at: float = 0.0
         self.quiet_ambient_sec: float = 18.0
         self._primary_activity_process: str = ""
         self.echo_guard = TTSEchoGuard(bus=bus)
@@ -121,6 +145,11 @@ class StreamEngine:
             self.audio.adaptive_vad = cfg.vad_adaptive
             self.audio.silence_sec = cfg.vad_silence_sec
             self.audio.restart_if_needed(cfg.mic_device)
+        if self.system_audio is not None and self.state.is_live:
+            if cfg.system_audio_enabled:
+                self.system_audio.start()
+            else:
+                self.system_audio.stop()
         dono_feat = self.registry.get("donation")
         if dono_feat is not None and hasattr(dono_feat, "cooldown_sec"):
             dono_feat.cooldown_sec = cfg.donation_cooldown_sec
@@ -171,10 +200,9 @@ class StreamEngine:
         if self.state.viewers <= 0:
             self.state.viewers = DEFAULT_STARTING_VIEWERS
         self.state.peak_viewers = self.state.viewers
-        self.state.focus_refresh_pending = False
-        self.state.focus_refresh_used_in_static_streak = False
         self.state.consecutive_skips = 0
         self.state.session_timeline.clear()
+        self._last_llm_at = time.monotonic()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
         if self.progression is not None:
@@ -185,9 +213,18 @@ class StreamEngine:
             self.audio.on_utterance = self._on_audio_utterance_threadsafe
             self.audio.muted = self.state.mic_muted
             try:
-                self.audio.start()
+                if hasattr(self.audio, "enter_live_mode"):
+                    self.audio.enter_live_mode()
+                else:
+                    self.audio.start()
             except Exception as exc:
                 logger.warning("Audio capture start failed: %s", exc)
+
+        if not self.config.demo_mode and self.config.stt_mode in ("auto", "local"):
+            self._preload_task = asyncio.create_task(self._preload_stt_model())
+
+        if self.config.system_audio_enabled and self.system_audio is not None:
+            self.system_audio.start()
 
         self._loop_task = asyncio.create_task(self._main_loop())
         self._tick_task = asyncio.create_task(self._feature_tick_loop())
@@ -203,21 +240,23 @@ class StreamEngine:
     async def stop(self) -> Optional[dict[str, Any]]:
         self.state.is_live = False
         self.state.session_started_at = None
-        self.state.focus_refresh_pending = False
-        self.state.focus_refresh_used_in_static_streak = False
         self.state.consecutive_skips = 0
         self.state.session_timeline.clear()
+        self._last_llm_at = time.monotonic()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
-        for task in (self._loop_task, self._tick_task):
+        for task in (self._loop_task, self._tick_task, self._preload_task):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         self._loop_task = None
         self._tick_task = None
+        self._preload_task = None
         if self.audio is not None:
             self.audio.stop()
+        if self.system_audio is not None:
+            self.system_audio.stop()
         while not self._speech_queue.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self._speech_queue.get_nowait()
@@ -230,6 +269,17 @@ class StreamEngine:
         self.state.viewers = 0
         await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
         return recap
+
+    async def _preload_stt_model(self) -> None:
+        if not hasattr(self.stt, "preload_local_model"):
+            return
+        if self.config.stt_mode == "auto" and self.config.stt_base_url.strip():
+            return
+
+        async def _emit(st: dict[str, Any]) -> None:
+            await self.bus.publish("ws.broadcast", {"type": "stt_status", "payload": st})
+
+        await self.stt.preload_local_model(on_status=_emit)
 
     def _enqueue_speech_on_loop(self, item: Any) -> None:
         while self._speech_queue.full():
@@ -293,10 +343,40 @@ class StreamEngine:
                 self.state.add_speech("[voice clip attached]")
 
         has_voice = bool(speech_text or wav_bytes)
-        force_focus_refresh = bool(
-            self.state.focus_refresh_pending and not self.state.focus_refresh_used_in_static_streak
+
+        if speech_text:
+            trig = match_voice_trigger(
+                speech_text,
+                cast=self.cast,
+                language=self.config.chat_language,
+                include_streamers=self.config.include_streamers,
+            )
+            if trig is not None:
+                if trig.pause_chat is not None:
+                    self.state.set_chat_paused(trig.pause_chat)
+                    await self.bus.publish("ws.broadcast", {"type": "state_update", "payload": self.state.to_ws_payload()})
+                if trig.messages:
+                    for m in trig.messages:
+                        self.state.add_message(m)
+                    await self.bus.publish("chat.queued", {"messages": trig.messages, "hype": self.state.hype})
+                self._last_activity_at = time.monotonic()
+                if trig.skip_llm:
+                    return 0.0
+
+        # Check active foreground window BEFORE static-screen skip so Alt-Tab / app switches trigger capture
+        prev_window = self.state.active_window
+        active_window = None
+        if self._active_window_provider is not None:
+            active_window = await asyncio.to_thread(self._active_window_provider)
+            self.state.active_window = active_window
+        window_changed = bool(
+            prev_window is not None
+            and active_window is not None
+            and (
+                active_window.get("process") != prev_window.get("process")
+                or active_window.get("title") != prev_window.get("title")
+            )
         )
-        self.state.focus_refresh_pending = False
 
         jpeg_bytes = None
         skipped = False
@@ -304,32 +384,41 @@ class StreamEngine:
             jpeg_bytes, skipped = await asyncio.to_thread(
                 self.screen.capture_if_changed,
                 self.config.monitor_index,
-                force_focus_refresh,
+                window_changed,
             )
-            if force_focus_refresh:
-                self.state.focus_refresh_pending = False
-                self.state.focus_refresh_used_in_static_streak = True
-            elif not skipped:
-                self.state.focus_refresh_used_in_static_streak = False
-                self.state.focus_refresh_pending = False
 
-        if skipped and not has_voice:
+        now_mono = time.monotonic()
+        heartbeat_due = (
+            skipped
+            and not has_voice
+            and not self.state.is_chat_paused()
+            and (now_mono - self._last_llm_at) >= self.config.heartbeat_interval_sec
+        )
+
+        if skipped and not has_voice and not window_changed and not heartbeat_due:
+            if (now_mono - self._last_skip_log_at) >= 15.0:
+                self._last_skip_log_at = now_mono
+                logger.info(
+                    "[TICK] skipped=static win=%s activity=%s",
+                    _format_window_label(active_window),
+                    getattr(self.screen, "last_activity", "static") if self.screen else "none",
+                )
             await self.maybe_emit_quiet_ambient()
             return 1.0
-
-        prev_window = self.state.active_window
-        active_window = None
-        if self._active_window_provider is not None:
-            active_window = await asyncio.to_thread(self._active_window_provider)
-            self.state.active_window = active_window
 
         if not has_voice:
             voice_volume = "normal"
 
         screen_activity = getattr(self.screen, "last_activity", "active") if self.screen is not None else "active"
-        if active_window and prev_window and active_window.get("process") != prev_window.get("process"):
+        if window_changed:
             screen_activity = "scene_change"
-        can_skip = (not has_voice) and (self.state.consecutive_skips < MAX_CONSECUTIVE_SKIPS)
+        can_skip = (not has_voice) and (not heartbeat_due) and (self.state.consecutive_skips < MAX_CONSECUTIVE_SKIPS)
+
+        desktop_audio = "normal"
+        if self.config.system_audio_enabled and self.system_audio is not None:
+            desktop_audio = self.system_audio.consume_cue()
+            if desktop_audio == "spike":
+                self.state.adjust_hype(6, sensitivity=self.config.hype_sensitivity)
 
         query_emb = None
         if self.config.embedding_model and self.memory.entries:
@@ -351,7 +440,27 @@ class StreamEngine:
             voice_volume=voice_volume,
             screen_activity=screen_activity,
             can_skip=can_skip,
+            conversational_heartbeat=heartbeat_due,
+            desktop_audio=desktop_audio,
         )
+        dyn_temp = self.state.mood.suggested_temperature(self.config.llm_temperature)
+        self.client.temperature = dyn_temp
+        trigger_kind = (
+            "voice"
+            if has_voice
+            else ("win_change" if window_changed else ("heartbeat" if heartbeat_due else "screen"))
+        )
+        logger.info(
+            "[TICK] trigger=%s win=%s activity=%s screen_sent=%s speech=%r mood=%s audio=%s",
+            trigger_kind,
+            _format_window_label(active_window),
+            screen_activity,
+            bool(jpeg_bytes),
+            _clip_log(speech_text, 60) if speech_text else ("<wav>" if wav_bytes else ""),
+            self.state.mood.mood_label(),
+            desktop_audio,
+        )
+        self._last_llm_at = time.monotonic()
         await self.bus.publish("llm.inflight", {"active": True})
         try:
             resp = await self.client.analyze(
@@ -366,6 +475,8 @@ class StreamEngine:
             resp,
             retrieved_memories=user_ctx.get("long_term_memories", []),
             frame_diff_skipped=skipped,
+            voice_volume=voice_volume,
+            desktop_audio=desktop_audio,
         )
         return 0.0
 
@@ -416,15 +527,32 @@ class StreamEngine:
         resp: LLMResponse,
         retrieved_memories: list[dict[str, Any]],
         frame_diff_skipped: bool = False,
+        voice_volume: str = "normal",
+        desktop_audio: str = "normal",
     ) -> None:
         if resp.skip:
             self.state.consecutive_skips += 1
+            logger.info("[LLM] outcome=skip consecutive=%d", self.state.consecutive_skips)
             await self.maybe_emit_quiet_ambient()
             return
 
+        err_msg = getattr(self.client, "last_error", "") or ""
+        lat_ms = float(getattr(self.client, "last_latency_ms", 0.0) or 0.0)
+        outcome = "error" if err_msg else ("ok" if resp.messages or resp.scene_summary else "empty")
+        logger.info(
+            "[LLM] outcome=%s latency=%.0fms scene=%r msgs=%d events=%d hype_delta=%+d%s",
+            outcome,
+            lat_ms,
+            _clip_log(resp.scene_summary, 70),
+            len(resp.messages),
+            len(resp.events),
+            resp.hype_delta,
+            f" err={_clip_log(err_msg, 60)}" if err_msg else "",
+        )
+
         self.state.consecutive_skips = 0
         self._last_activity_at = time.monotonic()
-        if resp.scene_summary:
+        if resp.scene_summary and not frame_diff_skipped:
             self.state.add_scene(resp.scene_summary)
 
         if resp.hype_delta:
@@ -434,7 +562,6 @@ class StreamEngine:
         cur_proc = (
             str((self.state.active_window or {}).get("process", "")).strip().casefold()
         )
-        category_changed = False
         if resp.stream_context_update.should_update:
             upd = resp.stream_context_update
             if upd.category:
@@ -449,8 +576,6 @@ class StreamEngine:
                     and cur_proc == self._primary_activity_process
                 )
                 if not keep_sticky:
-                    if new_category and new_category != prev_category:
-                        category_changed = True
                     self.state.stream_context.category = upd.category
                     if new_category == "just chatting":
                         self._primary_activity_process = ""
@@ -470,20 +595,9 @@ class StreamEngine:
                 self.state.stream_context.vibe,
             )
 
-        prev_focus = self.state.visual_focus.strip()
-        next_focus = (resp.next_focus or "").strip()
-        if category_changed:
-            self.state.focus_refresh_used_in_static_streak = False
-            self.state.focus_refresh_pending = False
-            self.state.visual_focus = ""
-        if next_focus:
-            self.state.visual_focus = next_focus
-            if next_focus != prev_focus and not self.state.focus_refresh_used_in_static_streak:
-                self.state.focus_refresh_pending = True
-
         # Process streamer reply -> viewer personal_notes + promotions
         for iu in resp.interaction_updates:
-            clean_iu_user = sanitize_username(iu.user)
+            clean_iu_user = self.cast.resolve_username(iu.user)
             if not clean_iu_user:
                 continue
             self.cast.record_interaction(
@@ -508,7 +622,7 @@ class StreamEngine:
 
         queued_msgs: list[dict[str, Any]] = []
         for m in resp.messages:
-            clean_user = sanitize_username(m.user)
+            clean_user = self.cast.resolve_username(m.user)
             if not clean_user or self.state.is_duplicate_message(clean_user, m.text):
                 continue
             if self.config.family_friendly and (contains_unsafe_content(m.text) or contains_unsafe_content(clean_user)):
@@ -561,6 +675,15 @@ class StreamEngine:
         if self.config.family_friendly and events_to_dispatch:
             events_to_dispatch = self._filter_safe_events(events_to_dispatch)
 
+        has_dono = any(isinstance(ev, dict) and ev.get("type") == "donation" for ev in events_to_dispatch)
+        self.state.mood.on_tick(
+            hype_delta=resp.hype_delta,
+            voice_volume=voice_volume,
+            desktop_audio=desktop_audio,
+            has_donation=has_dono,
+            message_count=len(queued_msgs),
+        )
+
         dispatched = await self.registry.dispatch(events_to_dispatch, self.state, self.bus)
         # Flush any promotions triggered during feature dispatch (e.g. donations)
         self._flush_cast_promotions()
@@ -578,7 +701,6 @@ class StreamEngine:
                     "type": "debug_event",
                     "payload": {
                         "scene_summary": resp.scene_summary,
-                        "visual_focus": self.state.visual_focus,
                         "dispatched_events": dispatched,
                         "retrieved_memories": retrieved_memories,
                         "promoted_viewers": list(self.cast.promoted_recent[-5:]),

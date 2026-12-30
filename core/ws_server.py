@@ -6,14 +6,16 @@ from typing import Any, Optional
 
 import psutil
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from ai.prompts import get_default_prompts
 from ai.schemas import StreamContext
+from ai.stt_models import STTModelManager
 from capture.audio import list_microphones
 from config import APP_VERSION, AppConfig, PromptOverrides, WidgetLayout, resource_path, save_config
 from core.cast import CastManager, _seed_regulars
+from core.emotes import get_emote_manager
 from core.engine import StreamEngine
 from core.event_bus import EventBus
 from core.features.registry import FeatureRegistry
@@ -68,8 +70,10 @@ def create_app(
     media_queue: Any = None,
     hotkey_dispatcher: Any = None,
     progression: Any = None,
+    stt_model_mgr: Optional[STTModelManager] = None,
 ) -> FastAPI:
     ws_mgr = ConnectionManager()
+    model_mgr = stt_model_mgr or STTModelManager(bus=bus)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -85,6 +89,9 @@ def create_app(
 
     web_dir = resource_path("overlay/web")
     assets_dir = web_dir / "assets"
+    cache_emotes_dir = get_emote_manager().cache_dir
+    if cache_emotes_dir.exists():
+        app.mount("/assets/emotes-cache", StaticFiles(directory=str(cache_emotes_dir)), name="emotes-cache")
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
     widgets_dir = web_dir / "widgets"
@@ -117,6 +124,16 @@ def create_app(
         content = p.read_text(encoding="utf-8") if p.exists() else ""
         return HTMLResponse(content, media_type="application/javascript")
 
+    @app.get("/api/emotes")
+    async def get_emotes() -> dict[str, str]:
+        return get_emote_manager().get_all_emotes()
+
+    @app.post("/api/emotes/refresh")
+    async def refresh_emotes() -> dict[str, Any]:
+        mgr = get_emote_manager()
+        mgr.reload()
+        return {"count": len(mgr.get_all_emotes())}
+
     @app.get("/api/config")
     async def get_config() -> dict[str, Any]:
         return config.model_dump()
@@ -141,6 +158,8 @@ def create_app(
             pacer.set_chat_chaos(config.chat_chaos)
         if pacer is not None and hasattr(pacer, "set_include_streamers"):
             pacer.set_include_streamers(config.include_streamers)
+        if pacer is not None and hasattr(pacer, "set_chat_language"):
+            pacer.set_chat_language(config.chat_language)
         if media_queue is not None:
             media_queue.sfx_volume = config.sfx_volume
             media_queue.tts_volume = config.tts_volume
@@ -204,7 +223,7 @@ def create_app(
         return payload
 
     @app.get("/api/audio/level")
-    async def get_audio_level() -> dict[str, Any]:
+    async def get_audio_level(preview: bool = False) -> dict[str, Any]:
         if engine.audio is None:
             thr = round(float(config.vad_threshold), 4)
             return {
@@ -216,6 +235,8 @@ def create_app(
                 "speaking": False,
                 "muted": state.mic_muted,
             }
+        if preview and not state.is_live and not state.mic_muted and hasattr(engine.audio, "touch_preview"):
+            engine.audio.touch_preview(ttl_sec=10.0)
         eff = getattr(engine.audio, "effective_threshold", engine.audio.vad_threshold)
         nf = getattr(engine.audio, "noise_floor", 0.0)
         return {
@@ -226,6 +247,30 @@ def create_app(
             "adaptive_vad": bool(getattr(engine.audio, "adaptive_vad", False)),
             "speaking": bool(engine.audio.is_speaking),
             "muted": bool(state.mic_muted),
+        }
+
+    @app.get("/api/stt/models")
+    async def get_stt_models() -> dict[str, Any]:
+        return {
+            "models": model_mgr.list_models(),
+            "download": model_mgr.status(),
+            "load_state": getattr(engine.stt, "load_state", "unloaded"),
+        }
+
+    @app.post("/api/stt/models/install")
+    async def install_stt_model(body: dict[str, Any]) -> dict[str, Any]:
+        model_id = str(body.get("model", "")).strip() or config.local_whisper_model
+        res = model_mgr.start_install(model_id)
+        if not res.get("started"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Could not start download"))
+        return res
+
+    @app.get("/api/stt/status")
+    async def get_stt_status() -> dict[str, Any]:
+        return {
+            "state": getattr(engine.stt, "load_state", "unloaded"),
+            "model": getattr(engine.stt, "local_whisper_model", config.local_whisper_model),
+            "download": model_mgr.status(),
         }
 
     @app.post("/api/audio/test-tts")
@@ -243,15 +288,10 @@ def create_app(
 
     @app.post("/api/stream/context")
     async def set_stream_context(body: dict[str, Any]) -> dict[str, Any]:
-        prev_cat = state.stream_context.category.strip().casefold()
         merged = state.stream_context.model_dump()
         merged.update({k: v for k, v in body.items() if k in ("category", "topic", "vibe") and v})
         state.stream_context = StreamContext.model_validate(merged)
         state.record_timeline_event(state.stream_context.category, state.stream_context.topic)
-        if state.stream_context.category.strip().casefold() != prev_cat:
-            state.visual_focus = ""
-            state.focus_refresh_pending = False
-            state.focus_refresh_used_in_static_streak = False
         await bus.publish("ws.broadcast", {"type": "state_update", "payload": state.to_ws_payload()})
         return {"stream_context": state.stream_context.model_dump()}
 
@@ -329,7 +369,24 @@ def create_app(
         return {"ok": True}
 
     @app.post("/api/stream/start")
-    async def start_stream() -> dict[str, Any]:
+    async def start_stream() -> Any:
+        needs_local_stt = (
+            not config.demo_mode
+            and (
+                config.stt_mode == "local"
+                or (config.stt_mode == "auto" and not config.stt_base_url.strip())
+            )
+        )
+        if needs_local_stt and getattr(engine.stt, "_local_model", None) is None:
+            if not model_mgr.is_installed(config.local_whisper_model):
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "code": "stt_model_not_installed",
+                        "model": config.local_whisper_model,
+                        "detail": f"Local Whisper model '{config.local_whisper_model}' is not installed. Please install it in Settings.",
+                    },
+                )
         await engine.start()
         return {"is_live": state.is_live, "demo_mode": state.demo_mode}
 
@@ -453,7 +510,6 @@ def create_app(
             "hype": state.hype,
             "donations_total": round(state.donations_total, 2),
             "stream_context": state.stream_context.model_dump(),
-            "visual_focus": state.visual_focus,
             "active_challenge": (
                 {
                     "title": state.active_challenge.title,
@@ -553,6 +609,15 @@ def create_app(
             await ws.send_json({"type": "progression_update", "payload": progression.to_payload()})
         if overlay_ctrl is not None:
             await ws.send_json({"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
+        await ws.send_json(
+            {
+                "type": "stt_status",
+                "payload": {
+                    "state": getattr(engine.stt, "load_state", "unloaded"),
+                    "model": getattr(engine.stt, "local_whisper_model", config.local_whisper_model),
+                },
+            }
+        )
         try:
             while True:
                 await ws.receive_text()

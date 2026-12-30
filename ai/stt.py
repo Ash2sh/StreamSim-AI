@@ -7,7 +7,7 @@ import re
 import time
 import wave
 from collections import deque
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 from openai import AsyncOpenAI
@@ -166,6 +166,7 @@ class SpeechToText:
             timeout=8.0,
         )
         self._local_model = local_model
+        self.load_state: str = "ready" if local_model is not None else "unloaded"
         self.activity_log: deque[dict[str, Any]] = deque(maxlen=MAX_STT_LOG)
         self.last_status: dict[str, Any] = {
             "mode": self.stt_mode,
@@ -213,24 +214,58 @@ class SpeechToText:
         if clean != self.local_whisper_model:
             self.local_whisper_model = clean
             self._local_model = None
+            self.load_state = "unloaded"
             self.last_status["local_whisper_model"] = clean
+
+    def _load_model_sync(self) -> Optional[Any]:
+        from faster_whisper import WhisperModel  # type: ignore
+
+        return WhisperModel(
+            self.local_whisper_model,
+            device="cpu",
+            compute_type="int8",
+            local_files_only=True,
+        )
 
     def _get_local_model(self) -> Optional[Any]:
         if self._local_model is not None:
+            self.load_state = "ready"
             return self._local_model
         try:
-            from faster_whisper import WhisperModel  # type: ignore
-
-            self._local_model = WhisperModel(
-                self.local_whisper_model,
-                device="cpu",
-                compute_type="int8",
-            )
+            self.load_state = "loading"
+            self._local_model = self._load_model_sync()
+            self.load_state = "ready" if self._local_model is not None else "missing"
             return self._local_model
         except Exception as exc:
+            self.load_state = "missing"
             self.last_status["last_error"] = f"local_init: {exc}"
-            logger.debug("faster-whisper unavailable: %s", exc)
+            logger.debug("faster-whisper local model not ready: %s", exc)
             return None
+
+    async def preload_local_model(
+        self,
+        on_status: Optional[Callable[[dict[str, Any]], Any]] = None,
+    ) -> bool:
+        if self._local_model is not None:
+            self.load_state = "ready"
+            return True
+        self.load_state = "loading"
+        if on_status is not None:
+            res = on_status({"state": "loading", "model": self.local_whisper_model})
+            if asyncio.iscoroutine(res):
+                await res
+        try:
+            model = await asyncio.to_thread(self._load_model_sync)
+            self._local_model = model
+            self.load_state = "ready" if model is not None else "missing"
+        except Exception as exc:
+            self.load_state = "missing"
+            self.last_status["last_error"] = f"local_init: {exc}"
+        if on_status is not None:
+            res = on_status({"state": self.load_state, "model": self.local_whisper_model})
+            if asyncio.iscoroutine(res):
+                await res
+        return self.load_state == "ready"
 
     def _transcribe_local_sync(self, audio: np.ndarray, initial_prompt: str = "") -> str:
         model = self._get_local_model()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from collections import deque
 from typing import Any, Callable, Optional
 
@@ -126,6 +127,8 @@ class AudioCapturer:
         self.device = device
         self.on_utterance = on_utterance
         self.muted: bool = False
+        self.preview_mode: bool = False
+        self._preview_deadline: float = 0.0
         self.last_rms: float = 0.0
         self.is_speaking: bool = False
         self._noise_floor: float = 0.0
@@ -244,6 +247,9 @@ class AudioCapturer:
             self._noise_floor = (0.92 * self._noise_floor) + (0.08 * rms)
 
     def process_chunk(self, chunk: np.ndarray) -> None:
+        if self.preview_mode and self._preview_deadline > 0.0 and time.monotonic() >= self._preview_deadline:
+            self.stop_preview()
+            return
         if self.muted:
             self.last_rms = 0.0
             self.is_speaking = False
@@ -252,6 +258,12 @@ class AudioCapturer:
         rms = compute_vad_rms(mono, sample_rate=self.sample_rate, highpass_hz=self.highpass_hz)
         self.last_rms = rms
         thr = self.effective_threshold
+
+        if self.preview_mode:
+            self.is_speaking = rms >= thr
+            if not self.is_speaking:
+                self._update_noise_floor(rms)
+            return
 
         if not self._speaking:
             if rms >= thr:
@@ -301,7 +313,7 @@ class AudioCapturer:
             logger.debug("sounddevice status: %s", status)
         self.process_chunk(indata[:, 0] if indata.ndim > 1 else indata)
 
-    def start(self) -> None:
+    def _start_stream(self) -> None:
         if self._stream is not None:
             return
         self._stream = sd.InputStream(
@@ -314,20 +326,7 @@ class AudioCapturer:
         )
         self._stream.start()
 
-    def restart_if_needed(self, new_device: Optional[int]) -> None:
-        if new_device == self.device:
-            return
-        self.device = new_device
-        self._noise_floor = 0.0
-        self.reset_voice_baseline()
-        if self._stream is not None:
-            self.stop()
-            try:
-                self.start()
-            except Exception as exc:
-                logger.warning("Audio restart on device %s failed: %s", new_device, exc)
-
-    def stop(self) -> None:
+    def _stop_stream(self) -> None:
         if self._stream is not None:
             try:
                 self._stream.stop()
@@ -335,3 +334,54 @@ class AudioCapturer:
             except Exception:
                 pass
             self._stream = None
+
+    def touch_preview(self, ttl_sec: float = 10.0) -> None:
+        """Keep mic stream alive briefly for Settings/Dashboard level testing without emitting utterances."""
+        self.preview_mode = True
+        self._preview_deadline = time.monotonic() + max(1.0, float(ttl_sec))
+        if self._stream is None:
+            try:
+                self._start_stream()
+            except Exception as exc:
+                logger.debug("Mic preview start failed: %s", exc)
+
+    def stop_preview(self) -> None:
+        if not self.preview_mode:
+            return
+        self.preview_mode = False
+        self._preview_deadline = 0.0
+        self.last_rms = 0.0
+        self.is_speaking = False
+        self._stop_stream()
+
+    def enter_live_mode(self) -> None:
+        """Transition seamlessly from preview mode to live utterance capture without closing the stream."""
+        self.preview_mode = False
+        self._preview_deadline = 0.0
+        if self._stream is None:
+            self._start_stream()
+
+    def start(self) -> None:
+        self.preview_mode = False
+        self._preview_deadline = 0.0
+        self._start_stream()
+
+    def restart_if_needed(self, new_device: Optional[int]) -> None:
+        if new_device == self.device:
+            return
+        self.device = new_device
+        self._noise_floor = 0.0
+        self.reset_voice_baseline()
+        if self._stream is not None:
+            self._stop_stream()
+            try:
+                self._start_stream()
+            except Exception as exc:
+                logger.warning("Audio restart on device %s failed: %s", new_device, exc)
+
+    def stop(self) -> None:
+        self.preview_mode = False
+        self._preview_deadline = 0.0
+        self.last_rms = 0.0
+        self.is_speaking = False
+        self._stop_stream()

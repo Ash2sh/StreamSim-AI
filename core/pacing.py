@@ -47,6 +47,7 @@ class HypePacer:
         dead_air_max_messages: int = 4,
         typo_prob: float = 0.05,
         snipe_prob: float = 0.015,
+        chat_language: str = "en",
     ) -> None:
         self.bus = bus
         self.state = state
@@ -58,6 +59,7 @@ class HypePacer:
         self.dead_air_max_messages = max(0, int(dead_air_max_messages))
         self.typo_prob = max(0.0, min(1.0, float(typo_prob)))
         self.snipe_prob = max(0.0, min(1.0, float(snipe_prob)))
+        self.chat_language = (chat_language or "en").strip() or "en"
         self._buffer: deque[dict[str, Any]] = deque()
         self._has_items = asyncio.Event()
         self._drained = asyncio.Event()
@@ -124,6 +126,9 @@ class HypePacer:
     def set_include_streamers(self, include_streamers: bool) -> None:
         self.include_streamers = bool(include_streamers)
 
+    def set_chat_language(self, chat_language: str) -> None:
+        self.chat_language = (chat_language or "en").strip() or "en"
+
     def _build_echo_messages(self, tokens: list[str], count: int) -> list[dict[str, Any]]:
         handles = get_username_pool().sample_many(count, include_streamers=self.include_streamers)
         return [
@@ -147,7 +152,7 @@ class HypePacer:
         if self.state.hype > HYPE_TRAIN_THRESHOLD and not all(m.get("is_echo") for m in batch):
             sup_count = max(2, min(5, int(round(3 * (0.5 + self.chat_chaos)))))
             vibe = getattr(getattr(self.state, "stream_context", None), "vibe", "chill")
-            echo_items = self._build_echo_messages(build_mood_echo_tokens(vibe), sup_count)
+            echo_items = self._build_echo_messages(build_mood_echo_tokens(vibe, language=self.chat_language), sup_count)
             interleaved: list[dict[str, Any]] = []
             for idx, m in enumerate(batch):
                 interleaved.append(m)

@@ -16,8 +16,10 @@ from PIL import Image, ImageDraw
 from pynput import keyboard
 import pystray
 
+from ai.stt_models import STTModelManager
 from capture.audio import AudioCapturer
 from capture.screen import ScreenCapturer, resolve_capture_size, widget_layout_to_rects
+from capture.system_audio import SystemAudioMonitor
 from config import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
@@ -299,6 +301,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         adaptive_vad=cfg.vad_adaptive,
         device=cfg.mic_device,
     )
+    sys_audio = SystemAudioMonitor()
     engine = StreamEngine(
         config=cfg,
         state=state,
@@ -309,13 +312,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         screen=screen,
         audio=audio,
         progression=progression,
+        system_audio=sys_audio,
     )
     pacer = HypePacer(
         bus=bus,
         state=state,
         chat_chaos=cfg.chat_chaos,
         include_streamers=cfg.include_streamers,
+        chat_language=cfg.chat_language,
     )
+    stt_model_mgr = STTModelManager(bus=bus)
     media_queue = MediaQueue(
         bus=bus,
         sfx_volume=cfg.sfx_volume,
@@ -357,6 +363,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         loop_holder["loop"] = loop
+        stt_model_mgr.loop = loop
 
         async def _serve() -> None:
             await pacer.start()
@@ -407,6 +414,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         media_queue=media_queue,
         hotkey_dispatcher=dispatcher,
         progression=progression,
+        stt_model_mgr=stt_model_mgr,
     )
 
     t_backend = threading.Thread(target=_backend_thread, daemon=True, name="StreamSimBackend")
@@ -427,6 +435,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     def _shutdown(_icon: Any = None, _item: Any = None) -> None:
         shutdown_event.set()
         overlay_ctrl.stop_watchdog()
+        sys_audio.stop()
         srv = loop_holder.get("server")
         if srv is not None:
             srv.should_exit = True

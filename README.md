@@ -6,9 +6,10 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
 
 ## Overview & Key Features
 
-- **Real-Time Screen Vision & Voice/STT Simulation:**
-  - Captures your selected monitor via a single reused `mss` context with fast 64×36 zonal color-aware frame diffing and pure-NumPy screen activity classification (`static`, `typing`, `scrolling`, `scene_change`, `active`), skipping LLM calls on static frames and offering a capped `SKIP` escape hatch during mundane typing/scrolling.
-  - Reads the active foreground window (title & process name via Win32 `ctypes`, stripping private-browsing tags), tracks session uptime/time-of-day/rolling timeline, and classifies adaptive voice delivery (`whisper`, `normal`, `loud`, `shouting`) with Whisper ASR phonetic tolerance, RU/EN hallucination filtering, loop-hardened decoding, and content-aware TTS self-echo suppression.
+- **Real-Time Screen Vision, Desktop Audio & Voice/STT Simulation:**
+  - Captures your selected monitor via a single reused `mss` context with fast 64×36 zonal color-aware frame diffing and pure-NumPy screen activity classification (`static`, `typing`, `scrolling`, `scene_change`, `active`), skipping LLM calls on static frames while triggering a periodic conversational heartbeat (`heartbeat_interval_sec`) and detecting active-window switches immediately.
+  - Reads the active foreground window (title & process name via Win32 `ctypes`, stripping private-browsing tags), tracks multi-axis mood (`energy`, `warmth`, `chaos`), session uptime/time-of-day/rolling timeline, and classifies adaptive voice delivery (`whisper`, `normal`, `loud`, `shouting`) with Whisper ASR phonetic tolerance, RU/EN hallucination filtering, loop-hardened decoding, and content-aware TTS self-echo suppression.
+  - Supports **fast local voice triggers** (RU/EN mic-check confirmation waves, quick A/B polls, and reading-pause/resume commands) and optional lightweight **Windows WASAPI desktop audio awareness** (`system_audio_enabled`) for game/video spikes and music.
   - Listens continuously via `sounddevice` using a pure-NumPy 70 Hz high-pass adaptive RMS Voice Activity Detector (VAD)—with **zero microphone auto-muting** during TTS playback.
   - Includes an offline **Demo Mode** (`--demo`) for testing chat pacing, donations, challenges, and progression without an API key.
 - **Self-Guided Dynamic Visual Focus (`next_focus`):**
@@ -20,12 +21,12 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
   - Channel progression (`progression.json`) with XP, levels, ranks (**New Streamer**, **Affiliate**, **Partner**, **Star Creator**), 8 unlockable achievements, per-session goals, and an end-of-stream session recap.
 - **Transparent Win32 Click-Through Overlay & OBS Support:**
   - Full-monitor frameless Edge WebView2 overlay using Win32 `LWA_COLORKEY` + `WS_EX_NOACTIVATE` in live click-through mode, `LWA_ALPHA` in interactive Edit Mode, `WDA_EXCLUDEFROMCAPTURE` (with capture-mask fallback) to prevent LLM self-feedback, and a periodic Z-order/transparency watchdog for fullscreen apps.
-  - Draggable and resizable widgets (**Chat**, **Stats/Hype Bar**, **Donations**, **Challenges**) with animated 7TV `.webp` emotes, SVG badges (`mod`, `vip`, `sub`, `prime`, `founder`), 3-tier donation alerts, and a 40-node DOM cap (`overlay/web/widgets/chat.js`).
+  - Draggable and resizable widgets (**Chat**, **Stats/Hype Bar**, **Donations**, **Challenges**) with **60+ animated 7TV `.webp` emotes** (with mood-based anti-fixation rotation), SVG badges (`mod`, `vip`, `sub`, `prime`, `founder`), 3-tier donation alerts, and a 40-node DOM cap (`overlay/web/widgets/chat.js`).
   - Works directly as an **OBS Browser Source** at `http://127.0.0.1:8765/overlay`.
 - **4-Tab Consumer Dashboard (`/dashboard`):**
   - **Live:** Stream start/stop, mic mute, Demo Mode toggle, overlay edit/reset controls, active challenge controls, session goals, live activity feed, and end-of-stream recap.
   - **Progression & Achievements:** Rank perks, level XP progress bar, lifetime stats, and achievement grid.
-  - **Settings:** Streamer persona & safe resets, **Family-Friendly Mode** (top-priority prompt override + built-in RU/EN profanity/NSFW filter), **Webcam Toggle** (`has_camera`), AI provider presets (with `/no_think` & `<think>` handling for local reasoning models and 429 retry backoff) & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls (with bracket/URL/markdown/Zalgo TTS sanitization), capture/language/context settings, and editable global hotkeys.
+  - **Settings:** Streamer persona & safe resets, **Family-Friendly Mode** (top-priority prompt override + built-in RU/EN profanity/NSFW filter), **Webcam Toggle** (`has_camera`), **Manual STT Model Management** (installed status, explicit Download/Install progress bar, pre-stream live mic test, and in-memory loading banner), **System Audio Awareness** (`system_audio_enabled`), AI provider presets (with `/no_think` & `<think>` handling for local reasoning models and 429 retry backoff) & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls (with bracket/URL/markdown/Zalgo TTS sanitization), capture/language/context settings, and editable global hotkeys.
   - **Advanced:** Editable system prompt sections (with one-click defaults while protecting the JSON output contract) and a gated Developer Debug Mode toggle.
 - **Local & Cloud OpenAI-Compatible AI Support:**
   - Built-in presets for **OpenAI**, **OpenRouter**, **Google Gemini (OpenAI API)**, **Groq**, **Ollama (Local)**, **LM Studio (Local)**, and any custom OpenAI-compatible endpoint (including **Gemma 4** and empty-key `localhost` / `127.0.0.1` servers).

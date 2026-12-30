@@ -7,12 +7,13 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ai.schemas import StreamContext
+from core.mood import MoodTracker
 
 _DEDUP_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 _THEME_STOPWORDS = frozenset(
     {
         "that", "this", "with", "from", "have", "what", "just", "like", "your", "they", "them",
-        "good", "nice", "bro", "chat", "lol", "lmao", "kekw", "omegalul", "pogchamp", "clap",
+        "good", "nice", "bro", "chat", "lol", "lmao",
         "чел", "это", "как", "что", "там", "тут", "вот", "просто", "вообще", "давай", "норм",
     }
 )
@@ -22,10 +23,59 @@ DEFAULT_STARTING_VIEWERS = 128
 DEFAULT_THREAD_TTL_SEC = 90.0
 DUPLICATE_JACCARD_THRESHOLD = 0.85
 MAX_CONSECUTIVE_SKIPS = 2
+MAX_SCENE_SUMMARY_CHARS = 200
+SCENE_DEDUP_JACCARD_THRESHOLD = 0.60
+SCENE_DEDUP_OVERLAP_THRESHOLD = 0.75
+_UNCHANGED_SCENE_MARKERS = frozenset(
+    {
+        "unchanged",
+        "no change",
+        "no changes",
+        "nothing changed",
+        "same",
+        "same screen",
+        "static",
+        "без изменений",
+        "ничего не изменилось",
+        "экран не изменился",
+        "то же самое",
+    }
+)
 
 
 def _norm_tokens(text: str) -> list[str]:
     return _DEDUP_TOKEN_RE.findall(text.casefold())
+
+
+def _compact_scene_summary(summary: str) -> str:
+    clean = " ".join(summary.split())
+    if len(clean) <= MAX_SCENE_SUMMARY_CHARS:
+        return clean
+    first_break = -1
+    for sep in (". ", "! ", "? "):
+        idx = clean.find(sep, 30, MAX_SCENE_SUMMARY_CHARS)
+        if idx != -1:
+            first_break = idx + 1
+            break
+    if first_break != -1:
+        return clean[:first_break].strip()
+    cut = clean[: MAX_SCENE_SUMMARY_CHARS - 3].rsplit(" ", 1)[0].rstrip(",;:")
+    return (cut or clean[: MAX_SCENE_SUMMARY_CHARS - 3]) + "..."
+
+
+def _is_similar_scene(prev_text: str, new_text: str) -> bool:
+    if prev_text.casefold() == new_text.casefold():
+        return True
+    prev_toks = frozenset(_norm_tokens(prev_text))
+    new_toks = frozenset(_norm_tokens(new_text))
+    if not prev_toks or not new_toks:
+        return False
+    inter = len(prev_toks & new_toks)
+    union = len(prev_toks | new_toks)
+    if union > 0 and (inter / union) >= SCENE_DEDUP_JACCARD_THRESHOLD:
+        return True
+    min_len = min(len(prev_toks), len(new_toks))
+    return min_len >= 3 and (inter / min_len) >= SCENE_DEDUP_OVERLAP_THRESHOLD
 
 
 @dataclass
@@ -66,9 +116,9 @@ class StreamState:
         self.last_challenge_ended_at: float = 0.0
 
         self.stream_context: StreamContext = StreamContext()
-        self.visual_focus: str = ""
-        self.focus_refresh_pending: bool = False
-        self.focus_refresh_used_in_static_streak: bool = False
+        self.mood: MoodTracker = MoodTracker()
+        self.chat_paused: bool = False
+        self.chat_paused_until: float = 0.0
         self.last_speech_at: Optional[float] = None
         self.active_window: Optional[dict[str, str]] = None
         self.consecutive_skips: int = 0
@@ -81,8 +131,19 @@ class StreamState:
         self.active_challenge: Optional[ActiveChallenge] = None
 
     def add_scene(self, summary: str) -> None:
-        if summary:
-            self.recent_scenes.append((time.time(), summary))
+        clean = " ".join((summary or "").split())
+        if not clean:
+            return
+        if clean.rstrip(".!").casefold() in _UNCHANGED_SCENE_MARKERS:
+            if self.recent_scenes:
+                self.recent_scenes[-1] = (time.time(), self.recent_scenes[-1][1])
+            return
+        compact = _compact_scene_summary(clean)
+        now = time.time()
+        if self.recent_scenes and _is_similar_scene(self.recent_scenes[-1][1], compact):
+            self.recent_scenes[-1] = (now, compact)
+            return
+        self.recent_scenes.append((now, compact))
 
     def add_speech(self, transcript: str) -> None:
         if transcript:
@@ -123,7 +184,7 @@ class StreamState:
         for prev in self.recent_messages:
             prev_text = str(prev.get("text", "")).strip()
             prev_user = str(prev.get("user", "")).strip().casefold()
-            if prev_user == user_low and prev_text.casefold() == norm_text:
+            if prev_text.casefold() == norm_text and (prev_user == user_low or len(toks) >= 3):
                 return True
             if len(toks) >= 4:
                 prev_toks = frozenset(_norm_tokens(prev_text))
@@ -176,11 +237,24 @@ class StreamState:
                 counts[w] += 1
         return [w for w, c in counts.most_common(limit) if c >= min_count]
 
+    def set_chat_paused(self, paused: bool, ttl_sec: float = 90.0) -> None:
+        self.chat_paused = bool(paused)
+        self.chat_paused_until = (time.monotonic() + max(0.01, float(ttl_sec))) if self.chat_paused else 0.0
+
+    def is_chat_paused(self) -> bool:
+        if not self.chat_paused:
+            return False
+        if self.chat_paused_until > 0.0 and time.monotonic() >= self.chat_paused_until:
+            self.chat_paused = False
+            self.chat_paused_until = 0.0
+            return False
+        return True
+
     def reset_context(self) -> None:
         self.stream_context = StreamContext()
-        self.visual_focus = ""
-        self.focus_refresh_pending = False
-        self.focus_refresh_used_in_static_streak = False
+        self.mood.reset()
+        self.chat_paused = False
+        self.chat_paused_until = 0.0
         self.last_speech_at = None
         self.active_window = None
         self.consecutive_skips = 0
@@ -205,6 +279,8 @@ class StreamState:
             "is_live": self.is_live,
             "mic_muted": self.mic_muted,
             "demo_mode": self.demo_mode,
+            "chat_paused": self.is_chat_paused(),
+            "mood": self.mood.to_context_dict(),
             "stream_context": self.stream_context.model_dump(),
             "active_challenge": (
                 {

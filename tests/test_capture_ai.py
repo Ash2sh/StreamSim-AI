@@ -440,19 +440,15 @@ async def test_llm_client_configurable_timeout_and_post_completion_cooldown(
 async def test_compact_system_prompt_and_slim_user_context(tmp_data_dir: Path) -> None:
     reg = FeatureRegistry()
     sys_p = build_system_prompt(reg, emotes=["KEKW"])
-    assert "single" in sys_p.lower() or "compact" in sys_p.lower()
     assert "OUTPUT FORMAT: Respond with STRICT valid JSON" in sys_p
     assert "SINGLE compact line" in sys_p
-    assert "VISUAL GROUNDING" in sys_p
-    assert "1-2 short sentences" not in sys_p
-    assert "1-sentence" not in sys_p
-    for visual_kw in ("characters", "objects", "environment", "layout", "what changed"):
-        assert visual_kw in sys_p.lower()
-    for text_kw in ("dialog lines", "choices", "button labels", "errors", "scores", "hud values", "without cutting them off"):
-        assert text_kw.lower() in sys_p.lower()
-    assert "do not truncate" in sys_p.lower() or "not truncating scene_summary" in sys_p.lower()
-    for omitted in ("tier", "archetype", "badges", "color", "opens_thread:false", "stream_context_update", "interaction_updates", "memorable_moment", "events"):
-        assert omitted in sys_p
+    assert "1 concise sentence" in sys_p.lower() or "concise 1-sentence" in sys_p.lower()
+    assert '"events":[...]' in sys_p
+    assert '"opens_thread":true' in sys_p
+    for removed in ("next_focus", "visual_focus", "opens_thread:false"):
+        assert removed not in sys_p
+    for optional_obj in ("stream_context_update", "interaction_updates", "memorable_moment", "events"):
+        assert optional_obj in sys_p
 
     state = StreamState()
     cast = CastManager()
@@ -951,47 +947,42 @@ def test_stt_multilingual_models_and_hot_reload(tmp_data_dir: Path) -> None:
     assert engine.stt._local_model is None
 
 
-def test_dynamic_visual_focus_prompt_and_user_context(tmp_data_dir: Path) -> None:
+def test_visual_focus_removed_from_prompt_and_user_context(tmp_data_dir: Path) -> None:
     reg = FeatureRegistry()
     sys_p1 = build_system_prompt(reg, emotes=["KEKW"])
     sys_p2 = build_system_prompt(reg, emotes=["KEKW"])
     assert sys_p1 == sys_p2
-    assert "next_focus" in sys_p1
-    assert "visual_focus" in sys_p1
+    assert "next_focus" not in sys_p1
+    assert "visual_focus" not in sys_p1
     assert "streamer_just_spoke" in sys_p1
 
     state = StreamState()
     cast = CastManager()
     mem = StreamMemory()
 
-    ctx_empty = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
-    assert "visual_focus" not in ctx_empty
-
-    state.visual_focus = "Track boss phase 2 attacks and stamina bar"
-    ctx_focused = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
-    assert ctx_focused["visual_focus"] == "Track boss phase 2 attacks and stamina bar"
-    # System prompt remains 100% static regardless of state.visual_focus
-    assert "Track boss phase 2 attacks" not in build_system_prompt(reg, emotes=["KEKW"])
+    ctx = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
+    assert "visual_focus" not in ctx
+    assert not hasattr(state, "visual_focus")
 
 
-def test_prompt_visual_reaction_priority_rule() -> None:
+def test_prompt_viewer_reaction_and_emote_budget_rules() -> None:
     reg = FeatureRegistry()
-    assert "VISUAL REACTION PRIORITY" in DEFAULT_CORE_REALISM
-    sys_p1 = build_system_prompt(reg, emotes=["KEKW"])
-    sys_p2 = build_system_prompt(reg, emotes=["KEKW"])
+    assert "VIEWER REACTION" in DEFAULT_CORE_REALISM
+    sys_p1 = build_system_prompt(reg, emotes=["KEKW", "PogChamp", "LULW", "Sadge"])
+    sys_p2 = build_system_prompt(reg, emotes=["KEKW", "PogChamp", "LULW", "Sadge"])
     assert sys_p1 == sys_p2
-    assert "VISUAL REACTION PRIORITY" in sys_p1
-    assert "2-4" in sys_p1 or "2–4" in sys_p1
-    assert "vibing" in sys_p1.lower()
-    assert "good energy" in sys_p1.lower()
-    assert "what are we doing today?" in sys_p1.lower()
-    assert "visual_focus" in sys_p1
-    assert "recent_messages" in sys_p1
+    low = sys_p1.lower()
+    assert "60" in sys_p1 and "70%" in sys_p1
+    assert "sparingly" in low
+    assert "открыл браузер" in low
+    assert "терминал видим" in low
+    assert "github loaded" in low
+    assert "never put json keys or metadata" in low or "never leak" in low
     assert "SINGLE compact line" in sys_p1
 
 
 def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
-    assert MAX_PROMPT_RECENT_SCENES == 7
+    assert MAX_PROMPT_RECENT_SCENES == 4
     assert MAX_PROMPT_RECENT_MESSAGES == 18
 
     reg = FeatureRegistry()
@@ -1016,9 +1007,18 @@ def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
     assert "live_state" in empty_ctx
     assert "feature_states" in empty_ctx
 
-    # 2. Populated lists: recent_scenes capped to last 7, recent_messages capped to last 18 as "user: text"
-    for i in range(10):
-        state.add_scene(f"Scene {i}")
+    # 2. Populated lists: recent_scenes capped to last 4, recent_messages capped to last 18 as "user: text"
+    distinct_scenes = [
+        "Opened Elden Ring main menu",
+        "Entered Limgrave outside Church of Elleh",
+        "Fighting Tree Sentinel on horseback",
+        "Died to Tree Sentinel stomp",
+        "Respawned at Site of Grace",
+        "Switched to crafting menu",
+        "Opened map to Stormveil Castle",
+    ]
+    for sc in distinct_scenes:
+        state.add_scene(sc)
     for i in range(24):
         state.add_message({"user": f"user_{i}", "text": f"msg {i}"})
     state.add_speech("check this out")
@@ -1035,7 +1035,7 @@ def test_build_user_context_token_optimizations(tmp_data_dir: Path) -> None:
         has_fresh_voice=True,
         screen_unchanged=True,
     )
-    assert [s["summary"] for s in pop_ctx["recent_scenes"]] == [f"Scene {i}" for i in range(3, 10)]
+    assert [s["summary"] for s in pop_ctx["recent_scenes"]] == distinct_scenes[-4:]
     assert len(pop_ctx["recent_messages"]) == 18
     assert pop_ctx["recent_messages"] == [f"user_{i}: msg {i}" for i in range(6, 24)]
     assert len(pop_ctx["recent_speeches"]) == 1
@@ -1154,7 +1154,7 @@ def test_user_context_session_signals_timeline_and_expanded_windows(tmp_data_dir
     from datetime import datetime
     from ai.prompts import MAX_PROMPT_RECENT_SPEECHES, day_period_for_hour
 
-    assert MAX_PROMPT_RECENT_SCENES == 7
+    assert MAX_PROMPT_RECENT_SCENES == 4
     assert MAX_PROMPT_RECENT_SPEECHES == 9
     assert MAX_PROMPT_RECENT_MESSAGES == 18
 
@@ -1223,7 +1223,7 @@ def test_system_prompt_optional_shapes_activity_hierarchy_realism_and_asr() -> N
 
     # Primary activity hierarchy + sticky rule + no "what game is this?" when known
     low = sys_p.lower()
-    assert "primary activity" in low or "sticky" in low
+    assert "sticky" in low or "primary activity" in low
     assert "just chatting" in low
     assert "what game is this" in low
     assert "что за игра" in low
@@ -1231,9 +1231,8 @@ def test_system_prompt_optional_shapes_activity_hierarchy_realism_and_asr() -> N
     # Voice delivery, RU/EN Twitch few-shot style, anti-cliché, and Whisper ASR tolerance
     assert "voice_volume" in sys_p
     assert "whisper" in low
-    assert "asr" in low or "speech-to-text" in low
-    assert "anti-clich" in low or "clich" in low
-    assert "стил" in low or "вайб" in low or "вжух" in low or "1-6" in low
+    assert "asr" in low
+    assert "clich" in low
 
 
 def test_screen_activity_classification_and_can_skip_prompt_context(tmp_data_dir: Path) -> None:
@@ -1283,8 +1282,33 @@ def test_screen_activity_classification_and_can_skip_prompt_context(tmp_data_dir
         can_skip=False,
     )
     assert "screen_activity" not in ctx_active
+    assert ctx_active.get("screen_activity") is None
     assert "can_skip" not in ctx_active
     assert MAX_CONSECUTIVE_SKIPS == 2
+
+
+def test_user_context_mood_heartbeat_and_6_newcomers(tmp_data_dir: Path) -> None:
+    reg = FeatureRegistry()
+    state = StreamState()
+    cast = CastManager()
+    mem = StreamMemory()
+
+    ctx = build_user_context(
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        conversational_heartbeat=True,
+    )
+    assert "chat_mood" in ctx
+    assert ctx["conversational_heartbeat"] is True
+    assert len(ctx.get("suggested_newcomer_handles", [])) == 6
+
+    sys_p = build_system_prompt(reg, emotes=["KEKW"])
+    assert "conversational_heartbeat" in sys_p
+    assert "chat_mood" in sys_p
+    assert "available_emotes" in ctx
+    assert 1 <= len(ctx["available_emotes"]) <= 16
 
 
 async def test_has_camera_realism_question_throttle_overused_themes_and_thinking_models(
@@ -1303,7 +1327,7 @@ async def test_has_camera_realism_question_throttle_overused_themes_and_thinking
     for kw in ("GOOD:", "BAD:", "классика", "жиза", "вайб", "легенда", "vibing", "good energy"):
         assert kw in sys_no_cam
 
-    # Question throttling & overused themes
+    # Question throttling & overused themes (including emote fixation like KEKW)
     state = StreamState()
     cast = CastManager()
     mem = StreamMemory()
@@ -1315,11 +1339,12 @@ async def test_has_camera_realism_question_throttle_overused_themes_and_thinking
     state.add_message({"user": "u1", "text": "what build is that?"})
     state.add_message({"user": "u2", "text": "are we winning?"})
     for i in range(4):
-        state.add_message({"user": f"v{i}", "text": "boss damage crazy"})
+        state.add_message({"user": f"v{i}", "text": "boss damage crazy KEKW"})
 
     ctx_busy = build_user_context(state=state, cast=cast, memory=mem, registry=reg)
     assert ctx_busy.get("throttle_questions") is True
     assert "boss" in ctx_busy.get("overused_themes", [])
+    assert "kekw" in ctx_busy.get("overused_themes", [])
 
     # Reasoning model <think> stripping & /no_think detection
     think_raw = '<think>Let me analyze the screen carefully.</think>\n{"scene_summary":"Boss","messages":[]}'
@@ -1341,6 +1366,41 @@ async def test_has_camera_realism_question_throttle_overused_themes_and_thinking
     await client.analyze(sys_no_cam, ctx_clean)
     sent_text = mock_sdk.chat.completions.create.call_args.kwargs["messages"][1]["content"][0]["text"]
     assert sent_text.endswith("\n/no_think")
+
+
+def test_state_add_scene_deduplication_and_compaction() -> None:
+    from core.state import MAX_SCENE_SUMMARY_CHARS
+
+    state = StreamState()
+
+    # 1. Exact & near-duplicate consecutive scenes collapse in place
+    state.add_scene("VS Code open editing prompts.py with terminal at bottom.")
+    state.add_scene("VS Code open editing prompts.py with terminal at bottom.")
+    assert len(state.recent_scenes) == 1
+
+    state.add_scene("VS Code is open editing prompts.py and terminal is at the bottom.")
+    assert len(state.recent_scenes) == 1
+
+    # 2. Unchanged markers are ignored and do not append
+    state.add_scene("unchanged")
+    state.add_scene("без изменений")
+    assert len(state.recent_scenes) == 1
+
+    # 3. Genuine transition A -> B -> A preserves distinct transitions
+    state.add_scene("Switched to Chrome showing GitHub pull request diff.")
+    assert len(state.recent_scenes) == 2
+    state.add_scene("Back in VS Code editing schemas.py.")
+    assert len(state.recent_scenes) == 3
+
+    # 4. Verbose multi-sentence essay is compacted cleanly <= MAX_SCENE_SUMMARY_CHARS
+    verbose = (
+        "The user is viewing a terminal window inside VS Code with multiple tabs open on the top bar. "
+        "Several unit test results are printed in green and red on the right side of the monitor. "
+        "A browser window is partially visible behind the editor showing documentation pages and charts."
+    )
+    state.add_scene(verbose)
+    assert len(state.recent_scenes) == 4
+    assert len(state.recent_scenes[-1][1]) <= MAX_SCENE_SUMMARY_CHARS
 
 
 async def test_whisper_hallucination_filter_and_loop_hardening() -> None:

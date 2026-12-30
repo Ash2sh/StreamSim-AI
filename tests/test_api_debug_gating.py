@@ -202,27 +202,11 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     assert r_dbg_state.status_code == 200
     dbg_json = r_dbg_state.json()
     assert isinstance(dbg_json.get("stt_log"), list)
-    assert isinstance(dbg_json.get("visual_focus"), str)
+    assert "visual_focus" not in dbg_json
     assert "llm_status" in dbg_json
     assert "timeout_sec" in dbg_json["llm_status"]
     assert "last_error" in dbg_json["llm_status"]
     assert "last_timed_out" in dbg_json["llm_status"]
-
-    # Switching category via /api/stream/context clears stale visual_focus
-    cfg_v = AppConfig(debug_mode=True)
-    bus_v = EventBus()
-    state_v = StreamState()
-    state_v.visual_focus = "Old focus"
-    cast_v = CastManager(bus=bus_v)
-    mem_v = StreamMemory()
-    reg_v = FeatureRegistry()
-    eng_v = StreamEngine(config=cfg_v, state=state_v, cast=cast_v, memory=mem_v, registry=reg_v, bus=bus_v, client=MagicMock())
-    app_v = create_app(config=cfg_v, state=state_v, cast=cast_v, memory=mem_v, registry=reg_v, bus=bus_v, engine=eng_v, pacer=HypePacer(bus=bus_v, state=state_v), media_queue=MagicMock())
-    c_v = TestClient(app_v)
-    assert c_v.post("/api/stream/context", json={"category": "Just Chatting"}).status_code == 200
-    assert c_v.get("/api/debug/state").json()["visual_focus"] == "Old focus"
-    assert c_v.post("/api/stream/context", json={"category": "Celeste"}).status_code == 200
-    assert c_v.get("/api/debug/state").json()["visual_focus"] == ""
     r_add = c_open.post("/api/debug/memory", json={"summary": "Test memory item", "tags": ["test"], "importance": 4})
     assert r_add.status_code == 200
     assert len(c_open.get("/api/debug/memory").json()["entries"]) == 1
@@ -273,6 +257,10 @@ def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Pat
     assert "streamer_bio" in dash
     assert "family_friendly" in dash
     assert "has_camera" in dash
+    assert "stt-install-btn" in dash
+    assert "stt-loading-banner" in dash
+    assert "stt_model_not_installed" in dash
+    assert "system_audio_enabled" in dash
     assert "Set Default" in dash
     assert ">128<" not in dash
     ov = c.get("/overlay").text
@@ -511,7 +499,7 @@ eval({json.dumps(script_body)});
   console.log(JSON.stringify(out));
 }})();
 """
-    proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True)
+    proc = subprocess.run(["node", "-"], input=node_script, capture_output=True, text=True, check=True)
     rendered = json.loads(proc.stdout)
     for k, html in rendered.items():
         assert "<img src=x" not in html, f"Unescaped HTML in {k}: {html}"
@@ -593,4 +581,5 @@ def test_overlay_and_dashboard_ws_use_exponential_backoff() -> None:
         assert "wsReconnectDelay" in src
         assert "onopen" in src
         assert "30000" in src
+    assert "/api/emotes" in overlay_js
 

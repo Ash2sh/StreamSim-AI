@@ -13,39 +13,23 @@ from typing import Optional
 
 import httpx
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.emotes import CURATED_7TV_PACK
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 logger = logging.getLogger("fetch_assets")
 
-ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT / "overlay" / "web" / "assets"
 EMOTES_DIR = ASSETS_DIR / "emotes"
 GIFS_DIR = ASSETS_DIR / "gifs"
 SFX_DIR = ASSETS_DIR / "sfx"
 BADGES_DIR = ASSETS_DIR / "badges"
 
-# Curated fallback 7TV emote IDs (verified public global/popular 7TV emotes)
-CURATED_7TV_EMOTES: dict[str, str] = {
-    "KEKW": "01F6M7G2R8000F43B803X1288Q",
-    "OMEGALUL": "01F00Z3A9G0007E77R006K05W7",
-    "PogChamp": "01F6N01318000A352M8X0R9X7Z",
-    "catJAM": "01F204G8G80004386N005X5F0K",
-    "pepeJAM": "01F6N001A0000A352M8X0R9X5W",
-    "monkaS": "01F6MZG6M0000A352M8X0R9X20",
-    "Sadge": "01EZPG1D8R000C400000000000",
-    "PepeHands": "01F6MZN0P0000A352M8X0R9X32",
-    "LULW": "01F6MZQ4H8000A352M8X0R9X3B",
-    "EZ": "01F6MZ95Y0000A352M8X0R9X0J",
-    "Clap": "01F6MZ4W98000A352M8X0R9WZZ",
-    "POGGERS": "01F6MZYA60000A352M8X0R9X4Q",
-    "modCheck": "01F6MYV5B0000A352M8X0R9WY0",
-    "GIGACHAD": "01F6N19D20000A352M8X0R9X8P",
-    "Aware": "01G234625G0003K8N2W0G1W7E0",
-    "HUH": "01G3008C0R0009V2N88Q6H4A0X",
-    "COPIUM": "01F6MYB5K8000A352M8X0R9WVV",
-    "Pepega": "01F6MZN800000A352M8X0R9X35",
-    "xdd": "01G42A40E000083K2R5W0A1D2F",
-    "ICANT": "01G0379B7800043B51979C2B3A",
-}
+# Curated 7TV emote IDs shared from core.emotes
+CURATED_7TV_EMOTES: dict[str, str] = {name: eid for name, (eid, _cat) in CURATED_7TV_PACK.items()}
 
 TARGET_EMOTE_NAMES = list(CURATED_7TV_EMOTES.keys())
 

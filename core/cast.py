@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -82,6 +83,35 @@ def sanitize_username(raw: str) -> Optional[str]:
     if low in _SYSTEM_USER_BLACKLIST or low in _get_emote_names_lower():
         return None
     return clean
+
+
+def _edit_distance(a: str, b: str, max_dist: int = 2) -> int:
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > max_dist:
+        return max_dist + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        row_min = i
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            val = min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            curr.append(val)
+            if val < row_min:
+                row_min = val
+        if row_min > max_dist:
+            return max_dist + 1
+        prev = curr
+    return prev[-1]
+
+
+def _fold_leetspeak(s: str) -> str:
+    return s.translate(str.maketrans({"0": "o", "1": "i", "l": "i", "3": "e", "4": "a", "5": "s", "7": "t"}))
+
+
+def _strip_trailing_digits(s: str) -> str:
+    return re.sub(r"\d+$", "", s)
 
 
 def _pick_newcomer_color(username: str) -> str:
@@ -227,6 +257,49 @@ class CastManager:
     def get_viewer(self, username: str) -> Optional[ViewerProfile]:
         key = self._find_key(username)
         return self.viewers.get(key) if key is not None else None
+
+    def resolve_username(self, raw_username: str) -> Optional[str]:
+        """Sanitize a handle and conservatively snap 1-2 char typos back to existing regulars/mods."""
+        clean = sanitize_username(raw_username)
+        if not clean:
+            return None
+        exact = self._find_key(clean)
+        if exact is not None:
+            return exact
+
+        clean_low = clean.casefold()
+        if len(clean_low) < 5:
+            return clean
+        clean_folded = _fold_leetspeak(clean_low)
+        clean_stem = _strip_trailing_digits(clean_low)
+
+        best_dist = 99
+        best_matches: list[str] = []
+        for k, v in self.viewers.items():
+            if v.tier not in (ViewerTier.REGULAR, ViewerTier.MOD):
+                continue
+            cand_low = k.casefold()
+            if len(cand_low) < 5:
+                continue
+            if clean_low[-1].isdigit() and cand_low[-1].isdigit() and clean_stem == _strip_trailing_digits(cand_low):
+                continue
+            max_len = max(len(clean_low), len(cand_low))
+            max_d = 1 if max_len < 9 else 2
+            dist = min(
+                _edit_distance(clean_low, cand_low, max_dist=max_d),
+                _edit_distance(clean_folded, _fold_leetspeak(cand_low), max_dist=max_d),
+            )
+            if dist > max_d:
+                continue
+            if (1.0 - (dist / max_len)) < 0.78:
+                continue
+            if dist < best_dist:
+                best_dist = dist
+                best_matches = [k]
+            elif dist == best_dist:
+                best_matches.append(k)
+
+        return best_matches[0] if len(best_matches) == 1 else clean
 
     def _evaluate_promotion(self, v: ViewerProfile) -> None:
         if v.tier == ViewerTier.MOD:

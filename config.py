@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 DEFAULT_API_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -133,6 +133,7 @@ class AppConfig(BaseModel):
     model: str = DEFAULT_LLM_MODEL
     embedding_model: str = ""
     api_cooldown_sec: float = Field(default=DEFAULT_API_COOLDOWN_SEC, ge=4.0, le=30.0)
+    heartbeat_interval_sec: float = Field(default=28.0, ge=10.0, le=120.0)
     llm_timeout_sec: float = Field(default=DEFAULT_LLM_TIMEOUT_SEC, ge=5.0, le=120.0)
     llm_temperature: float = Field(default=0.85, ge=0.0, le=2.0)
     llm_max_tokens: int = Field(default=900, ge=200, le=4096)
@@ -152,6 +153,7 @@ class AppConfig(BaseModel):
     # Capture & VAD
     monitor_index: int = 1
     exclude_overlay_from_capture: bool = True
+    system_audio_enabled: bool = False
     capture_resolution: Literal["960x540", "1024x576", "1280x720", "1600x900"] = DEFAULT_CAPTURE_RESOLUTION
     capture_jpeg_quality: int = Field(default=DEFAULT_CAPTURE_JPEG_QUALITY, ge=40, le=95)
     vision_detail: Literal["low", "auto", "high"] = "high"

@@ -27,6 +27,13 @@ window.OverlayWidgets = (() => {
 
   async function loadManifest() {
     try {
+      const res = await fetch("/api/emotes");
+      if (res.ok) {
+        emotesManifest = await res.json();
+        return;
+      }
+    } catch (_err) {}
+    try {
       const res = await fetch("/assets/emotes/emotes_manifest.json");
       if (res.ok) {
         emotesManifest = await res.json();

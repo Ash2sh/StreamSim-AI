@@ -708,178 +708,14 @@ async def test_engine_hydrates_cast_metadata_for_compact_messages(tmp_data_dir: 
     assert any(t.user == "fresh_compact" for t in state.pending_threads)
 
 
-async def test_visual_focus_lifecycle_persistence_and_clearing(tmp_data_dir: Path) -> None:
+async def test_apply_llm_response_skips_add_scene_when_frame_diff_skipped(tmp_data_dir: Path) -> None:
     bus = EventBus()
     state = StreamState()
     cast = CastManager(bus=bus)
     mem = StreamMemory()
     reg = FeatureRegistry()
-    debug_events: list[dict] = []
-    bus.subscribe("ws.broadcast", lambda p: debug_events.append(p["payload"]) if p.get("type") == "debug_event" else None)
-
     engine = StreamEngine(
-        config=AppConfig(debug_mode=True),
-        state=state,
-        cast=cast,
-        memory=mem,
-        registry=reg,
-        bus=bus,
-        client=MagicMock(),
-    )
-    assert state.visual_focus == ""
-
-    # Tick 1: sets visual_focus and emits in debug_event
-    await engine.apply_llm_response(
-        LLMResponse(scene_summary="Boss fight", next_focus="Watch bottom dialogue box and HP bar"),
-        retrieved_memories=[],
-    )
-    assert state.visual_focus == "Watch bottom dialogue box and HP bar"
-    assert debug_events[-1]["visual_focus"] == "Watch bottom dialogue box and HP bar"
-
-    # Tick 2: empty next_focus without category change preserves visual_focus
-    await engine.apply_llm_response(
-        LLMResponse(scene_summary="Dodged swing", next_focus=""),
-        retrieved_memories=[],
-    )
-    assert state.visual_focus == "Watch bottom dialogue box and HP bar"
-
-    # Tick 3: category change with empty next_focus clears visual_focus
-    await engine.apply_llm_response(
-        LLMResponse(
-            scene_summary="Switched to Elden Ring",
-            next_focus="",
-            stream_context_update=StreamContextUpdate(should_update=True, category="Elden Ring", topic="Malenia", vibe="tryhard"),
-        ),
-        retrieved_memories=[],
-    )
-    assert state.visual_focus == ""
-
-    # Tick 4: category change with explicit next_focus sets the new focus
-    await engine.apply_llm_response(
-        LLMResponse(
-            scene_summary="Switched to Hades",
-            next_focus="Watch boon rarity choices and death defiance icons",
-            stream_context_update=StreamContextUpdate(should_update=True, category="Hades", topic="Heat 16", vibe="tryhard"),
-        ),
-        retrieved_memories=[],
-    )
-    assert state.visual_focus == "Watch boon rarity choices and death defiance icons"
-
-    # reset_context clears visual_focus
-    state.reset_context()
-    assert state.visual_focus == ""
-
-
-async def test_focus_refresh_one_shot_on_static_screen_and_guard_lifecycle(tmp_data_dir: Path) -> None:
-    bus = EventBus()
-    state = StreamState()
-    cast = CastManager(bus=bus)
-    mem = StreamMemory()
-    reg = FeatureRegistry()
-    cfg = AppConfig(demo_mode=False, api_key="test-key")
-
-    assert state.focus_refresh_pending is False
-    assert state.focus_refresh_used_in_static_streak is False
-
-    # Sequence of capture_if_changed behavior:
-    # 1. Tick 1: normal frame change (force=False -> jpeg, skipped=False)
-    # 2. Tick 2: forced refresh (force=True -> jpeg, skipped=False)
-    # 3. Tick 3: static screen (force=False -> None, skipped=True) - second new next_focus must NOT force
-    # 4. Tick 4: genuine screen change (force=False -> jpeg, skipped=False) - resets static streak guard
-    # 5. Tick 5: forced refresh allowed again after genuine change (force=True -> jpeg, skipped=False)
-    capture_calls: list[bool] = []
-    capture_returns = iter([
-        (b"\xff\xd8frame1", False),
-        (b"\xff\xd8frame2-forced", False),
-        (None, True),
-        (b"\xff\xd8frame4-real-change", False),
-        (b"\xff\xd8frame5-forced-again", False),
-    ])
-
-    screen = MagicMock()
-
-    def fake_capture(_mon: int, force: bool = False):
-        capture_calls.append(force)
-        return next(capture_returns)
-
-    screen.capture_if_changed.side_effect = fake_capture
-
-    responses = iter([
-        LLMResponse(scene_summary="Menu opened", next_focus="Read item tooltip"),
-        LLMResponse(scene_summary="Tooltip inspected", next_focus="Read quest log"),
-        LLMResponse(scene_summary="Real scene change", next_focus="Watch boss HP"),
-        LLMResponse(scene_summary="Boss HP inspected", next_focus=""),
-    ])
-
-    client = MagicMock()
-    client.can_call.return_value = True
-    client.analyze = AsyncMock(side_effect=lambda *_a, **_kw: next(responses))
-
-    engine = StreamEngine(
-        config=cfg,
-        state=state,
-        cast=cast,
-        memory=mem,
-        registry=reg,
-        bus=bus,
-        client=client,
-        screen=screen,
-    )
-
-    # Tick 1: normal change, LLM emits new next_focus -> sets focus_refresh_pending = True
-    sleep1 = await engine._run_live_tick()
-    assert sleep1 == 0.0
-    assert capture_calls[-1] is False
-    assert state.visual_focus == "Read item tooltip"
-    assert state.focus_refresh_pending is True
-    assert state.focus_refresh_used_in_static_streak is False
-
-    # Tick 2: forced one-shot refresh fires (force=True), marks guard used, does NOT reset guard
-    # Even though LLM emits another new next_focus ("Read quest log"), guard prevents another force
-    sleep2 = await engine._run_live_tick()
-    assert sleep2 == 0.0
-    assert capture_calls[-1] is True
-    assert state.visual_focus == "Read quest log"
-    assert state.focus_refresh_used_in_static_streak is True
-    assert state.focus_refresh_pending is False
-
-    # Tick 3: static screen (skipped=True) -> NO forced screenshot, preserves static-screen token savings
-    sleep3 = await engine._run_live_tick()
-    assert sleep3 == 1.0
-    assert capture_calls[-1] is False
-    assert state.focus_refresh_used_in_static_streak is True
-    assert client.analyze.call_count == 2
-
-    # Tick 4: genuine non-forced screen change (force=False, skipped=False) resets guard,
-    # and new next_focus ("Watch boss HP") sets focus_refresh_pending = True again
-    sleep4 = await engine._run_live_tick()
-    assert sleep4 == 0.0
-    assert capture_calls[-1] is False
-    assert state.focus_refresh_used_in_static_streak is False
-    assert state.focus_refresh_pending is True
-
-    # Tick 5: forced refresh works again in the new static streak
-    sleep5 = await engine._run_live_tick()
-    assert sleep5 == 0.0
-    assert capture_calls[-1] is True
-    assert state.focus_refresh_used_in_static_streak is True
-    assert state.focus_refresh_pending is False
-
-
-async def test_focus_refresh_edge_cases_and_resets(tmp_data_dir: Path) -> None:
-    from fastapi.testclient import TestClient
-
-    from core.ws_server import create_app
-
-    bus = EventBus()
-    state = StreamState()
-    cast = CastManager(bus=bus)
-    mem = StreamMemory()
-    reg = FeatureRegistry()
-    cfg = AppConfig(demo_mode=True)
-
-    engine = StreamEngine(
-        config=cfg,
+        config=AppConfig(),
         state=state,
         cast=cast,
         memory=mem,
@@ -888,68 +724,86 @@ async def test_focus_refresh_edge_cases_and_resets(tmp_data_dir: Path) -> None:
         client=MagicMock(),
     )
 
-    # Empty next_focus does NOT set focus_refresh_pending
-    await engine.apply_llm_response(LLMResponse(scene_summary="Idle", next_focus=""), retrieved_memories=[])
-    assert state.focus_refresh_pending is False
-
-    # Same next_focus == prev_focus does NOT set focus_refresh_pending
-    await engine.apply_llm_response(LLMResponse(scene_summary="A", next_focus="Watch minimap"), retrieved_memories=[])
-    assert state.focus_refresh_pending is True
-    state.focus_refresh_pending = False
-    await engine.apply_llm_response(LLMResponse(scene_summary="B", next_focus="  Watch minimap  "), retrieved_memories=[])
-    assert state.focus_refresh_pending is False
-
-    # When screen is None in _run_live_tick, focus_refresh_pending is still cleared
-    state.focus_refresh_pending = True
-    engine.client.can_call.return_value = True
-    engine.client.analyze = AsyncMock(return_value=LLMResponse())
-    await engine._run_live_tick()
-    assert state.focus_refresh_pending is False
-
-    # StreamState.reset_context() clears both flags
-    state.focus_refresh_pending = True
-    state.focus_refresh_used_in_static_streak = True
-    state.reset_context()
-    assert state.focus_refresh_pending is False
-    assert state.focus_refresh_used_in_static_streak is False
-
-    # category_changed=True in apply_llm_response resets both flags
-    state.focus_refresh_pending = True
-    state.focus_refresh_used_in_static_streak = True
     await engine.apply_llm_response(
-        LLMResponse(
-            scene_summary="New game",
-            next_focus="",
-            stream_context_update=StreamContextUpdate(should_update=True, category="Balatro", topic="Ante 8", vibe="hype"),
-        ),
+        LLMResponse(scene_summary="Initial scene in editor", messages=[]),
         retrieved_memories=[],
+        frame_diff_skipped=False,
     )
-    assert state.focus_refresh_pending is False
-    assert state.focus_refresh_used_in_static_streak is False
+    assert len(state.recent_scenes) == 1
 
-    # StreamEngine.start() and stop() reset both flags
-    state.focus_refresh_pending = True
-    state.focus_refresh_used_in_static_streak = True
-    await engine.start()
-    assert state.focus_refresh_pending is False
-    assert state.focus_refresh_used_in_static_streak is False
-    state.focus_refresh_pending = True
-    state.focus_refresh_used_in_static_streak = True
-    await engine.stop()
-    assert state.focus_refresh_pending is False
-    assert state.focus_refresh_used_in_static_streak is False
+    # Static-screen turn (frame_diff_skipped=True) must NOT append to recent_scenes
+    await engine.apply_llm_response(
+        LLMResponse(scene_summary="Hallucinated repeat scene", messages=[]),
+        retrieved_memories=[],
+        frame_diff_skipped=True,
+    )
+    assert len(state.recent_scenes) == 1
+    assert state.recent_scenes[0][1] == "Initial scene in editor"
 
-    # POST /api/stream/context category change resets both flags
-    app = create_app(config=cfg, state=state, cast=cast, memory=mem, registry=reg, bus=bus, engine=engine)
-    c = TestClient(app)
-    state.visual_focus = "Old focus"
-    state.focus_refresh_pending = True
-    state.focus_refresh_used_in_static_streak = True
-    r = c.post("/api/stream/context", json={"category": "Hollow Knight"})
-    assert r.status_code == 200
-    assert state.visual_focus == ""
-    assert state.focus_refresh_pending is False
-    assert state.focus_refresh_used_in_static_streak is False
+
+async def test_apply_llm_response_resolves_misspelled_regulars_and_sanitizes_opens_thread(tmp_data_dir: Path) -> None:
+    from core.cast import ViewerProfile
+
+    bus = EventBus()
+    state = StreamState()
+    cast = CastManager(bus=bus)
+    cast.viewers["astat1zm"] = ViewerProfile(
+        username="astat1zm",
+        tier=ViewerTier.REGULAR,
+        archetype=Archetype.HYPE,
+        color="#FF4500",
+        badges=["sub"],
+        loyalty=12,
+    )
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+    queued: list[list[dict]] = []
+    bus.subscribe("chat.queued", lambda p: queued.append(p["messages"]))
+
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=MagicMock(),
+    )
+
+    resp = LLMResponse(
+        scene_summary="Chatting on stream",
+        interaction_updates=[
+            InteractionUpdate(user="astatizm", viewer_note="Asked about day", loyalty_boost=2),
+        ],
+        messages=[
+            ChatMessageOut(user="astatizm", text="привет Аш! как день прошел? opens_thread:true"),
+        ],
+    )
+    await engine.apply_llm_response(resp, retrieved_memories=[], frame_diff_skipped=False)
+
+    # Misspelled regular resolved to canonical profile; no phantom newcomer created
+    assert "astatizm" not in cast.viewers
+    assert cast.viewers["astat1zm"].loyalty == 14
+    assert len(queued) == 1
+    assert queued[0][0]["user"] == "astat1zm"
+    assert queued[0][0]["tier"] == "regular"
+    assert queued[0][0]["text"] == "привет Аш! как день прошел?"
+    assert len(state.pending_threads) == 1
+    assert state.pending_threads[0].user == "astat1zm"
+    assert state.pending_threads[0].text == "привет Аш! как день прошел?"
+
+
+async def test_is_duplicate_message_blocks_cross_user_verbatim_multiword_repeats(tmp_data_dir: Path) -> None:
+    state = StreamState()
+    state.add_message({"user": "viewer_a", "text": "кто на этот раз в чате"})
+
+    # Cross-user verbatim 3+ word repeat is blocked
+    assert state.is_duplicate_message("viewer_b", "кто на этот раз в чате") is True
+    # Short 1-2 word reactions/emotes still pass for other users
+    state.add_message({"user": "viewer_c", "text": "KEKW"})
+    assert state.is_duplicate_message("viewer_d", "KEKW") is False
+    state.add_message({"user": "viewer_e", "text": "nice try"})
+    assert state.is_duplicate_message("viewer_f", "nice try") is False
 
 
 async def test_sticky_primary_activity_guards_against_just_chatting_downgrade(tmp_data_dir: Path) -> None:
@@ -1237,6 +1091,7 @@ async def test_tts_echo_guard_suppresses_self_echo_without_muting_mic(tmp_data_d
         stt=mock_stt,
         screen=mock_screen,
         audio=mock_audio,
+        active_window_provider=lambda: None,
     )
     await bus.publish("tts.spoken", {"text": "Fifteen bucks says you cannot beat the next stage", "ts": _time.monotonic()})
     engine._speech_queue.put_nowait((np.ones(10, dtype=np.float32), "normal"))
@@ -1246,3 +1101,145 @@ async def test_tts_echo_guard_suppresses_self_echo_without_muting_mic(tmp_data_d
     assert state.mic_muted is False
     assert len(state.recent_speeches) == 0
     mock_client.analyze.assert_not_called()
+
+
+async def test_engine_active_window_change_forces_capture_and_static_heartbeat_invokes_llm(
+    tmp_data_dir: Path,
+) -> None:
+    bus = EventBus()
+    state = StreamState()
+    state.is_live = True
+    cast = CastManager(bus=bus)
+    mem = StreamMemory()
+    reg = FeatureRegistry()
+
+    win_state = {"win": {"process": "code.exe", "title": "VS Code"}}
+    mock_screen = MagicMock()
+    mock_screen.last_activity = "static"
+    mock_screen.capture_if_changed.return_value = (None, True)
+
+    mock_client = MagicMock()
+    mock_client.can_call.return_value = True
+    mock_client.analyze = AsyncMock(
+        return_value=LLMResponse(
+            scene_summary="Coding in VS Code",
+            messages=[ChatMessageOut(user="fan_1", text="what are we building?")],
+        )
+    )
+
+    engine = StreamEngine(
+        config=AppConfig(heartbeat_interval_sec=10.0),
+        state=state,
+        cast=cast,
+        memory=mem,
+        registry=reg,
+        bus=bus,
+        client=mock_client,
+        screen=mock_screen,
+        active_window_provider=lambda: win_state["win"],
+    )
+
+    # 1. Window changed from notepad.exe -> code.exe -> forces capture_if_changed(..., force=True) and calls LLM
+    state.active_window = {"process": "notepad.exe", "title": "Notes"}
+    await engine._run_live_tick()
+    assert mock_screen.capture_if_changed.call_args[0][1] is True
+    assert mock_client.analyze.call_count == 1
+
+    # 2. Immediate second tick on static screen with same window -> skips LLM
+    mock_screen.capture_if_changed.reset_mock()
+    mock_client.analyze.reset_mock()
+    await engine._run_live_tick()
+    assert mock_screen.capture_if_changed.call_args[0][1] is False
+    mock_client.analyze.assert_not_called()
+
+    # 3. After heartbeat_interval_sec elapses on static screen -> invokes LLM with conversational_heartbeat=True & can_skip=False
+    engine._last_llm_at -= 15.0
+    await engine._run_live_tick()
+    assert mock_client.analyze.call_count == 1
+    sent_ctx = mock_client.analyze.call_args[0][1]
+    assert sent_ctx.get("conversational_heartbeat") is True
+    assert "can_skip" not in sent_ctx
+    assert isinstance(mock_client.temperature, float)
+
+
+async def test_engine_local_voice_trigger_handles_mic_check_and_pause(tmp_data_dir: Path) -> None:
+    import numpy as np
+
+    bus = EventBus()
+    state = StreamState()
+    queued: list[list[dict]] = []
+    bus.subscribe("chat.queued", lambda p: queued.append(p["messages"]))
+
+    mock_stt = MagicMock()
+    mock_stt.transcribe_or_wav = AsyncMock(return_value=("ребят, меня слышно?", None))
+    mock_client = MagicMock()
+    mock_client.can_call.return_value = True
+    mock_client.analyze = AsyncMock(return_value=LLMResponse())
+    mock_screen = MagicMock()
+    mock_screen.last_activity = "static"
+    mock_screen.capture_if_changed.return_value = (None, True)
+
+    engine = StreamEngine(
+        config=AppConfig(chat_language="ru"),
+        state=state,
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        client=mock_client,
+        stt=mock_stt,
+        screen=mock_screen,
+    )
+    engine._speech_queue.put_nowait((np.ones(10, dtype=np.float32), "normal"))
+    await engine._run_live_tick()
+
+    assert len(queued) == 1
+    assert 3 <= len(queued[0]) <= 4
+    mock_client.analyze.assert_not_called()
+
+    # Pause trigger sets state.chat_paused
+    mock_stt.transcribe_or_wav = AsyncMock(return_value=("пауза чат, дайте почитать", None))
+    engine._speech_queue.put_nowait((np.ones(10, dtype=np.float32), "normal"))
+    await engine._run_live_tick()
+    assert state.is_chat_paused() is True
+
+
+async def test_structured_tick_and_llm_logging_excludes_base64(tmp_data_dir: Path, caplog) -> None:
+    import logging
+
+    bus = EventBus()
+    state = StreamState()
+    mock_screen = MagicMock()
+    mock_screen.last_activity = "active"
+    mock_screen.capture_if_changed.return_value = (b"\xff\xd8fakejpeg", False)
+    mock_client = MagicMock()
+    mock_client.can_call.return_value = True
+    mock_client.last_latency_ms = 420.5
+    mock_client.last_error = ""
+    mock_client.analyze = AsyncMock(
+        return_value=LLMResponse(
+            scene_summary="Fighting Malenia in Elden Ring",
+            hype_delta=12,
+            messages=[ChatMessageOut(user="fan_1", text="close call!")],
+        )
+    )
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        client=mock_client,
+        screen=mock_screen,
+        active_window_provider=lambda: {"process": "eldenring.exe", "title": "ELDEN RING"},
+    )
+    with caplog.at_level(logging.INFO, logger="core.engine"):
+        await engine._run_live_tick()
+
+    txt = caplog.text
+    assert "[TICK]" in txt
+    assert "eldenring.exe" in txt
+    assert "[LLM]" in txt
+    assert "Fighting Malenia in Elden Ring" in txt
+    assert "data:image/jpeg;base64" not in txt

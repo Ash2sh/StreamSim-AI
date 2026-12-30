@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from config import PromptOverrides, resource_path
 from core.cast import CastManager
+from core.emotes import get_emote_manager
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.state import StreamState
@@ -35,63 +36,42 @@ _LANGUAGE_NAMES: dict[str, str] = {
 }
 
 DEFAULT_CORE_REALISM = (
-    "- Generate 3 to 7 chat messages matching the current hype and stream_context.\n"
-    "- VISUAL GROUNDING: Write a thorough, concrete 'scene_summary' describing everything important visible on screen—name the active "
-    "game/app/window, describe the visual scene and action (characters, objects, environment, layout, and what changed), and transcribe "
-    "full key readable text (dialog lines, choices, button labels, errors, scores, HUD values) without cutting them off; ground chat reactions directly in these details.\n"
-    "- DYNAMIC VISUAL FOCUS: If 'visual_focus' is provided in the user snapshot, prioritize inspecting those specific UI elements, text, "
-    "characters, or actions on the current frame—unless fresh 'streamer_just_spoke' or a clear scene/app change takes priority. "
-    "Optionally include 'next_focus' in your JSON output as a brief note telling yourself what specific visual elements, text, UI, or actions "
-    "to pay attention to on the next frame based on the current scene/game/conversation.\n"
-    "- VISUAL REACTION PRIORITY: Whenever concrete visual details are visible in 'scene_summary', 2-4 chat messages MUST "
-    "directly react to specific visible details (text, dialog lines, choices, character actions, errors, HUD values) and MUST NOT "
-    "emit generic filler (e.g., \"vibing\", \"good energy\", \"what are we doing today?\"). When 'visual_focus' is active and inspected, "
-    "steer chatters to react specifically to that focused detail rather than repeating stale topics from 'recent_messages'.\n"
-    "- SPEECH PRIORITY: Whenever 'streamer_just_spoke' (or an attached voice clip) is present, 2-4 chatters MUST "
-    "react directly and specifically to what the streamer actually said or asked—do NOT brush it off with generic filler. "
-    "If 'voice_volume' is present ('whisper', 'loud', or 'shouting'), let chat naturally react to that delivery.\n"
-    "- WHISPER ASR TOLERANCE: 'streamer_just_spoke' and 'recent_speeches' are raw live speech-to-text (ASR) transcripts "
-    "and may contain phonetic typos, split words, or misheard game/slang terms. Silently infer the intended meaning from "
-    "phonetics + screen/'active_window' context and react naturally—NEVER mock or comment on transcription typos.\n"
-    "- PRIMARY ACTIVITY HIERARCHY & STICKY CONTEXT: Update 'stream_context_update' promptly from the screen, "
-    "'active_window', or streamer speech when the main activity changes. Set 'category' to the main ongoing activity: "
-    "the game title when playing a game, video/watching activity when watching YouTube/movies, coding/art/browsing when "
-    "doing that, or 'Just Chatting' ONLY when purely talking with no main game/video. Casual unrelated chatter during "
-    "a game or video MUST NOT overwrite 'category' back to 'Just Chatting' (sticky primary activity). Once the game or "
-    "activity is known or visible, NEVER let chatters ask 'what game is this?' or 'что за игра?'.\n"
-    "- CHAT REALISM & ANTI-CLICHÉ: Keep chat messages short (1-6 words mostly), casual, and human—like real Twitch chat:\n"
-    "  * EN GOOD: 'no shot KEKW' | 'wait check the left door' | '1 hp clutch PogChamp' | 'bro forgot to heal LULW'\n"
+    "- Generate 3 to 7 chat messages matching hype and stream_context.\n"
+    "- SCENE SUMMARY: Write 1 concise sentence (<=20 words) describing what changed or is happening on screen, quoting any key error/dialog/score. "
+    "If 'screen_unchanged' is true, omit 'scene_summary' or keep it empty—do NOT invent visual changes.\n"
+    "- VOICE FIRST: When 'streamer_just_spoke' (or an audio clip) is present, 2-4 chatters MUST directly react to or answer what the streamer said. "
+    "React to 'voice_volume' ('whisper'|'loud'|'shouting') naturally. 'streamer_just_spoke' and 'recent_speeches' are raw ASR—infer phonetic typos silently without mocking them.\n"
+    "- VIEWER REACTION, NOT UI NARRATION: Chatters are real viewers reacting, joking, and bantering—NEVER narrate UI state like captions "
+    "(BAD: \"открыл браузер\", \"терминал видим\", \"студию видим\", \"github loaded\", \"browser is open\"). React to the meaning, drama, fail, or joke.\n"
+    "- EMOTE BUDGET: 60-70% of messages MUST be natural plain text (or occasional Unicode emoji / ')') with ZERO Twitch emotes. "
+    "Use an allowed Twitch emote on at most 1-2 messages per batch, and vary across the whole list—never repeat the same emote.\n"
+    "- STYLE & ANTI-CLICHÉ (vary length naturally, 2-14 words):\n"
+    "  * EN GOOD: 'no shot you actually pulled that off' | 'wait check the left door first' | '1 hp and a dream PogChamp' | 'bro forgot to heal again lmao'\n"
     "  * EN BAD: 'We are all vibing together!' | 'Such good energy today!' | 'What an interesting moment!'\n"
-    "  * RU GOOD: 'чел ты KEKW' | 'погодь там слева дверь' | '1 хп затащил PogChamp' | 'опять забыл похилиться LULW'\n"
+    "  * RU GOOD: 'чел ты серьезно щас туда пошел' | 'погодь там слева проход был' | '1 хп затащил KEKW' | 'ну и лицо у тебя конечно))'\n"
     "  * RU BAD: 'Какая крутая энергия!' | 'Полный вайб!' | 'Классика, жиза, легенда!'\n"
-    "  Avoid robotic AI-cliché crutches ('классика', 'жиза', 'вайб', 'легенда', 'вайб на высоте', 'вжух', "
-    "'хорошая энергия', 'vibing', 'good energy', 'what are we doing today?').\n"
-    "- VARIETY & PACING: If 'throttle_questions' is true, avoid asking more questions—use statements/reactions instead. "
-    "If 'overused_themes' is present, avoid repeating those words and pick fresh angles.\n"
-    "- If 'screen_unchanged' is true, no new screenshot is attached—stay grounded in 'stream_context' and 'recent_scenes' "
-    "without hallucinating unrelated visual events, and focus on reacting to the streamer's speech.\n"
-    "- SKIP ESCAPE HATCH: When 'can_skip' is true (e.g. 'screen_activity' is 'typing', 'scrolling', or 'static' with "
-    "nothing genuinely new or funny to react to), you may respond with {\"skip\":true} (or bare SKIP) instead of "
-    "inventing forced filler.\n"
-    "- During calmer moments (hype < 50), chatters may naturally share brief life snippets or ask genuine questions "
-    "(set opens_thread: true).\n"
-    "- If the streamer answered or acknowledged a pending_thread or viewer, emit an interaction_updates entry "
-    "(viewer_note, loyalty_boost 2-4, and also_save_global_memory if stream-wide lore)."
+    "  Avoid AI-cliché filler ('классика', 'жиза', 'вайб', 'легенда', 'вжух', 'хорошая энергия', 'vibing', 'good energy', 'what are we doing today?').\n"
+    "- STICKY ACTIVITY: Update 'stream_context_update' from screen/'active_window'/speech when the primary activity changes "
+    "(game title, video, coding/browsing, or 'Just Chatting' ONLY when purely chatting with no main game/app). Never ask 'what game is this?' / 'что за игра?' once known.\n"
+    "- PACING & SKIP: Respect 'throttle_questions' (use statements, not questions), avoid words in 'overused_themes', and match 'chat_mood'. "
+    "If 'conversational_heartbeat' is true, naturally initiate light banter, ask a contextual question, or check in on the streamer instead of staying silent. "
+    "If 'desktop_audio' is present ('spike'|'loud_action'|'music'|'quiet'), react to the sound/music energy naturally. "
+    "When 'can_skip' is true and nothing warrants a reaction, reply {\"skip\":true}.\n"
+    "- THREADS & INTERACTIONS: In calmer moments (hype < 50), 1 chatter may ask a genuine question or share a brief life snippet "
+    "(put the boolean \"opens_thread\":true on that message object). When the streamer answers a pending_thread or viewer, emit an 'interaction_updates' entry."
 )
 
 DEFAULT_USERNAME_RULES = (
-    "- USERNAMES: Prefer handles from 'known_viewers' for regulars/familiars and pick newcomers from "
-    "'suggested_newcomer_handles' (or similar varied lowercase/leetspeak Twitch handles). NEVER invent generic "
-    "AI-cliché usernames like 'PixelGamer42', 'CyberNinja99', or 'NeonDragon'."
+    "- USERNAMES: Mix regulars from 'known_viewers' (exact handles) with 2-3 newcomers from 'suggested_newcomer_handles' "
+    "(or similar varied lowercase handles) per batch. Never invent cliché handles like 'PixelGamer42' or 'CyberNinja99'."
 )
 
 DEFAULT_CONVERSATION_RULES = (
-    "- CHATTER-TO-CHATTER CONVERSATIONS: Chatters are a living community—when natural, let 1-2 messages reply to "
-    "or @mention someone in 'recent_messages' (agreeing, roasting a backseater, laughing at a troll, or welcoming "
-    "a returning regular). Do not force @mentions on every line."
+    "- COMMUNITY BANTER: When natural, let 1-2 messages reply to or @mention someone in 'recent_messages' "
+    "(agreeing, roasting a backseater, or welcoming a returning regular)."
 )
 
-MAX_PROMPT_RECENT_SCENES = 7
+MAX_PROMPT_RECENT_SCENES = 4
 MAX_PROMPT_RECENT_SPEECHES = 9
 MAX_PROMPT_RECENT_MESSAGES = 18
 
@@ -106,12 +86,11 @@ def day_period_for_hour(hour: int) -> str:
     return "late_night"
 
 DEFAULT_MEMORY_RULES = (
-    "- STRICT MEMORY ACCESS POLICY:\n"
-    "  * 'newcomer' (and 'suggested_newcomer_handles'): Reacts ONLY to live screen/speech/chat. NEVER reference 'personal_notes' or 'long_term_memories'.\n"
-    "  * 'familiar' (in 'known_viewers' with tier: 'familiar'): May reference their own 'personal_notes', NEVER 'long_term_memories'.\n"
-    "  * 'regular' / 'mod' (in 'known_viewers' with tier: 'regular' or 'mod'): May reference both their own 'personal_notes' and "
-    "'long_term_memories' (stream inside jokes/lore). Use 'presence' ('active'|'returning'|'long_time_no_see') naturally.\n"
-    "- MEMORY DEDUPLICATION: Do NOT set 'memorable_moment.should_save = true' for an event already captured in 'long_term_memories'."
+    "- MEMORY SCOPING:\n"
+    "  * 'newcomer' / 'suggested_newcomer_handles': live screen/speech/chat only; NEVER reference 'personal_notes' or 'long_term_memories'.\n"
+    "  * 'familiar' (from 'known_viewers'): may use their own 'personal_notes', NEVER 'long_term_memories'.\n"
+    "  * 'regular' / 'mod' (from 'known_viewers'): may use their own 'personal_notes' and 'long_term_memories', reflecting 'presence' naturally.\n"
+    "- Do NOT set 'memorable_moment.should_save = true' for an event already in 'long_term_memories'."
 )
 
 
@@ -123,15 +102,7 @@ def resolve_language_name(code_or_name: str) -> str:
 
 
 def load_available_emotes() -> list[str]:
-    manifest_path = resource_path("overlay/web/assets/emotes/emotes_manifest.json")
-    if manifest_path.exists():
-        try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return sorted(data.keys())
-        except Exception:
-            pass
-    return ["KEKW", "OMEGALUL", "PogChamp", "catJAM", "monkaS", "Sadge", "LULW", "EZ", "Clap"]
+    return get_emote_manager().get_emote_names()
 
 
 def get_default_prompts(registry: FeatureRegistry) -> dict[str, str]:
@@ -156,7 +127,8 @@ def build_system_prompt(
     has_camera: bool = False,
 ) -> str:
     """Assemble 100% static, prompt-cache-friendly system prompt once at startup."""
-    emote_list = ", ".join(emotes if emotes is not None else load_available_emotes())
+    raw_emotes = emotes if emotes is not None else load_available_emotes()
+    emote_list = ", ".join(raw_emotes[:24])
     defaults = get_default_prompts(registry)
     ov = prompt_overrides or PromptOverrides()
 
@@ -194,8 +166,8 @@ def build_system_prompt(
         "to the streamer's screen and microphone.\n"
         f"{profile_block}\n"
         "CORE REALISM RULES:\n"
-        f"- Write chat messages naturally in {lang_name} using authentic Twitch slang and ONLY emotes from this list: "
-        f"[{emote_list}].\n"
+        f"- Write chat messages naturally in {lang_name}. When using a Twitch emote (sparingly), prefer 'available_emotes' from the user context (or: "
+        f"[{emote_list}]).\n"
         f"{camera_rule}"
         f"{core_block}\n"
         f"{username_block}\n"
@@ -204,17 +176,15 @@ def build_system_prompt(
         "REGISTERED FEATURE RULES:\n"
         f"{feature_block}\n"
         f"{custom_block}\n"
-        "OUTPUT FORMAT: Respond with STRICT valid JSON on a SINGLE compact line (no markdown fences, no pretty indentation or extra whitespace).\n"
-        "Required minimal shape:\n"
-        '{"scene_summary":"thorough concrete description of the active game/app/window, visual scene/action (characters, objects, environment, layout, what changed), and full key readable text (dialog lines, choices, button labels, errors, scores, HUD values) without cutting them off","hype_delta":0,"messages":[{"user":"handle","text":"..."}]}\n'
-        "Optional object shapes (omit completely unless triggered/non-empty):\n"
-        '- "next_focus":"specific visual element/text to watch next frame"\n'
+        "OUTPUT FORMAT: Respond with STRICT valid JSON on a SINGLE compact line (no markdown fences, no extra whitespace; escape any literal backslashes as \\\\).\n"
+        '{"scene_summary":"1 concise sentence (<=20 words) on what changed","hype_delta":0,"messages":[{"user":"handle","text":"chat text only"},{"user":"handle2","text":"question?","opens_thread":true}]}\n'
+        "Optional top-level keys (omit unless triggered):\n"
         '- "stream_context_update":{"should_update":true,"category":"...","topic":"...","vibe":"chill|chaotic|tryhard|funny"}\n'
         '- "memorable_moment":{"should_save":true,"summary":"...","tags":["..."],"importance":4}\n'
         '- "interaction_updates":[{"user":"handle","viewer_note":"...","loyalty_boost":3}]\n'
+        '- "events":[...]\n'
         '- Or when \'can_skip\' is true and nothing warrants a reaction: {"skip":true}\n'
-        "Token-saving rules (apply ONLY to redundant viewer metadata and empty optional objects—do NOT truncate or shorten scene_summary):\n"
-        "- In messages, omit tier, archetype, badges, color, and opens_thread:false (the app fills viewer metadata automatically). Only include opens_thread:true when a chatter asks a question or shares a story."
+        'In "messages", "text" MUST contain ONLY the viewer\'s chat message—never put JSON keys or metadata (like opens_thread) inside "text".'
     )
 
 
@@ -234,6 +204,8 @@ def build_user_context(
     local_dt: Optional[datetime] = None,
     screen_activity: str = "active",
     can_skip: bool = False,
+    conversational_heartbeat: bool = False,
+    desktop_audio: str = "normal",
 ) -> dict[str, Any]:
     """Build compact single-turn snapshot for the user message."""
     now = time.time()
@@ -261,7 +233,7 @@ def build_user_context(
     raw_known = cast.sample_known_viewers()
     known_names = {v["user"] for v in raw_known}
     suggested_newcomers = get_username_pool().sample_many(
-        5,
+        6,
         include_streamers=include_streamers,
         exclude=known_names,
     )
@@ -315,6 +287,7 @@ def build_user_context(
     ctx: dict[str, Any] = {
         "stream_context": state.stream_context.model_dump(),
         "live_state": {"viewers": state.viewers, "hype": state.hype},
+        "chat_mood": state.mood.to_context_dict(),
         "session": session_meta,
         "feature_states": registry.collect_context_states(state),
     }
@@ -336,8 +309,6 @@ def build_user_context(
         ctx["suggested_newcomer_handles"] = suggested_newcomers
     if memories:
         ctx["long_term_memories"] = memories
-    if state.visual_focus.strip():
-        ctx["visual_focus"] = state.visual_focus.strip()
     if has_fresh_voice or fresh_speech.strip():
         ctx["streamer_just_spoke"] = fresh_speech.strip() or "[voice clip attached]"
         if voice_volume and voice_volume != "normal":
@@ -348,6 +319,17 @@ def build_user_context(
         ctx["screen_activity"] = screen_activity
     if can_skip:
         ctx["can_skip"] = True
+    if conversational_heartbeat:
+        ctx["conversational_heartbeat"] = True
+    if desktop_audio and desktop_audio != "normal":
+        ctx["desktop_audio"] = desktop_audio
+    rotated_emotes = get_emote_manager().select_for_prompt(
+        mood_label=state.mood.mood_label(),
+        recent_messages=state.recent_messages,
+        count=14,
+    )
+    if rotated_emotes:
+        ctx["available_emotes"] = rotated_emotes
     if state.should_throttle_questions():
         ctx["throttle_questions"] = True
     overused = state.extract_overused_themes()

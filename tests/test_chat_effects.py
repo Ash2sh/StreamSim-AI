@@ -33,6 +33,10 @@ def test_build_mood_echo_tokens_matches_vibe_and_keeps_emotes_exact() -> None:
     assert any(t in chaotic for t in ("monkaS", "OMEGALUL", "POGGERS"))
     assert any(t in chill for t in ("catJAM", "pepeJAM", "Clap"))
 
+    ru_funny = build_mood_echo_tokens("funny", language="ru", rng=random.Random(1))
+    assert any(any("а" <= ch <= "я" for ch in t.lower()) for t in ru_funny)
+    assert "вайб" not in ru_funny
+
 
 def test_maybe_inject_typo_transposes_plain_word_and_skips_emotes_mentions() -> None:
     rng = random.Random(7)

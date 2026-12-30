@@ -241,22 +241,78 @@ def test_compact_llm_response_parsing_and_null_safety() -> None:
     assert r1.skip is False
 
 
-def test_llm_response_next_focus_parsing() -> None:
+def test_llm_response_ignores_legacy_next_focus() -> None:
     from ai.client import parse_llm_response
 
     r_present = parse_llm_response(
-        '{"scene_summary":"Boss fight","next_focus":"  Watch boss HP bar and dialogue choices  ","messages":[]}'
+        '{"scene_summary":"Boss fight","next_focus":"Watch boss HP bar","messages":[]}'
     )
-    assert r_present.next_focus == "Watch boss HP bar and dialogue choices"
+    assert r_present.scene_summary == "Boss fight"
+    assert not hasattr(r_present, "next_focus")
 
-    r_omitted = parse_llm_response('{"scene_summary":"Idle","messages":[]}')
-    assert r_omitted.next_focus == ""
+    r_direct = LLMResponse.model_validate({"scene_summary": "Ok", "next_focus": "Legacy"})
+    assert r_direct.scene_summary == "Ok"
+    assert not hasattr(r_direct, "next_focus")
 
-    r_null = parse_llm_response('{"scene_summary":"Idle","next_focus":null,"messages":[]}')
-    assert r_null.next_focus == ""
 
-    r_direct = LLMResponse.model_validate({"scene_summary": "Ok", "next_focus": None})
-    assert r_direct.next_focus == ""
+def test_chat_message_strips_leaked_opens_thread_metadata() -> None:
+    from ai.schemas import ChatMessageOut
+
+    m1 = ChatMessageOut.model_validate(
+        {"user": "dante_btw", "text": "привет Аш! как день прошел? opens_thread:true"}
+    )
+    assert m1.text == "привет Аш! как день прошел?"
+    assert m1.opens_thread is True
+
+    m2 = ChatMessageOut.model_validate(
+        {"user": "u2", "text": "what build is this? (opens_thread: true)"}
+    )
+    assert m2.text == "what build is this?"
+    assert m2.opens_thread is True
+
+    m3 = ChatMessageOut.model_validate(
+        {"user": "u3", "text": 'how long have you played? "opens_thread": true'}
+    )
+    assert m3.text == "how long have you played?"
+    assert m3.opens_thread is True
+
+    m4 = ChatMessageOut.model_validate(
+        {"user": "u4", "text": "nice dodge, opens_thread:false"}
+    )
+    assert m4.text == "nice dodge"
+    assert m4.opens_thread is False
+
+    m5 = ChatMessageOut.model_validate(
+        {"user": "u5", "text": "yo opens_thread=true"}
+    )
+    assert m5.text == "yo"
+    assert m5.opens_thread is True
+
+    m_clean = ChatMessageOut.model_validate(
+        {"user": "u6", "text": "solid parry ngl"}
+    )
+    assert m_clean.text == "solid parry ngl"
+    assert m_clean.opens_thread is False
+
+
+def test_parse_llm_response_repairs_unescaped_windows_backslashes() -> None:
+    from ai.client import parse_llm_response
+
+    raw1 = r'{"scene_summary":"Editing D:\Programming\python\StreamSim\ai\prompts.py in VS Code","hype_delta":0,"messages":[{"user":"dev_fan","text":"clean refactor"}]}'
+    r1 = parse_llm_response(raw1)
+    assert "D:\\Programming\\python\\StreamSim\\ai\\prompts.py" in r1.scene_summary
+    assert len(r1.messages) == 1
+    assert r1.messages[0].text == "clean refactor"
+
+    raw2 = r'{"scene_summary":"Opened C:\Users\Misterio\file.txt and C:\users\demo","messages":[{"user":"u1","text":"nice"}]}'
+    r2 = parse_llm_response(raw2)
+    assert "C:\\Users\\Misterio\\file.txt" in r2.scene_summary
+    assert "C:\\users\\demo" in r2.scene_summary
+
+    # Properly escaped paths and \uXXXX Unicode escapes remain intact
+    raw3 = '{"scene_summary":"C:\\\\Work\\\\test \\u043f\\u0440\\u0438\\u0432\\u0435\\u0442","messages":[]}'
+    r3 = parse_llm_response(raw3)
+    assert "C:\\Work\\test привет" == r3.scene_summary
 
 
 def test_atomic_write_text_and_shared_constants(tmp_path: Path) -> None:

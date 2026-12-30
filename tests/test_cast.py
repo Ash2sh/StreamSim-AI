@@ -254,3 +254,46 @@ def test_procedural_seed_regulars_and_username_sanitization(tmp_data_dir: Path) 
         voices.add(p.voice_style)
     assert len(archs) >= 3
     assert len(voices) >= 3
+
+
+def test_cast_resolve_username_preserves_regulars_and_mods_without_false_merges(tmp_data_dir: Path) -> None:
+    from core.cast import ViewerProfile
+
+    cast = CastManager()
+    cast.viewers = {
+        "astat1zm": ViewerProfile(username="astat1zm", tier=ViewerTier.REGULAR, archetype=Archetype.HYPE),
+        "kaizer_mod": ViewerProfile(username="kaizer_mod", tier=ViewerTier.MOD, archetype=Archetype.MOD),
+        "berlin_pixel": ViewerProfile(username="berlin_pixel", tier=ViewerTier.REGULAR, archetype=Archetype.CURIOUS),
+        "regular_1": ViewerProfile(username="regular_1", tier=ViewerTier.REGULAR, archetype=Archetype.TROLL),
+        "regular_2": ViewerProfile(username="regular_2", tier=ViewerTier.REGULAR, archetype=Archetype.WHOLESOME),
+        "tiny": ViewerProfile(username="tiny", tier=ViewerTier.REGULAR, archetype=Archetype.HYPE),
+        "newbie_alpha": ViewerProfile(username="newbie_alpha", tier=ViewerTier.NEWCOMER, archetype=Archetype.CURIOUS),
+    }
+
+    # Exact case-insensitive match returns canonical handle for any tier
+    assert cast.resolve_username("ASTAT1ZM") == "astat1zm"
+    assert cast.resolve_username("@Kaizer_Mod:") == "kaizer_mod"
+    assert cast.resolve_username("Newbie_Alpha") == "newbie_alpha"
+
+    # 1-2 char misspellings of existing regulars/mods resolve to canonical handle
+    assert cast.resolve_username("astatizm") == "astat1zm"
+    assert cast.resolve_username("kaiser_mod") == "kaizer_mod"
+    assert cast.resolve_username("berlin_pixl") == "berlin_pixel"
+
+    # Numbered siblings do NOT falsely merge
+    assert cast.resolve_username("regular_2") == "regular_2"
+    assert cast.resolve_username("regular_3") == "regular_3"
+
+    # Short handles (<5 chars) and newcomers do NOT fuzzy-merge
+    assert cast.resolve_username("tini") == "tini"
+    assert cast.resolve_username("newbie_alfha") == "newbie_alfha"
+
+    # Distinct names do NOT falsely merge
+    assert cast.resolve_username("completely_new_user") == "completely_new_user"
+
+    # Ambiguous equidistant tie returns sanitized input unchanged
+    cast.viewers["alpha_one"] = ViewerProfile(username="alpha_one", tier=ViewerTier.REGULAR)
+    cast.viewers["alpha_two"] = ViewerProfile(username="alpha_two", tier=ViewerTier.REGULAR)
+    cast.viewers["alex_pro1"] = ViewerProfile(username="alex_pro1", tier=ViewerTier.REGULAR)
+    cast.viewers["alex_pro2"] = ViewerProfile(username="alex_pro2", tier=ViewerTier.REGULAR)
+    assert cast.resolve_username("alex_pro3") == "alex_pro3"

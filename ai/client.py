@@ -18,7 +18,21 @@ logger = logging.getLogger(__name__)
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_JSON_ESCAPE_RE = re.compile(r'\\(\\|["/nrt]|u[0-9a-fA-F]{4})|\\')
 _THINKING_MODEL_MARKERS = ("qwen3", "deepseek-r1", "qwq", "thinking", "think")
+
+
+def _repair_invalid_json_escapes(text: str) -> str:
+    """Escape stray backslashes (e.g. Windows paths) while keeping valid JSON escapes intact."""
+    return _JSON_ESCAPE_RE.sub(lambda m: m.group(0) if m.group(1) else "\\\\", text)
+
+
+def _loads_json_resilient(candidate: str) -> Any:
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        repaired = _repair_invalid_json_escapes(candidate)
+        return json.loads(repaired, strict=False)
 
 
 def should_append_no_think(base_url: str, model: str) -> bool:
@@ -59,7 +73,7 @@ def parse_llm_response(raw_text: str) -> LLMResponse:
     if cleaned.upper() == "SKIP":
         return LLMResponse(skip=True)
     try:
-        data = json.loads(cleaned)
+        data = _loads_json_resilient(cleaned)
     except Exception:
         start = cleaned.find("{")
         end = cleaned.rfind("}")
@@ -67,7 +81,7 @@ def parse_llm_response(raw_text: str) -> LLMResponse:
             logger.warning("Defensive JSON parse fallback triggered (no JSON object found).")
             return LLMResponse()
         try:
-            data = json.loads(cleaned[start : end + 1])
+            data = _loads_json_resilient(cleaned[start : end + 1])
         except Exception as exc:
             logger.warning("Defensive JSON parse fallback triggered: %s", exc)
             return LLMResponse()
@@ -144,6 +158,7 @@ class LLMClient:
         user_context: dict[str, Any],
         jpeg_bytes: Optional[bytes] = None,
         wav_bytes: Optional[bytes] = None,
+        temperature: Optional[float] = None,
     ) -> LLMResponse:
         content_parts: list[dict[str, Any]] = []
         if jpeg_bytes:
@@ -179,7 +194,7 @@ class LLMClient:
                                 {"role": "system", "content": system_prompt},
                                 {"role": "user", "content": content_parts},
                             ],
-                            temperature=self.temperature,
+                            temperature=self.temperature if temperature is None else float(temperature),
                             max_tokens=self.max_tokens,
                         ),
                         timeout=self.timeout_sec,
