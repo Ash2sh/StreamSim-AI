@@ -248,6 +248,8 @@ def _run_check() -> int:
     required = [
         resource_path("overlay/web/overlay.html"),
         resource_path("overlay/web/dashboard.html"),
+        resource_path("overlay/web/dashboard.css"),
+        resource_path("overlay/web/dashboard.js"),
         resource_path("overlay/web/overlay.css"),
         resource_path("overlay/web/overlay.js"),
         resource_path("overlay/web/assets/emotes/emotes_manifest.json"),

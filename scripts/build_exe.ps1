@@ -79,5 +79,11 @@ $LeakedTestsDir = Get-ChildItem -Path $DistDir -Recurse -Directory -Filter "test
 if ($LeakedTestsDir) {
     throw "Build hygiene failure: tests/ directory found in dist: $($LeakedTestsDir.FullName -join ', ')"
 }
+foreach ($asset in @("dashboard.html", "dashboard.css", "dashboard.js")) {
+    $FoundAsset = Get-ChildItem -Path $DistDir -Recurse -File -Filter $asset -ErrorAction SilentlyContinue
+    if (-not $FoundAsset) {
+        throw "Build asset failure: $asset not found in $DistDir"
+    }
+}
 
 Write-Host "Build succeeded: $DistDir\StreamSim-AI.exe"

@@ -134,10 +134,27 @@ def test_overlay_and_dashboard_ui_contracts(tmp_data_dir: Path) -> None:
 
     r_dash = client.get("/dashboard")
     assert r_dash.status_code == 200
+    assert "/dashboard.css" in r_dash.text
+    assert "/dashboard.js" in r_dash.text
+    assert "<style" not in r_dash.text.lower()
     assert "Headphones" in r_dash.text
     assert "Ctrl+Alt+E" in r_dash.text or "hotkeys" in r_dash.text
-    assert "/api/metrics" in r_dash.text
     assert "debug_mode" in r_dash.text
+
+    r_dash_css = client.get("/dashboard.css")
+    assert r_dash_css.status_code == 200
+    assert "text/css" in r_dash_css.headers.get("content-type", "")
+    assert "--bg-canvas" in r_dash_css.text
+    assert "--accent" in r_dash_css.text
+    assert "tabular-nums" in r_dash_css.text
+    assert "backdrop-filter" not in r_dash_css.text.lower()
+
+    r_dash_js = client.get("/dashboard.js")
+    assert r_dash_js.status_code == 200
+    assert "javascript" in r_dash_js.headers.get("content-type", "")
+    assert "/api/metrics" in r_dash_js.text
+    assert "wsReconnectDelay" in r_dash_js.text
+    assert "saveSettings" in r_dash_js.text
 
     chat_js = (Path(__file__).resolve().parent.parent / "overlay" / "web" / "widgets" / "chat.js").read_text(encoding="utf-8")
     assert "40" in chat_js
@@ -219,8 +236,9 @@ def test_extended_debug_memory_state_viewer_endpoints_and_gating(tmp_data_dir: P
     assert "tts_voice" in dash
     assert "chat_language" in dash
     assert "include_streamers" in dash
-    assert "/api/debug/memory" in dash
-    assert "/api/debug/state" in dash
+    dash_js = c_open.get("/dashboard.js").text
+    assert "/api/debug/memory" in dash_js
+    assert "/api/debug/state" in dash_js
 
 
 def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Path) -> None:
@@ -253,13 +271,14 @@ def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Pat
 
     # Dashboard UI contracts: 4 tabs, streamer profile, prompt overrides, Set Default
     dash = c.get("/dashboard").text
+    dash_js = c.get("/dashboard.js").text
     assert "streamer_name" in dash
     assert "streamer_bio" in dash
     assert "family_friendly" in dash
     assert "has_camera" in dash
     assert "stt-install-btn" in dash
     assert "stt-loading-banner" in dash
-    assert "stt_model_not_installed" in dash
+    assert "stt_model_not_installed" in dash_js
     assert "system_audio_enabled" in dash
     assert "Set Default" in dash
     assert ">128<" not in dash
@@ -433,8 +452,8 @@ console.log(JSON.stringify({{
 
 def test_dashboard_html_escapes_dynamic_strings() -> None:
     root = Path(__file__).resolve().parent.parent
-    dash_html = (root / "overlay" / "web" / "dashboard.html").read_text(encoding="utf-8")
-    assert "function escapeHtml" in dash_html
+    dash_js = (root / "overlay" / "web" / "dashboard.js").read_text(encoding="utf-8")
+    assert "function escapeHtml" in dash_js
 
     # Verify escapeHtml is used across dynamic renderers
     for fn_marker, expected_calls in [
@@ -443,19 +462,19 @@ def test_dashboard_html_escapes_dynamic_strings() -> None:
         ("function renderRecap(r)", ["escapeHtml(r.top_donor"]),
         ("async function refreshDebugState()", ["escapeHtml(item.timestamp)", "escapeHtml(item.mode)", "escapeHtml(item.text)", "escapeHtml(item.error)"]),
         ("async function refreshDebugMemory()", ["escapeHtml(e.summary)", "escapeHtml((e.tags"]),
+        ("async function refreshMemories()", ["escapeHtml(e.summary", "escapeHtml((e.keywords"]),
     ]:
-        assert fn_marker in dash_html
-        section = dash_html.split(fn_marker, 1)[1].split("\n    }", 1)[0]
+        assert fn_marker in dash_js
+        section = dash_js.split(fn_marker, 1)[1].split("\n}", 1)[0]
         for expected in expected_calls:
             assert expected in section, f"Missing {expected} inside {fn_marker}"
 
-    # Behavioral XSS check via Node on the extracted script
-    script_body = dash_html.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+    # Behavioral XSS check via Node on dashboard.js
     xss = '<img src=x onerror=alert(1)>"\'&'
     node_script = f"""
 const elements = new Map();
 function makeEl(id) {{
-  const el = {{ id, innerHTML: "", textContent: "", value: "", checked: false, style: {{}}, classList: {{ toggle() {{}}, add() {{}}, remove() {{}} }}, options: [], appendChild() {{}} }};
+  const el = {{ id, innerHTML: "", textContent: "", value: "", checked: false, style: {{}}, classList: {{ toggle() {{}}, add() {{}}, remove() {{}} }}, options: [], appendChild() {{}}, addEventListener() {{}}, setAttribute() {{}}, removeAttribute() {{}} }};
   elements.set(id, el);
   return el;
 }}
@@ -464,6 +483,8 @@ global.window = {{ addEventListener() {{}} }};
 global.document = {{
   getElementById(id) {{ return elements.get(id) || makeEl(id); }},
   querySelectorAll() {{ return []; }},
+  querySelector() {{ return null; }},
+  addEventListener() {{}},
   createElement() {{ return {{ value: "", textContent: "" }}; }},
 }};
 const payloads = {{
@@ -485,15 +506,19 @@ const payloads = {{
   "/api/debug/memory": {{
     entries: [{{ index: 0, importance: 5, summary: {json.dumps(xss)}, tags: [{json.dumps(xss)}] }}],
   }},
+  "/api/memories": {{
+    entries: [{{ index: 0, summary: {json.dumps(xss)}, keywords: [{json.dumps(xss)}], cooldown_sec: 180 }}],
+  }},
 }};
 global.fetch = async (url) => ({{ ok: true, json: async () => payloads[url] }});
-eval({json.dumps(script_body)});
+eval({json.dumps(dash_js)});
 (async () => {{
   await loadAll();
   renderRecap({{ xp_gained: 10, peak_viewers: 50, donations_total: 5, top_donor: {json.dumps(xss)}, challenges_won: 1, challenges_failed: 0, new_regulars: 1 }});
   await refreshDebugState();
   await refreshDebugMemory();
-  const ids = ["monitor_index", "mic_device", "achievements-grid", "goals-list", "activity-feed", "recap-grid", "stt-log-list", "memory-list"];
+  await refreshMemories();
+  const ids = ["monitor_index", "mic_device", "achievements-grid", "goals-list", "activity-feed", "recap-grid", "stt-log-list", "memory-list", "memories-list"];
   const out = {{}};
   for (const id of ids) out[id] = elements.get(id).innerHTML;
   console.log(JSON.stringify(out));
@@ -575,13 +600,144 @@ console.log(JSON.stringify({{ html: feedChildren[0].innerHTML, deletedHtml: feed
 def test_overlay_and_dashboard_ws_use_exponential_backoff() -> None:
     root = Path(__file__).resolve().parent.parent
     overlay_js = (root / "overlay" / "web" / "overlay.js").read_text(encoding="utf-8")
-    dash_html = (root / "overlay" / "web" / "dashboard.html").read_text(encoding="utf-8")
+    dash_js = (root / "overlay" / "web" / "dashboard.js").read_text(encoding="utf-8")
 
-    for src in (overlay_js, dash_html):
+    for src in (overlay_js, dash_js):
         assert "wsReconnectDelay" in src
         assert "onopen" in src
         assert "30000" in src
     assert "/api/emotes" in overlay_js
+
+
+def test_dashboard_modular_structure_and_settings_subcategories(tmp_data_dir: Path) -> None:
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+    client = TestClient(app)
+
+    r_html = client.get("/dashboard")
+    r_css = client.get("/dashboard.css")
+    r_js = client.get("/dashboard.js")
+    assert r_html.status_code == 200
+    assert r_css.status_code == 200
+    assert r_js.status_code == 200
+    assert "text/css" in r_css.headers.get("content-type", "")
+    assert "javascript" in r_js.headers.get("content-type", "")
+
+    html = r_html.text
+    assert "<style" not in html.lower()
+    # Ensure no inline <script> code block (external src="/dashboard.js" only)
+    import re
+    inline_scripts = [
+        m for m in re.finditer(r"<script\b([^>]*)>([\s\S]*?)</script>", html, flags=re.IGNORECASE)
+        if m.group(2).strip()
+    ]
+    assert inline_scripts == [], f"Unexpected inline script blocks: {inline_scripts}"
+
+    for pane_id in ("settings-channel", "settings-ai-voice", "settings-audio", "settings-capture", "settings-hotkeys"):
+        assert pane_id in html
+    for ready_id in ("live-api-pill", "live-stt-pill", "live-turn-pill", "live-mic-fill"):
+        assert ready_id in html
+    assert "dirty-bar" in html
+
+    # Node behavioral check: live/offline button visibility + dirty bar & discardSettings()
+    dash_js = r_js.text
+    node_script = f"""
+const elements = new Map();
+function makeClassList(initial = []) {{
+  const set = new Set(initial);
+  return {{
+    add(c) {{ set.add(c); }},
+    remove(c) {{ set.delete(c); }},
+    toggle(c, force) {{
+      if (force === undefined) {{ if (set.has(c)) set.delete(c); else set.add(c); }}
+      else if (force) set.add(c);
+      else set.delete(c);
+    }},
+    contains(c) {{ return set.has(c); }},
+  }};
+}}
+function makeEl(id, initialClasses = []) {{
+  const el = {{
+    id,
+    innerHTML: "",
+    textContent: "",
+    value: "",
+    checked: false,
+    style: {{}},
+    classList: makeClassList(initialClasses),
+    options: [],
+    appendChild() {{}},
+    addEventListener() {{}},
+    setAttribute() {{}},
+    removeAttribute() {{}},
+    focus() {{}},
+  }};
+  elements.set(id, el);
+  return el;
+}}
+makeEl("btn-stop", ["hidden"]);
+makeEl("dirty-bar", ["hidden"]);
+global.location = {{ origin: "http://127.0.0.1:8765", protocol: "http:", host: "127.0.0.1:8765" }};
+global.window = {{ addEventListener() {{}} }};
+global.document = {{
+  getElementById(id) {{ return elements.get(id) || makeEl(id); }},
+  querySelectorAll() {{ return []; }},
+  querySelector() {{ return null; }},
+  addEventListener() {{}},
+  createElement() {{ return {{ value: "", textContent: "" }}; }},
+}};
+const payloads = {{
+  "/api/config": {{ debug_mode: false, monitor_index: 1, streamer_name: "InitName", prompt_overrides: {{}} }},
+  "/api/devices": {{ monitors: [{{ index: 1, name: "Main" }}], microphones: [] }},
+  "/api/prompts/defaults": {{}},
+  "/api/progression": {{
+    level: 1, level_xp: 0, level_xp_next: 100, xp: 0, total_streams: 0,
+    peak_viewers_all_time: 0, total_donations_usd: 0, challenge_streak: 0, best_challenge_streak: 0,
+    rank: {{ name: "New", perk: "None", viewer_ceiling: 100 }},
+    unlocked_achievements: [], achievements_catalog: [], session_goals: [], activity_feed: [],
+  }},
+}};
+global.fetch = async (url) => ({{ ok: true, json: async () => payloads[url] || {{}} }});
+eval({json.dumps(dash_js)});
+(async () => {{
+  await loadAll();
+  updateStreamControlsUI(false, false);
+  const offlineStartHidden = elements.get("btn-start").classList.contains("hidden");
+  const offlineStopHidden = elements.get("btn-stop").classList.contains("hidden");
+
+  updateStreamControlsUI(true, false);
+  const liveStartHidden = elements.get("btn-start").classList.contains("hidden");
+  const liveStopHidden = elements.get("btn-stop").classList.contains("hidden");
+
+  elements.get("streamer_name").value = "ModifiedName";
+  checkDirty();
+  const dirtyVisible = !elements.get("dirty-bar").classList.contains("hidden");
+
+  discardSettings();
+  const restoredVal = elements.get("streamer_name").value;
+  const dirtyHiddenAfterDiscard = elements.get("dirty-bar").classList.contains("hidden");
+
+  console.log(JSON.stringify({{
+    offlineStartHidden,
+    offlineStopHidden,
+    liveStartHidden,
+    liveStopHidden,
+    dirtyVisible,
+    restoredVal,
+    dirtyHiddenAfterDiscard,
+  }}));
+}})();
+"""
+    proc = subprocess.run(["node", "-"], input=node_script, capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout)
+    assert out == {
+        "offlineStartHidden": False,
+        "offlineStopHidden": True,
+        "liveStartHidden": True,
+        "liveStopHidden": False,
+        "dirtyVisible": True,
+        "restoredVal": "InitName",
+        "dirtyHiddenAfterDiscard": True,
+    }
 
 
 def test_chat_visuals_reply_header_zerowidth_paint_action_and_40_node_cap(tmp_data_dir: Path) -> None:

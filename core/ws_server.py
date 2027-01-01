@@ -128,6 +128,18 @@ def create_app(
         content = p.read_text(encoding="utf-8") if p.exists() else ""
         return HTMLResponse(content, media_type="application/javascript")
 
+    @app.get("/dashboard.css")
+    async def get_dashboard_css() -> HTMLResponse:
+        p = web_dir / "dashboard.css"
+        content = p.read_text(encoding="utf-8") if p.exists() else ""
+        return HTMLResponse(content, media_type="text/css")
+
+    @app.get("/dashboard.js")
+    async def get_dashboard_js() -> HTMLResponse:
+        p = web_dir / "dashboard.js"
+        content = p.read_text(encoding="utf-8") if p.exists() else ""
+        return HTMLResponse(content, media_type="application/javascript")
+
     @app.get("/api/emotes")
     async def get_emotes() -> dict[str, str]:
         return get_emote_manager().get_all_emotes()

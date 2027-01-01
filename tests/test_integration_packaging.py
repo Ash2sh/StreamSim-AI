@@ -162,6 +162,15 @@ def test_build_script_bundles_usernames_csv() -> None:
     assert "usernames.csv" in ps1
 
 
+def test_run_check_verifies_dashboard_modular_assets() -> None:
+    import main
+
+    src = Path(main.__file__).read_text(encoding="utf-8")
+    assert "overlay/web/dashboard.css" in src
+    assert "overlay/web/dashboard.js" in src
+    assert main._run_check() == 0
+
+
 def test_build_script_preserves_dist_user_json_files() -> None:
     root = Path(__file__).resolve().parent.parent
     ps1 = (root / "scripts" / "build_exe.ps1").read_text(encoding="utf-8")
