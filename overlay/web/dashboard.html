@@ -422,6 +422,13 @@
                   </div>
                   <div class="pref-row">
                     <div class="pref-copy">
+                      <label class="pref-title" for="api_base_url">API Base URL</label>
+                      <span class="pref-desc">Custom OpenAI-compatible endpoint URL</span>
+                    </div>
+                    <div class="pref-control"><input id="api_base_url" data-dirty-track="1" placeholder="https://api.openai.com/v1" /></div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
                       <label class="pref-title" for="api_key">API Key</label>
                       <span class="pref-desc">Not needed for local Ollama or LM Studio</span>
                     </div>
@@ -442,13 +449,6 @@
                 <details class="disclosure-drawer">
                   <summary>Connection &amp; Model Tuning (Advanced)</summary>
                   <div class="disclosure-body">
-                    <div class="pref-row">
-                      <div class="pref-copy">
-                        <label class="pref-title" for="api_base_url">API Base URL</label>
-                        <span class="pref-desc">Custom OpenAI-compatible endpoint URL</span>
-                      </div>
-                      <div class="pref-control"><input id="api_base_url" data-dirty-track="1" placeholder="https://api.openai.com/v1" /></div>
-                    </div>
                     <div class="pref-row">
                       <div class="pref-copy">
                         <label class="pref-title" for="embedding_model">Embedding Model</label>

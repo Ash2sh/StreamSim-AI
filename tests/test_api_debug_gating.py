@@ -639,6 +639,7 @@ def test_dashboard_modular_structure_and_settings_subcategories(tmp_data_dir: Pa
     assert 'data-tab="settings"' in html
     assert 'data-tab="advanced"' not in html
     assert "subnav-divider" in html
+    assert html.index('id="api_base_url"') < html.index('id="api_key"')
     assert "live-readiness-pill" in html
     assert "live-mic-fill" in html
     assert "live-mic-rms" not in html
