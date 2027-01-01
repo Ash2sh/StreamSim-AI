@@ -10,11 +10,11 @@
 
 # StreamSim-AI
 
-A real-time AI livestream chat simulator for Windows that watches your screen, listens to your microphone, and reacts through a transparent, click-through overlay. Free and open source, it works with local or cloud AI — and includes an offline Demo Mode so you can try it right away with no API key.
+A real-time AI livestream simulator for Windows that watches your screen, listens to your microphone, and brings a full stream to life through a transparent, click-through overlay — complete with live chat, voiced donations, polls, challenges, and channel progression. Free and open source, it works with local or cloud AI and includes an offline Demo Mode so you can try it right away with no API key.
 
 [![Latest Release](https://img.shields.io/github/v/release/Ash2sh/StreamSim-AI?style=flat-square&label=release)](https://github.com/Ash2sh/StreamSim-AI/releases/latest)
 [![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Ash2sh/StreamSim-AI/releases/latest)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](#license)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 
 ---
 
@@ -240,7 +240,7 @@ Run the capture/memory performance benchmark and static compliance checks:
 
 ## License
 
-This project will be licensed under the **GNU General Public License v3.0 (GPL-3.0)**. The `LICENSE` file will be added manually by the repository owner.
+StreamSim-AI is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](LICENSE) file for details.
 
 ## Credits
 
