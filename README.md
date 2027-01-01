@@ -1,166 +1,240 @@
+<!-- TODO: Replace with Hero Demo GIF/Video
+     Option A (GIF / WebP / PNG):
+     <p align="center">
+       <img src="docs/media/hero-demo.gif" alt="StreamSim-AI overlay reacting live to gameplay and voice" width="840" />
+     </p>
+     Option B (MP4 video):
+     Drag and drop your edited .mp4 clip directly into GitHub's web editor to auto-embed a native video player. -->
+
+> **Hero Demo Placeholder** — *Replace this block with your main hero GIF or short video showing StreamSim-AI reacting live over a game or desktop.*
+
 # StreamSim-AI
 
-An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in real time to your screen and microphone through a transparent, click-through Edge WebView2 overlay—powered by any local or cloud OpenAI-compatible Vision/Chat API, plus a built-in offline **Demo Mode**.
+A real-time AI livestream chat simulator for Windows that watches your screen, listens to your microphone, and reacts through a transparent, click-through overlay. Free and open source, it works with local or cloud AI — and includes an offline Demo Mode so you can try it right away with no API key.
+
+[![Latest Release](https://img.shields.io/github/v/release/Ash2sh/StreamSim-AI?style=flat-square&label=release)](https://github.com/Ash2sh/StreamSim-AI/releases/latest)
+[![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Ash2sh/StreamSim-AI/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](#license)
 
 ---
 
-## Overview & Key Features
+## Your chat
 
-- **Real-Time Screen Vision, Desktop Audio & Voice/STT Simulation:**
-  - Captures your selected monitor via a single reused `mss` context with fast 64×36 zonal color-aware frame diffing and pure-NumPy screen activity classification (`static`, `typing`, `scrolling`, `scene_change`, `active`), skipping LLM calls on static frames while triggering a periodic conversational heartbeat (`heartbeat_interval_sec`) and detecting active-window switches immediately.
-  - Reads the active foreground window (title & process name via Win32 `ctypes`, stripping private-browsing tags), tracks multi-axis mood (`energy`, `warmth`, `chaos`), session uptime/time-of-day/rolling timeline, and classifies adaptive voice delivery (`whisper`, `normal`, `loud`, `shouting`) with Whisper ASR phonetic tolerance, RU/EN hallucination filtering, loop-hardened decoding, and content-aware TTS self-echo suppression.
-  - Supports **fast local voice triggers** (RU/EN mic-check confirmation waves and reading-pause/resume commands), **1.0s pre-roll audio buffering**, **speech queue coalescing & bounded parallel LLM execution** (up to 2 concurrent requests with speaker reservation & atomic state locking), **smart turn-taking** (`ai/turn_detector.py` with pure-NumPy Whisper `[1, 80, 800]` log-mel features for `pipecat-ai/smart-turn-v3` ONNX CPU — installable with live status badge in Settings — plus EN/RU heuristic fallback), **resume-speech reply cancellation**, cooldown-gated **chatpops** (`👀`, `PauseChamp`, `?`), and optional lightweight **Windows WASAPI desktop audio awareness** (`system_audio_enabled`).
-  - Built-in **Privacy Guard** (`capture/privacy_guard.py`) with a configurable denylist (password managers, banking sites, incognito/private windows, DRM apps) that pauses screen capture while sensitive windows are focused (voice-only continues safely), plus a **Windows Startup Port/Orphan Guard** (`core/port_guard.py`) that recovers stale StreamSim-AI processes cleanly.
-  - Listens continuously via `sounddevice` using a pure-NumPy 70 Hz high-pass adaptive RMS Voice Activity Detector (VAD)—with **zero microphone auto-muting** during TTS playback.
-  - Includes an offline **Demo Mode** (`--demo`) for testing chat pacing, donations, challenges, and progression without an API key.
-- **Context-Aware Visual Focus:**
-  - Guides the AI to react to concrete on-screen details (HUD counters, errors, dialog, gameplay moments) via `scene_summary` and `active_window` tracking without inventing changes when `screen_unchanged` is true.
-- **Living Viewer Cast, Relationship Depth, Memory & Channel Progression:**
-  - Procedurally generates a fresh cast of regulars and a moderator from `data/usernames.csv` on new installs or resets, with persistent community tiers (`newcomer` → `familiar` → `regular` / `mod`), **relationship bond depth** (`stranger` → `acquaintance` → `regular` → `companion`) with a **Sincerity Gate** (`core/sincerity.py`) for serious/personal topics, balanced `Natural + Pooled` turn rotation, and per-viewer `personal_notes`.
-  - Cooldown-aware, keyword-triggered, sticky long-term memory (`stream_memory.json`) with quote-stripping, spaced-back archive summarization (`core/memory_summarizer.py`), and a Dashboard **Saved Memories** manager (`/api/memories`).
-  - Channel progression (`progression.json`) with XP, levels, ranks (**New Streamer**, **Affiliate**, **Partner**, **Star Creator**), 8 unlockable achievements, per-session goals, and an end-of-stream session recap.
-- **Transparent Win32 Click-Through Overlay & OBS Support:**
-  - Full-monitor frameless Edge WebView2 overlay using Win32 `LWA_COLORKEY` + `WS_EX_NOACTIVATE` in live click-through mode, `LWA_ALPHA` in interactive Edit Mode, `WDA_EXCLUDEFROMCAPTURE` (with capture-mask fallback) to prevent LLM self-feedback, and a periodic Z-order/transparency watchdog for fullscreen apps.
-  - Draggable and resizable widgets (**Chat**, **Stats/Hype Bar**, **Donations**, **Challenges**, and standalone **AI-Driven Twitch Polls**) with **60+ animated 7TV `.webp` emotes** (mood-based rotation + **7TV zero-width emote stacking**), **automatic Twitch-style `@user` reply headers**, subtle **7TV-style name paints**, `/me` action styling, SVG badges (`mod`, `vip`, `sub`, `prime`, `founder`), 3-tier donation alerts, and a strict 40-node DOM cap (`overlay/web/widgets/chat.js`).
-  - Works directly as an **OBS Browser Source** at `http://127.0.0.1:8765/overlay`.
-- **3-Tab Studio Dashboard (`/dashboard`, v1.5.0):**
-  - **Live:** Broadcast stage with readiness indicator, inline stream topic quick-editor, Go Live / End Stream, mic mute & live meter, Demo Mode popover, overlay edit/reset controls, active challenge controls, session goals, live activity feed, and end-of-stream recap.
-  - **Progression:** Rank perks, level XP progress bar, lifetime stats, and achievement grid.
-  - **Settings:** Categorized sub-navigation (**Channel & Persona**, **Voice & AI**, **Audio & Alerts**, **Screen & Privacy**, **Shortcuts**, and **Advanced** with system prompt editor, Saved Stream Memories manager, and gated Developer Debug Mode) plus a floating unsaved-changes bar.
-- **Local & Cloud OpenAI-Compatible AI Support:**
-  - Built-in presets for **OpenAI**, **OpenRouter**, **Google Gemini (OpenAI API)**, **Groq**, **Ollama (Local)**, **LM Studio (Local)**, and any custom OpenAI-compatible endpoint (including **Gemma 4** and empty-key `localhost` / `127.0.0.1` servers).
+StreamSim-AI gives you a chat room that actually pays attention. When you pull off a clutch play, die to a boss, open a new app, or think out loud into your mic, viewers react to what just happened — not with generic filler, but with jokes, questions, banter, and quick reactions to the moment on screen.
+
+Over time, your chat stops feeling like random strangers. Every new channel starts with a fresh cast of regulars and a channel mod, and new viewers who hang around gradually grow from newcomers into familiars, regulars, and longtime companions. They remember inside jokes and moments from past streams, reply directly to each other in chat, and know when to drop the memes and be genuine if a conversation turns serious.
+
+When things heat up, chat keeps the energy moving on its own. Viewers spin up live Twitch-style polls, dare you with timed challenges you can mark won or failed on the fly, and send voiced donations — in English, Russian, and other languages — complete with alert chimes and over 60 animated 7TV emotes (including stacked emotes, badges, and name paints).
+
+<!-- TODO: Replace with Overlay Preview GIF/Screenshot
+     Example:
+     <p align="center">
+       <img src="docs/media/overlay-preview.gif" alt="StreamSim-AI transparent chat, polls, challenges, and donation alerts on screen" width="820" />
+     </p> -->
+
+> **Overlay Preview Placeholder** — *Replace this block with a screenshot or short GIF of the live chat feed, animated 7TV emotes, polls, challenges, and donation alert over your game.*
 
 ---
 
-## Quick Start
+## Your studio
 
-### Prerequisites
-- **OS:** Windows 10 or Windows 11 (64-bit)
-- **Python:** 3.12 (for running from source or building the executable)
-- **Runtime:** Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and most Windows 10 systems)
+Everything lives in a calm, three-tab Studio Dashboard in your browser:
 
-### Running from Source
+- **Live** — Pick what you're playing or talking about, set the mood, hit **Go Live**, watch your live viewer count, hype meter, and mic level, track session goals, and wrap up with an end-of-stream recap.
+- **Progression** — Earn XP just by going live, triggering Hype Trains, winning chat challenges, and growing regulars. Climb from **New Streamer** to **Affiliate**, **Partner**, and **Star Creator**, and unlock 8 channel achievements along the way.
+- **Settings** — Tune your channel persona, AI provider, microphone, voices, privacy guard, and global shortcuts without ever editing a config file by hand.
 
-1. Create a Python 3.12 virtual environment and install dependencies:
-   ```powershell
-   uv venv .venv --python 3.12
-   uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-dev.txt
-   ```
-   *(Or with standard `pip`: `python -m venv .venv` and `.venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt`.)*
+Your overlay floats cleanly over your monitor and stays click-through while you play, so it never steals a click or tabs you out of a game. Press `Ctrl+Alt+E` (or click **Edit Overlay**) to drag and resize your Chat, Stats, Donations, Challenges, and Polls widgets anywhere you like, then lock them back into place.
 
-2. Download and validate overlay assets (7TV `.webp` emotes, donation clips, SFX, and SVG badges):
-   ```powershell
-   .venv\Scripts\python.exe scripts/fetch_assets.py
-   ```
+Streaming or recording with OBS? Add `http://127.0.0.1:8765/overlay` directly as an **OBS Browser Source** — no window capture needed. And if you just want to see how it feels before connecting an AI provider, flip on **Offline Demo Mode** right from the Live tab (or launch with `--demo`) to test chat pacing, donations, challenges, and progression in seconds with no API key.
 
-3. Launch StreamSim-AI:
-   ```powershell
-   # Offline Demo Mode (no API key required)
-   .venv\Scripts\python.exe main.py --demo
+<!-- TODO: Replace with Studio Dashboard Screenshot/GIF
+     Example:
+     <p align="center">
+       <img src="docs/media/studio-dashboard.png" alt="StreamSim-AI 3-tab Studio Dashboard showing Live, Progression, and Settings" width="820" />
+     </p> -->
 
-   # Live Mode (configure AI provider in the Dashboard at http://127.0.0.1:8765/dashboard)
-   .venv\Scripts\python.exe main.py
-   ```
+> **Studio Dashboard Placeholder** — *Replace this block with a screenshot or short GIF of the Studio Dashboard (`Live`, `Progression`, and `Settings` tabs).*
 
-#### CLI Flags (`main.py` / `StreamSim-AI.exe`)
-- `--demo` — Start in offline Demo Mode without calling an external LLM API.
-- `--no-overlay` — Run the FastAPI backend, tray icon, and `/dashboard` without spawning the pywebview overlay window (useful with OBS Browser Source).
-- `--port <PORT>` — Override the local HTTP/WebSocket server port (default `8765`).
-- `--debug` — Enable developer debug mode and telemetry endpoints for the session.
-- `--check` — Verify bundled overlay/data resources and exit `0`.
+---
 
-### Building the Windows Release EXE (`--onedir`)
+## Built to stay out of the way
 
-Build a standalone Windows directory distribution via PyInstaller:
+A stream companion should never cost you frame rate or make you nervous about what's on your screen.
+
+StreamSim-AI is intentionally light. There are no heavy PyTorch runtimes eating your graphics card, no frosted-glass blur effects slowing down Windows, and chat automatically keeps only the latest messages in view so it stays smooth over multi-hour sessions. When nothing on your screen is changing, it stays quiet instead of wasting power or API calls.
+
+Privacy is built in from the start. **Privacy Guard** watches for sensitive windows — password managers like 1Password, Bitwarden, and KeePass, banking tabs, private/incognito browsers, and DRM apps — and automatically pauses screen capture the moment one comes into focus (while voice chat keeps working safely). You can add your own keywords anytime in Settings, and the overlay hides itself from screen capture so your AI never loops on its own chat.
+
+Run it however you prefer: completely locally with **Ollama** or **LM Studio** (plus offline Whisper speech recognition), or connected to **OpenAI**, **OpenRouter**, **Google Gemini**, **Groq**, or any OpenAI-compatible provider. There is no account to create, no telemetry, and nothing to pay for.
+
+---
+
+## Getting started
+
+### Windows release (recommended)
+
+1. Download the latest `StreamSim-AI` release for Windows 10/11 (64-bit) from [GitHub Releases](https://github.com/Ash2sh/StreamSim-AI/releases/latest) and extract the folder anywhere on your PC.
+2. Run `StreamSim-AI.exe`. Right-click the tray icon near your clock and choose **Open Dashboard** (or visit `http://127.0.0.1:8765/dashboard` in your browser).
+3. Want to try it immediately without an API key? Open **More ▾** on the **Live** tab, turn on **Offline Demo Mode**, and click **Go Live** — or launch `StreamSim-AI.exe --demo`.
+4. Ready for real AI reactions? Open **Settings → Voice & AI**, pick a preset (like OpenAI, Google Gemini, OpenRouter, Groq, Ollama, or LM Studio), test your connection, and hit **Go Live**.
+
+*(Tip: Use headphones or separate audio routing when donation voices are enabled so your microphone doesn't pick up speaker playback — StreamSim-AI never auto-mutes your mic.)*
+
+### Run from source
+
+Requires **Windows 10/11 (64-bit)**, **Python 3.12**, and the **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11 and most Windows 10 PCs).
+
+```powershell
+# 1. Create a Python 3.12 virtual environment and install dependencies
+uv venv .venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-dev.txt
+# (Or with standard pip: python -m venv .venv; .venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt)
+
+# 2. Download overlay assets (7TV emotes, donation clips, SFX, SVG badges)
+.venv\Scripts\python.exe scripts/fetch_assets.py
+
+# 3. Launch in Offline Demo Mode (no API key required)
+.venv\Scripts\python.exe main.py --demo
+
+# Or launch in Live Mode (configure AI in http://127.0.0.1:8765/dashboard)
+.venv\Scripts\python.exe main.py
+```
+
+---
+
+## Technical details & for developers
+
+Everything below is for power users, streamers who want to fine-tune settings, and contributors working on the codebase.
+
+<details>
+<summary><strong>Supported AI, Voice (STT) &amp; Donation TTS Options</strong></summary>
+
+All settings can be edited live in `/dashboard` (**Settings**) and are saved atomically to `config.json`.
+
+**AI Providers (`api_base_url`, `model`, `vision_detail`):**
+- Built-in presets for **OpenAI**, **OpenRouter**, **Google Gemini (OpenAI API)**, **Groq**, **Ollama (Local)**, **LM Studio (Local)**, and any custom OpenAI-compatible endpoint (including Gemma 4 and keyless `localhost` / `127.0.0.1` servers).
+- `vision_detail`: `high` *(default, sharpest UI/text)*, `auto`, or `low`.
+- `llm_timeout_sec` (`5–120s`, default `25.0`), `api_cooldown_sec` (`4–30s`, default `4.5`), `heartbeat_interval_sec` (`10–120s`, default `28.0`), `llm_temperature` (default `0.85`), and `llm_max_tokens` (`200–4096`, default `900`).
+- Editable system prompt sections (`prompt_overrides`) under **Settings → Advanced** with protected JSON output.
+
+**Speech-to-Text (`stt_mode`):**
+- `auto` *(default)*: Uses `stt_base_url` API if configured → local `faster-whisper` (`int8` CPU) → raw WAV fallback to a multimodal LLM.
+- `local`: Offline CPU transcription via `faster-whisper` (`local_whisper_model`: `tiny.en`, `base.en`, `small.en`, `tiny`, `base`, `small`, `medium`, `large-v3-turbo`; downloadable in Settings; `stt_language` supports `auto`, `en`, `ru`, `es`, `de`, `fr`, `pt`, `ja`, `ko`, etc.).
+- `direct_llm`: Sends gain-normalized WAV audio directly to multimodal chat models.
+- `api`: Uses an OpenAI-compatible `/audio/transcriptions` endpoint (`stt_base_url`, `stt_api_key`, `stt_model`).
+- `disabled`: Screen-only reactions.
+- Pure-NumPy 70 Hz high-pass adaptive RMS VAD (`vad_threshold`, `vad_adaptive`, `vad_silence_sec`) with 1.0s pre-roll buffering, RU/EN hallucination filtering, content-aware TTS self-echo suppression, fast local voice triggers, optional **Smart Turn v3** ONNX CPU pause detection (`~8 MB`, installable from Settings), and optional Windows WASAPI desktop audio awareness (`system_audio_enabled`).
+
+**Donation TTS & SFX:**
+- Async `edge-tts` synthesis with automatic script detection: Cyrillic text routes to `en-US-BrianMultilingualNeural`, `en-US-AvaMultilingualNeural`, and `en-US-EmmaMultilingualNeural`; Latin text uses the 6-voice `en-US` / `en-GB` pool (`Guy`, `Andrew`, `Ryan`, `Aria`, `Jenny`, `Sonia`) with configurable `tts_rate` and `tts_pitch`.
+- Sequential playback with 3-tier donation SFX exclusively via `pygame.mixer.init()`. The microphone is never auto-muted during TTS playback.
+
+**Capture Tuning:**
+- `capture_resolution`: `960x540`, `1024x576`, `1280x720` *(default)*, or `1600x900`; `capture_jpeg_quality` (`40–95`, default `72`); `frame_diff_threshold` (default `0.018`).
+- `exclude_overlay_from_capture` *(default `true`)* uses Win32 `WDA_EXCLUDEFROMCAPTURE` with a widget bounding-box mask fallback.
+
+</details>
+
+<details>
+<summary><strong>Global Hotkeys</strong></summary>
+
+Layout-independent Windows VK-code matching works across keyboard layouts and full-screen games. Customize any binding in **Settings → Shortcuts**:
+
+| Default Shortcut | Action | Config Key |
+| --- | --- | --- |
+| `Ctrl+Alt+M` | Mute / Unmute Microphone | `mic_mute` |
+| `Ctrl+Alt+E` | Toggle Overlay Edit / Click-Through Mode | `edit_mode` |
+| `Ctrl+Alt+9` | Mark Active Challenge Won | `challenge_win` |
+| `Ctrl+Alt+0` | Mark Active Challenge Failed | `challenge_fail` |
+| `Ctrl+Alt+H` | Panic Hide / Show Overlay | `panic_hide` |
+
+</details>
+
+<details>
+<summary><strong>CLI Flags</strong></summary>
+
+Supported by both `main.py` and `StreamSim-AI.exe`:
+
+| Flag | Description |
+| --- | --- |
+| `--demo` | Start in offline Demo Mode without calling an external LLM API. |
+| `--no-overlay` | Run the FastAPI backend, system tray, and `/dashboard` without spawning the desktop overlay window (ideal for OBS-only setups). |
+| `--port <PORT>` | Override the local HTTP/WebSocket server port (default `8765`). |
+| `--debug` | Enable developer debug mode and telemetry endpoints for the session. |
+| `--check` | Verify bundled overlay/data resources and exit `0`. |
+
+</details>
+
+<details>
+<summary><strong>Data Persistence &amp; Debug Gating</strong></summary>
+
+Writable runtime files (`config.json`, `viewers.json`, `stream_memory.json`, `progression.json`, and `streamsim.log` in frozen mode) are stored in:
+
+1. `STREAMSIM_DATA_DIR` environment variable, if set.
+2. `%APPDATA%\StreamSim-AI\` when running the packaged Windows executable.
+3. The repository root when running from source.
+
+**Debug Gating:** `debug_mode` defaults to `false` in `config.json`. When `false`, `/api/metrics`, `/api/test/*`, and `/api/debug/*` return `403 Forbidden`, and `psutil` process metrics are not polled.
+
+</details>
+
+<details>
+<summary><strong>Architecture &amp; Tech Stack</strong></summary>
+
+**Tech Stack:**
+- **Backend & Real-Time Bus:** Python 3.12, FastAPI, Uvicorn, WebSockets, Pydantic v2, httpx
+- **Desktop Overlay:** `pywebview` (Edge WebView2), Win32 `ctypes` (`LWA_COLORKEY`, `LWA_ALPHA`, `WS_EX_NOACTIVATE`, `WDA_EXCLUDEFROMCAPTURE`, `PER_MONITOR_AWARE_V2`), `pynput`, `pystray`
+- **Capture & Audio:** `mss`, NumPy, Pillow, `sounddevice`, `faster-whisper`, `edge-tts`, `pygame.mixer`
+
+**Module Breakdown:**
+- `main.py` — Entry point, CLI parsing, DPI awareness, system tray (`pystray`), global VK hotkey dispatcher (`pynput`), backend daemon thread (`uvicorn`), and `pywebview` main loop.
+- `config.py` — Pydantic v2 `AppConfig`, resource/data path resolution, and atomic JSON persistence.
+- `core/` — `StreamEngine` (`engine.py`), `StreamState` (`state.py`), `EventBus` (`event_bus.py`), `HypePacer` (`pacing.py`), `CastManager` (`cast.py`), `StreamMemory` (`memory.py`), `SpacedSummarizer` (`memory_summarizer.py`), `SincerityGate` (`sincerity.py`), `PortGuard` (`port_guard.py`), `ProgressionManager` (`progression.py`), `UsernamePool` (`usernames.py`), `DemoSimulator` (`demo_mode.py`), FastAPI/WebSocket server (`ws_server.py`), and chatter plugins in `core/features/` (`base.py`, `registry.py`, `donations.py`, `challenges.py`, `polls.py`, `echo_burst.py`).
+- `ai/` — OpenAI-compatible `LLMClient` (`client.py`), cache-friendly prompt assembly (`prompts.py`), Pydantic response schemas (`schemas.py`), `TurnDetector` (`turn_detector.py` — pure-NumPy `[1, 80, 800]` log-mel features for `pipecat-ai/smart-turn-v3` ONNX CPU + EN/RU fallback), and multi-mode `SpeechToText` (`stt.py`).
+- `capture/` — Single-context `mss` `ScreenCapturer` with 64×36 zonal color-aware frame diffing and pure-NumPy activity classification (`screen.py`), `PrivacyGuard` (`privacy_guard.py`), `window_info.py`, `system_audio.py`, and ring-buffered NumPy high-pass `AudioCapturer` (`audio.py`).
+- `media/` — Sequential `MediaQueue` (`sound.py`) using `pygame.mixer.init()` and async `edge-tts` synthesis (`tts.py`).
+- `overlay/` — Win32 `OverlayController` (`window.py`) and web UI assets in `overlay/web/` (`overlay.html`, `overlay.css`, `overlay.js`, `dashboard.html`, `dashboard.css`, `dashboard.js`, and modular widgets `chat.js`, `donations.js`, `challenges.js`, `polls.js` with a strict 40-node `#chat-feed` cap and zero `backdrop-filter`).
+- `scripts/` — Asset downloader (`fetch_assets.py`), performance & compliance benchmark (`bench_perf.py`), and PyInstaller release builder (`build_exe.ps1`).
+
+</details>
+
+<details>
+<summary><strong>Building the Windows EXE</strong></summary>
+
+Build a standalone `--onedir` Windows distribution via PyInstaller:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_exe.ps1
 ```
-The build script bundles `overlay\web` and `data\usernames.csv`, excludes `tests/`, `scripts/bench_perf.py`, and `test_*.py`, and outputs `dist\StreamSim-AI\StreamSim-AI.exe`.
+
+The script bundles `overlay\web` and `data\usernames.csv`, excludes `tests/`, `scripts/bench_perf.py`, and `test_*.py`, and outputs `dist\StreamSim-AI\StreamSim-AI.exe`.
 
 Verify and launch the built executable:
+
 ```powershell
 dist\StreamSim-AI\StreamSim-AI.exe --check
 dist\StreamSim-AI\StreamSim-AI.exe --demo
 ```
 
----
+</details>
 
-## Configuration Highlights
+<details>
+<summary><strong>Testing &amp; Benchmarks</strong></summary>
 
-All settings can be edited live from the **Settings** tab in `/dashboard` (`http://127.0.0.1:8765/dashboard`) and are saved to `config.json`.
+Run the offline unit and integration test suite (mocked LLM, TTS, audio, screen, and mixer):
 
-### Local vs. Cloud AI
-- `api_base_url` — OpenAI-compatible base URL (e.g. `https://api.openai.com/v1`, `http://127.0.0.1:11434/v1` for Ollama, `http://127.0.0.1:1234/v1` for LM Studio). Loopback/local URLs work with an empty `api_key`.
-- `model` — Vision/Chat model ID (e.g. `gpt-4o-mini`, `gemini-2.0-flash`, `llava`, `gemma-4`, or your local model name).
-- `vision_detail` — Image detail level sent to the API: `high` (default, sharpest UI/text), `auto`, or `low`.
-- `llm_timeout_sec` & `api_cooldown_sec` — Request timeout (`5–120s`, default `25.0`) and minimum interval between live ticks (`4–30s`, default `4.5`).
-
-### Voice STT & Donation TTS
-- **STT Modes (`stt_mode`):**
-  - `auto` *(default)*: Tries `stt_base_url` API if configured → local `faster-whisper` (`int8` CPU) → raw WAV fallback to a multimodal LLM.
-  - `local`: Offline CPU transcription via `faster-whisper` (`local_whisper_model`: `tiny.en`, `base.en`, `small.en`, `tiny`, `base`, `small`, `medium`, `large-v3-turbo`; `stt_language` supports `en`, `auto`, `ru`, `es`, `de`, `fr`, `pt`, `ja`, `ko`, etc.).
-  - `direct_llm`: Sends normalized WAV audio directly to multimodal chat models.
-  - `api`: Uses an OpenAI-compatible `/audio/transcriptions` endpoint (`stt_base_url`, `stt_api_key`, `stt_model`).
-  - `disabled`: Screen-only reactions.
-- **TTS & SFX:** Donation voiceovers use `edge-tts` with automatic script detection (Cyrillic text routes to `en-US-BrianMultilingualNeural` / `en-US-AvaMultilingualNeural` / `en-US-EmmaMultilingualNeural`; Latin text uses the 6-voice `en-US` / `en-GB` pool, configurable rate/pitch) and play sequentially with tier SFX exclusively via `pygame.mixer.init()`.
-
-### Capture & VAD Tuning
-- `capture_resolution` — `960x540`, `1024x576`, `1280x720` *(default)*, or `1600x900`.
-- `capture_jpeg_quality` — JPEG compression quality (`40–95`, default `72`).
-- `exclude_overlay_from_capture` — Uses Win32 `WDA_EXCLUDEFROMCAPTURE` (with widget bounding-box mask fallback) to prevent the LLM from reading its own chat overlay.
-- `frame_diff_threshold` — Zonal 64×36 frame-diff sensitivity (default `0.018`).
-- `vad_threshold`, `vad_adaptive`, `vad_silence_sec` — Pure-NumPy 70 Hz high-pass VAD with adaptive room noise-floor tracking. The microphone is **never** auto-muted or gated during TTS playback (use headphones or separate audio routing to avoid speaker bleed).
-
-### Global Hotkeys (Layout-Independent VK-Code Matching)
-Default bindings work across keyboard layouts and can be customized in Settings:
-- `Ctrl+Alt+M` — Mute / Unmute Microphone (`mic_mute`)
-- `Ctrl+Alt+E` — Toggle Overlay Edit / Click-Through Mode (`edit_mode`)
-- `Ctrl+Alt+9` — Mark Active Challenge Won (`challenge_win`)
-- `Ctrl+Alt+0` — Mark Active Challenge Failed (`challenge_fail`)
-- `Ctrl+Alt+H` — Panic Hide / Show Overlay (`panic_hide`)
-
-### Debug Mode & Security Gating
-- `debug_mode` defaults to `false` in `config.json`.
-- When `debug_mode` is `false`, `/api/metrics`, `/api/test/*`, and `/api/debug/*` return **`403 Forbidden`**, and `psutil` process metrics are not polled.
-
-### Runtime Data Persistence
-Writable runtime files (`config.json`, `viewers.json`, `stream_memory.json`, `progression.json`, and `streamsim.log` in frozen mode) are stored in:
-1. `STREAMSIM_DATA_DIR` environment variable, if set.
-2. `%APPDATA%\StreamSim-AI\` when running the frozen Windows executable.
-3. The repository root when running from source.
-
----
-
-## Architecture & Tech Stack
-
-### Module Breakdown
-- `main.py` — Entry point, CLI parsing, DPI awareness (`PER_MONITOR_AWARE_V2`), system tray (`pystray`), global VK hotkey dispatcher (`pynput`), backend daemon thread (`uvicorn`), and `pywebview` main loop.
-- `config.py` — Pydantic v2 `AppConfig`, resource/data path resolution, and atomic JSON persistence.
-- `core/` — `StreamEngine` orchestration (`engine.py`), `StreamState` (`state.py`), `EventBus` (`event_bus.py`), `HypePacer` (`pacing.py`), `CastManager` (`cast.py`), `StreamMemory` (`memory.py`), `SpacedSummarizer` (`memory_summarizer.py`), `SincerityGate` (`sincerity.py`), `PortGuard` (`port_guard.py`), `ProgressionManager` (`progression.py`), `UsernamePool` (`usernames.py`), `DemoSimulator` (`demo_mode.py`), FastAPI/WebSocket server (`ws_server.py`), and extensible chatter plugins in `core/features/` (`base.py`, `registry.py`, `donations.py`, `challenges.py`, `polls.py`, `echo_burst.py`).
-- `ai/` — OpenAI-compatible `LLMClient` with `is_local_api_url` (`client.py`), static/cache-friendly prompt assembly & token-optimized user snapshots (`prompts.py`), Pydantic response schemas (`schemas.py`), `TurnDetector` (`turn_detector.py`), and multi-mode `SpeechToText` (`stt.py`).
-- `capture/` — Single-context `mss` `ScreenCapturer` with 64×36 zonal color-aware diffing (`screen.py`), `PrivacyGuard` (`privacy_guard.py`), `window_info.py`, `system_audio.py`, and ring-buffered NumPy high-pass `AudioCapturer` (`audio.py`).
-- `media/` — Sequential `MediaQueue` (`sound.py`) using `pygame.mixer.init()` and async `edge-tts` synthesis (`tts.py`).
-- `overlay/` — Win32 `OverlayController` (`window.py`) and web UI assets in `overlay/web/` (`overlay.html`, `overlay.css`, `overlay.js`, `dashboard.html`, `dashboard.css`, `dashboard.js`, `widgets/chat.js`, `widgets/donations.js`, `widgets/challenges.js`, `widgets/polls.js`).
-- `scripts/` — Asset downloader (`fetch_assets.py`), performance/compliance benchmark (`bench_perf.py`), and PyInstaller release builder (`build_exe.ps1`).
-
-### Tech Stack
-- **Backend & Real-Time Bus:** Python 3.12, FastAPI, Uvicorn, WebSockets, Pydantic v2, httpx
-- **Desktop Overlay:** `pywebview` (Edge WebView2), Win32 `ctypes` (`LWA_COLORKEY` / `LWA_ALPHA` / `WDA_EXCLUDEFROMCAPTURE`), `pynput`, `pystray`
-- **Capture & Audio:** `mss`, NumPy, Pillow, `sounddevice`, `faster-whisper`, `edge-tts`, `pygame.mixer`
-
----
-
-## Testing & Benchmarks
-
-Run the offline unit/integration test suite (mocked LLM, TTS, audio, screen, and mixer):
 ```powershell
 .venv\Scripts\pytest.exe -q
 ```
 
 Run the capture/memory performance benchmark and static compliance checks:
+
 ```powershell
 .venv\Scripts\python.exe scripts/bench_perf.py
 ```
+
+</details>
 
 ---
 
@@ -168,9 +242,9 @@ Run the capture/memory performance benchmark and static compliance checks:
 
 This project will be licensed under the **GNU General Public License v3.0 (GPL-3.0)**. The `LICENSE` file will be added manually by the repository owner.
 
----
+## Credits
 
-## Datasets Used
+Datasets used for authentic username and category variety:
 
 - [10,000 Username Ideas by Category and Style](https://www.kaggle.com/datasets/israrlinkbuilder/10000-username-ideas-by-category-and-style)
 - [Twitch Top Categories and Streams](https://www.kaggle.com/datasets/canerkonuk/twitch-top-categories-and-streams)
