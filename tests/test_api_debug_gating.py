@@ -284,7 +284,7 @@ def test_safe_data_reset_and_prompts_and_progression_endpoints(tmp_data_dir: Pat
     assert ">128<" not in dash
     ov = c.get("/overlay").text
     assert ">128<" not in ov
-    assert "tab-live" in dash and "tab-progression" in dash and "tab-settings" in dash and "tab-advanced" in dash
+    assert "tab-live" in dash and "tab-progression" in dash and "tab-settings" in dash and "settings-advanced" in dash
 
     # Verify debug test triggers do not use legacy hardcoded handles
     ws_src = (Path(__file__).resolve().parent.parent / "core" / "ws_server.py").read_text(encoding="utf-8")
@@ -632,8 +632,13 @@ def test_dashboard_modular_structure_and_settings_subcategories(tmp_data_dir: Pa
     ]
     assert inline_scripts == [], f"Unexpected inline script blocks: {inline_scripts}"
 
-    for pane_id in ("settings-channel", "settings-ai-voice", "settings-audio", "settings-capture", "settings-hotkeys"):
+    for pane_id in ("settings-channel", "settings-ai-voice", "settings-audio", "settings-capture", "settings-hotkeys", "settings-advanced"):
         assert pane_id in html
+    assert 'data-tab="live"' in html
+    assert 'data-tab="progression"' in html
+    assert 'data-tab="settings"' in html
+    assert 'data-tab="advanced"' not in html
+    assert "subnav-divider" in html
     assert "live-readiness-pill" in html
     assert "live-mic-fill" in html
     assert "live-mic-rms" not in html

@@ -80,6 +80,10 @@ function byId(id) {
 }
 
 function switchTab(name, btn) {
+  if (name === "advanced") {
+    jumpToSettings("advanced");
+    return;
+  }
   activeTabName = name;
   document.querySelectorAll(".tab-pane").forEach((el) => el.classList.add("hidden"));
   const target = byId(`tab-${name}`);
@@ -90,9 +94,6 @@ function switchTab(name, btn) {
   } else {
     const matching = document.querySelector(`.nav-tab[data-tab="${name}"]`);
     if (matching) matching.classList.add("active");
-  }
-  if (name === "advanced") {
-    refreshMemories();
   }
   if (typeof window.scrollTo === "function") {
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -110,6 +111,12 @@ function switchSettingsSubtab(name, btn) {
   } else {
     const matching = document.querySelector(`.subnav-btn[data-subtab="${name}"]`);
     if (matching) matching.classList.add("active");
+  }
+  if (name === "advanced") {
+    refreshMemories();
+  }
+  if (typeof window.scrollTo === "function") {
+    window.scrollTo({ top: 0, behavior: "auto" });
   }
 }
 

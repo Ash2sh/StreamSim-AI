@@ -64,13 +64,6 @@
           </svg>
           <span>Settings</span>
         </button>
-        <button type="button" class="nav-tab" data-tab="advanced">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="16 18 22 12 16 6" />
-            <polyline points="8 6 2 12 8 18" />
-          </svg>
-          <span>Advanced</span>
-        </button>
       </nav>
     </aside>
 
@@ -261,7 +254,7 @@
               </div>
             </div>
 
-            <div class="bento-grid">
+            <div class="prog-stats-grid">
               <div class="bento-tile"><div class="bento-label">Total XP</div><div class="bento-value" id="prog-total-xp">0</div></div>
               <div class="bento-tile"><div class="bento-label">Streams</div><div class="bento-value" id="prog-streams">0</div></div>
               <div class="bento-tile"><div class="bento-label">All-Time Peak</div><div class="bento-value" id="prog-peak">0</div></div>
@@ -288,6 +281,8 @@
               <button type="button" class="subnav-btn" data-subtab="audio">Audio &amp; Alerts</button>
               <button type="button" class="subnav-btn" data-subtab="capture">Screen &amp; Privacy</button>
               <button type="button" class="subnav-btn" data-subtab="hotkeys">Shortcuts</button>
+              <div class="subnav-divider" role="separator"></div>
+              <button type="button" class="subnav-btn" data-subtab="advanced">Advanced</button>
             </nav>
 
             <div class="settings-content">
@@ -312,7 +307,7 @@
                       <label class="pref-title" for="streamer_bio">About Your Channel</label>
                       <span class="pref-desc">Short tagline describing your usual content</span>
                     </div>
-                    <div class="pref-control"><input id="streamer_bio" data-dirty-track="1" placeholder="e.g. Cozy indie speedrunner &amp; chat banter" /></div>
+                    <div class="pref-control"><input id="streamer_bio" data-dirty-track="1" placeholder="e.g. Cozy indie speedrunner &amp; banter" /></div>
                   </div>
                   <div class="pref-row">
                     <div class="pref-copy">
@@ -662,7 +657,7 @@
               <!-- 3. Audio & Alerts -->
               <div id="settings-audio" class="settings-pane hidden">
                 <div id="headphones-banner" class="card card-banner row-between">
-                  <span><strong>Headphones Tip:</strong> Use headphones or separate audio routing so donation voices don't echo into your mic.</span>
+                  <span class="banner-copy"><strong>Headphones Tip:</strong> Use headphones or separate audio routing so donation voices don't echo into your mic.</span>
                   <button type="button" id="btn-dismiss-tip" class="btn btn-secondary btn-sm btn-pill">Got it</button>
                 </div>
 
@@ -1007,6 +1002,181 @@
                   <button type="button" id="btn-copy-obs" class="btn btn-secondary btn-sm btn-pill">Copy URL</button>
                 </div>
               </div>
+
+              <!-- 6. Advanced (Moved into Settings) -->
+              <div id="settings-advanced" class="settings-pane hidden">
+                <!-- Custom AI Behavior (System Prompt Editor) -->
+                <div class="card stack-md">
+                  <div class="section-header">
+                    <div>
+                      <div class="row">
+                        <h3>Custom AI Behavior</h3>
+                        <span class="pill" style="font-size:11.5px;padding:3px 10px;">Protected JSON Output</span>
+                      </div>
+                      <p class="card-subtitle">Fine-tune the underlying AI instructions. Leave blank or click "Set Default" to restore.</p>
+                    </div>
+                    <div class="section-header-actions">
+                      <button type="button" id="btn-reset-prompts" class="btn btn-ghost btn-sm btn-pill">Reset All Defaults</button>
+                      <button type="button" id="btn-save-prompts" class="btn btn-sm btn-pill">Save Prompts</button>
+                    </div>
+                  </div>
+
+                  <div class="stack-sm">
+                    <details class="disclosure-drawer" open>
+                      <summary>
+                        <span>Core Realism Rules</span>
+                        <span class="row" style="margin-left:auto;">
+                          <span id="pr-badge-core_realism" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
+                          <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="core_realism">Set Default</button>
+                        </span>
+                      </summary>
+                      <div class="disclosure-body" style="padding:14px 20px;">
+                        <textarea id="pr-core_realism" class="prompt-textarea" data-dirty-track="1"></textarea>
+                      </div>
+                    </details>
+
+                    <details class="disclosure-drawer">
+                      <summary>
+                        <span>Username Rules</span>
+                        <span class="row" style="margin-left:auto;">
+                          <span id="pr-badge-username_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
+                          <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="username_rules">Set Default</button>
+                        </span>
+                      </summary>
+                      <div class="disclosure-body" style="padding:14px 20px;">
+                        <textarea id="pr-username_rules" class="prompt-textarea" data-dirty-track="1"></textarea>
+                      </div>
+                    </details>
+
+                    <details class="disclosure-drawer">
+                      <summary>
+                        <span>Chatter-to-Chatter Conversation Rules</span>
+                        <span class="row" style="margin-left:auto;">
+                          <span id="pr-badge-conversation_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
+                          <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="conversation_rules">Set Default</button>
+                        </span>
+                      </summary>
+                      <div class="disclosure-body" style="padding:14px 20px;">
+                        <textarea id="pr-conversation_rules" class="prompt-textarea" data-dirty-track="1"></textarea>
+                      </div>
+                    </details>
+
+                    <details class="disclosure-drawer">
+                      <summary>
+                        <span>Memory Scoping Rules</span>
+                        <span class="row" style="margin-left:auto;">
+                          <span id="pr-badge-memory_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
+                          <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="memory_rules">Set Default</button>
+                        </span>
+                      </summary>
+                      <div class="disclosure-body" style="padding:14px 20px;">
+                        <textarea id="pr-memory_rules" class="prompt-textarea" data-dirty-track="1"></textarea>
+                      </div>
+                    </details>
+
+                    <details class="disclosure-drawer">
+                      <summary>
+                        <span>Registered Feature Rules</span>
+                        <span class="row" style="margin-left:auto;">
+                          <span id="pr-badge-feature_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
+                          <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="feature_rules">Set Default</button>
+                        </span>
+                      </summary>
+                      <div class="disclosure-body" style="padding:14px 20px;">
+                        <textarea id="pr-feature_rules" class="prompt-textarea" data-dirty-track="1"></textarea>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+
+                <!-- Saved Channel Memories -->
+                <div class="card stack-md">
+                  <div class="section-header">
+                    <div>
+                      <div class="row">
+                        <h3>Saved Stream Memories</h3>
+                        <span class="pill tabular" id="memories-count">0 saved</span>
+                      </div>
+                      <p class="card-subtitle">Channel lore, inside jokes, and moments your viewers remember</p>
+                    </div>
+                    <button type="button" id="btn-refresh-memories" class="btn btn-secondary btn-sm btn-pill">Refresh</button>
+                  </div>
+                  <div id="memories-list" class="scroll-list"></div>
+                </div>
+
+                <!-- Developer Tools Toggle -->
+                <div class="pref-group">
+                  <label class="pref-row" style="border-top:0;cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Developer Debug Mode</span>
+                      <span class="pref-desc">Shows live telemetry, speech logs, raw AI output, and test event triggers</span>
+                    </div>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="debug_mode" />
+                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                  </label>
+                </div>
+
+                <!-- Strictly Hidden unless debug_mode == true -->
+                <div id="debug-panel" class="card stack-md hidden">
+                  <div class="section-header">
+                    <div>
+                      <h3>Developer Debug Inspector</h3>
+                      <p class="card-subtitle">Live engine diagnostics and manual event injection</p>
+                    </div>
+                  </div>
+
+                  <div class="dbg-tabs">
+                    <button type="button" class="btn btn-secondary btn-sm is-active" data-dbg-tab="triggers">Metrics &amp; Triggers</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="state">Live State &amp; STT</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="memory">Long-Term Memory</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="viewers">Community Viewers</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="llm">Raw LLM Output</button>
+                  </div>
+
+                  <div id="dbg-triggers" class="dbg-tab stack-sm">
+                    <div class="row">
+                      <button type="button" class="btn btn-secondary btn-sm" data-test-event="donation">Test Donation</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-test-event="mega_donation">Test Mega Whale</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-test-event="hype_spike">Test Hype Spike</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-test-event="challenge">Test Challenge</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-test-event="chat_burst">Test Chat Burst</button>
+                    </div>
+                    <pre id="metrics-out">Waiting for metrics...</pre>
+                  </div>
+
+                  <div id="dbg-state" class="dbg-tab stack-sm hidden">
+                    <div class="row-between">
+                      <span class="pref-title" style="font-size:13px;">STT Activity Log (Last 25)</span>
+                      <button type="button" id="btn-refresh-dbg-state" class="btn btn-secondary btn-sm">Refresh State</button>
+                    </div>
+                    <div id="stt-log-list" class="scroll-list"></div>
+                    <pre id="state-out">Loading state...</pre>
+                  </div>
+
+                  <div id="dbg-memory" class="dbg-tab stack-sm hidden">
+                    <div class="row">
+                      <input id="new-mem-summary" placeholder="Add memory summary..." style="flex:2;" />
+                      <input id="new-mem-tags" placeholder="tags (comma-separated)" style="flex:1;" />
+                      <button type="button" id="btn-add-dbg-mem" class="btn btn-sm">Add Memory</button>
+                      <button type="button" id="btn-refresh-dbg-mem" class="btn btn-secondary btn-sm">Refresh</button>
+                    </div>
+                    <div id="memory-list" class="scroll-list"></div>
+                  </div>
+
+                  <div id="dbg-viewers" class="dbg-tab stack-sm hidden">
+                    <div class="row">
+                      <button type="button" id="btn-refresh-dbg-viewers" class="btn btn-secondary btn-sm">Refresh Viewers</button>
+                    </div>
+                    <pre id="viewers-out">Loading viewers...</pre>
+                  </div>
+
+                  <div id="dbg-llm" class="dbg-tab stack-sm hidden">
+                    <pre id="debug-event-out">Waiting for LLM debug_event...</pre>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1019,181 +1189,6 @@
             <div class="row">
               <button type="button" id="btn-discard-settings" class="btn btn-ghost btn-sm btn-pill">Discard</button>
               <button type="button" id="btn-save-settings" class="btn btn-sm btn-pill">Save Changes</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- ==================== TAB 4: ADVANCED ==================== -->
-        <section id="tab-advanced" class="tab-pane hidden">
-          <!-- Custom AI Behavior (System Prompt Editor) -->
-          <div class="card stack-md">
-            <div class="section-header">
-              <div>
-                <div class="row">
-                  <h3>Custom AI Behavior</h3>
-                  <span class="pill" style="font-size:11.5px;padding:3px 10px;">Protected JSON Output</span>
-                </div>
-                <p class="card-subtitle">Fine-tune the underlying AI instructions. Leave blank or click "Set Default" to restore.</p>
-              </div>
-              <div class="row">
-                <button type="button" id="btn-reset-prompts" class="btn btn-ghost btn-sm btn-pill">Reset All Defaults</button>
-                <button type="button" id="btn-save-prompts" class="btn btn-sm btn-pill">Save Prompts</button>
-              </div>
-            </div>
-
-            <div class="stack-sm">
-              <details class="disclosure-drawer" open>
-                <summary>
-                  <span>Core Realism Rules</span>
-                  <span class="row" style="margin-left:auto;">
-                    <span id="pr-badge-core_realism" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="core_realism">Set Default</button>
-                  </span>
-                </summary>
-                <div class="disclosure-body" style="padding:14px 20px;">
-                  <textarea id="pr-core_realism" data-dirty-track="1"></textarea>
-                </div>
-              </details>
-
-              <details class="disclosure-drawer">
-                <summary>
-                  <span>Username Rules</span>
-                  <span class="row" style="margin-left:auto;">
-                    <span id="pr-badge-username_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="username_rules">Set Default</button>
-                  </span>
-                </summary>
-                <div class="disclosure-body" style="padding:14px 20px;">
-                  <textarea id="pr-username_rules" data-dirty-track="1"></textarea>
-                </div>
-              </details>
-
-              <details class="disclosure-drawer">
-                <summary>
-                  <span>Chatter-to-Chatter Conversation Rules</span>
-                  <span class="row" style="margin-left:auto;">
-                    <span id="pr-badge-conversation_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="conversation_rules">Set Default</button>
-                  </span>
-                </summary>
-                <div class="disclosure-body" style="padding:14px 20px;">
-                  <textarea id="pr-conversation_rules" data-dirty-track="1"></textarea>
-                </div>
-              </details>
-
-              <details class="disclosure-drawer">
-                <summary>
-                  <span>Memory Scoping Rules</span>
-                  <span class="row" style="margin-left:auto;">
-                    <span id="pr-badge-memory_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="memory_rules">Set Default</button>
-                  </span>
-                </summary>
-                <div class="disclosure-body" style="padding:14px 20px;">
-                  <textarea id="pr-memory_rules" data-dirty-track="1"></textarea>
-                </div>
-              </details>
-
-              <details class="disclosure-drawer">
-                <summary>
-                  <span>Registered Feature Rules</span>
-                  <span class="row" style="margin-left:auto;">
-                    <span id="pr-badge-feature_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="feature_rules">Set Default</button>
-                  </span>
-                </summary>
-                <div class="disclosure-body" style="padding:14px 20px;">
-                  <textarea id="pr-feature_rules" data-dirty-track="1"></textarea>
-                </div>
-              </details>
-            </div>
-          </div>
-
-          <!-- Saved Channel Memories -->
-          <div class="card stack-md">
-            <div class="section-header">
-              <div>
-                <div class="row">
-                  <h3>Saved Stream Memories</h3>
-                  <span class="pill tabular" id="memories-count">0 saved</span>
-                </div>
-                <p class="card-subtitle">Channel lore, inside jokes, and moments your viewers remember</p>
-              </div>
-              <button type="button" id="btn-refresh-memories" class="btn btn-secondary btn-sm btn-pill">Refresh</button>
-            </div>
-            <div id="memories-list" class="scroll-list"></div>
-          </div>
-
-          <!-- Developer Tools Toggle -->
-          <div class="pref-group">
-            <label class="pref-row" style="border-top:0;cursor:pointer;">
-              <div class="pref-copy">
-                <span class="pref-title">Developer Debug Mode</span>
-                <span class="pref-desc">Shows live telemetry, speech logs, raw AI output, and test event triggers</span>
-              </div>
-              <span class="toggle-switch">
-                <input type="checkbox" id="debug_mode" />
-                <span class="toggle-track"><span class="toggle-thumb"></span></span>
-              </span>
-            </label>
-          </div>
-
-          <!-- Strictly Hidden unless debug_mode == true -->
-          <div id="debug-panel" class="card stack-md hidden">
-            <div class="section-header">
-              <div>
-                <h3>Developer Debug Inspector</h3>
-                <p class="card-subtitle">Live engine diagnostics and manual event injection</p>
-              </div>
-            </div>
-
-            <div class="dbg-tabs">
-              <button type="button" class="btn btn-secondary btn-sm is-active" data-dbg-tab="triggers">Metrics &amp; Triggers</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="state">Live State &amp; STT</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="memory">Long-Term Memory</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="viewers">Community Viewers</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-dbg-tab="llm">Raw LLM Output</button>
-            </div>
-
-            <div id="dbg-triggers" class="dbg-tab stack-sm">
-              <div class="row">
-                <button type="button" class="btn btn-secondary btn-sm" data-test-event="donation">Test Donation</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-test-event="mega_donation">Test Mega Whale</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-test-event="hype_spike">Test Hype Spike</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-test-event="challenge">Test Challenge</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-test-event="chat_burst">Test Chat Burst</button>
-              </div>
-              <pre id="metrics-out">Waiting for metrics...</pre>
-            </div>
-
-            <div id="dbg-state" class="dbg-tab stack-sm hidden">
-              <div class="row-between">
-                <span class="pref-title" style="font-size:13px;">STT Activity Log (Last 25)</span>
-                <button type="button" id="btn-refresh-dbg-state" class="btn btn-secondary btn-sm">Refresh State</button>
-              </div>
-              <div id="stt-log-list" class="scroll-list"></div>
-              <pre id="state-out">Loading state...</pre>
-            </div>
-
-            <div id="dbg-memory" class="dbg-tab stack-sm hidden">
-              <div class="row">
-                <input id="new-mem-summary" placeholder="Add memory summary..." style="flex:2;" />
-                <input id="new-mem-tags" placeholder="tags (comma-separated)" style="flex:1;" />
-                <button type="button" id="btn-add-dbg-mem" class="btn btn-sm">Add Memory</button>
-                <button type="button" id="btn-refresh-dbg-mem" class="btn btn-secondary btn-sm">Refresh</button>
-              </div>
-              <div id="memory-list" class="scroll-list"></div>
-            </div>
-
-            <div id="dbg-viewers" class="dbg-tab stack-sm hidden">
-              <div class="row">
-                <button type="button" id="btn-refresh-dbg-viewers" class="btn btn-secondary btn-sm">Refresh Viewers</button>
-              </div>
-              <pre id="viewers-out">Loading viewers...</pre>
-            </div>
-
-            <div id="dbg-llm" class="dbg-tab stack-sm hidden">
-              <pre id="debug-event-out">Waiting for LLM debug_event...</pre>
             </div>
           </div>
         </section>
