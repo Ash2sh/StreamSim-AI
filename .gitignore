@@ -3,6 +3,8 @@ config.json
 viewers.json
 stream_memory.json
 progression.json
+models/
+emotes_cache/
 .env
 .env.*
 

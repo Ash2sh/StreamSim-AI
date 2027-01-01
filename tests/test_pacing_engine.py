@@ -1243,3 +1243,41 @@ async def test_structured_tick_and_llm_logging_excludes_base64(tmp_data_dir: Pat
     assert "[LLM]" in txt
     assert "Fighting Malenia in Elden Ring" in txt
     assert "data:image/jpeg;base64" not in txt
+
+
+async def test_engine_spawn_live_tick_logs_exception_and_aclose_closes_clients(tmp_data_dir: Path, caplog) -> None:
+    import logging
+
+    bus = EventBus()
+    state = StreamState()
+    mock_client = MagicMock()
+    mock_client.aclose = AsyncMock()
+    mock_stt = MagicMock()
+    mock_stt.aclose = AsyncMock()
+
+    engine = StreamEngine(
+        config=AppConfig(),
+        state=state,
+        cast=CastManager(bus=bus),
+        memory=StreamMemory(),
+        registry=FeatureRegistry(),
+        bus=bus,
+        client=mock_client,
+        stt=mock_stt,
+    )
+
+    async def _boom(bypass_cooldown_for_voice: bool = False) -> float:
+        raise RuntimeError("boom tick error")
+
+    engine._run_live_tick = _boom  # type: ignore[method-assign]
+    with caplog.at_level(logging.ERROR, logger="core.engine"):
+        task = engine._spawn_live_tick_task(bypass_cooldown_for_voice=True)
+        await asyncio.sleep(0.02)
+
+    assert task.done()
+    assert task not in engine._inflight_tasks
+    assert "boom tick error" in caplog.text
+
+    await engine.aclose()
+    mock_client.aclose.assert_awaited_once()
+    mock_stt.aclose.assert_awaited_once()

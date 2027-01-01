@@ -39,3 +39,17 @@ def test_tts_generator_synthesizes_russian_with_ru_voice_and_real_edge_tts_contr
     # Real edge_tts.Communicate contract check (constructor + voice/rate/pitch)
     comm = edge_tts.Communicate(text="Привет чат!", voice=VOICE_POOL_RU["male_energetic"], rate="+0%", pitch="+0Hz")
     assert "BrianMultilingualNeural" in comm.tts_config.voice
+
+
+def test_tts_generator_unlinks_zero_byte_temp_file(tmp_path: Path) -> None:
+    created: list[Path] = []
+
+    async def empty_saver(_text: str, _voice: str, out_path: Path, rate: str = "+0%", pitch: str = "+0Hz") -> None:
+        out_path.write_bytes(b"")
+        created.append(out_path)
+
+    gen = TTSGenerator(saver=empty_saver, temp_dir=tmp_path)
+    res = asyncio.run(gen.synthesize("hello chat"))
+    assert res is None
+    assert len(created) == 1
+    assert not created[0].exists()

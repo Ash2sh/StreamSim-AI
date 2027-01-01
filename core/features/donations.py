@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import random
 import time
+from functools import lru_cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,17 +31,24 @@ def tier_for_amount(amount: float) -> str:
     return "tier1"
 
 
-def _pick_gif_for_tier(tier: str) -> str:
+@lru_cache(maxsize=1)
+def _load_gifs_manifest() -> dict[str, list[str]]:
     manifest_path = resource_path("overlay/web/assets/gifs/gifs_manifest.json")
     if manifest_path.exists():
         try:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            choices = data.get(tier, [])
-            if choices:
-                return str(random.choice(choices))
+            if isinstance(data, dict):
+                return {str(k): [str(u) for u in v] for k, v in data.items() if isinstance(v, list)}
         except Exception:
             pass
-    return "/assets/gifs/tier1_clap.webp"
+    return {}
+
+
+def _pick_gif_for_tier(tier: str) -> str:
+    choices = _load_gifs_manifest().get(tier, [])
+    if choices:
+        return random.choice(choices)
+    return "/assets/emotes/Clap.webp"
 
 
 class DonationsFeature(BaseFeature):

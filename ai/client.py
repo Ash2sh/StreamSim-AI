@@ -125,6 +125,7 @@ class LLMClient:
         self.vision_detail: str = vd if vd in ("low", "auto", "high") else "high"
         self.max_429_retries = max(0, int(max_429_retries))
         self.retry_429_base_delay = max(0.001, float(retry_429_base_delay))
+        self._owns_client = sdk_client is None
         self._client = sdk_client or AsyncOpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
@@ -259,6 +260,13 @@ class LLMClient:
             return True, f"Connected ({ms}ms): {reply[:40]}"
         except Exception as exc:
             return False, str(exc)
+
+    async def aclose(self) -> None:
+        if self._owns_client and hasattr(self._client, "close"):
+            try:
+                await self._client.close()
+            except Exception:
+                pass
 
     async def embed(self, text: str) -> Optional[list[float]]:
         if not self.embedding_model or not text.strip():

@@ -204,22 +204,6 @@ html, body {
   gap: 24px;
 }
 
-.page-intro {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  color: var(--text);
-}
-
 .section-header {
   display: flex;
   align-items: center;
@@ -332,7 +316,6 @@ html, body {
 
 .status-dot.ok { background: var(--green); }
 .status-dot.warn { background: var(--amber); }
-.status-dot.muted { background: var(--muted); }
 
 @keyframes livePulse {
   0%, 100% { opacity: 1; }
@@ -876,10 +859,6 @@ summary:focus-visible {
 .pref-control {
   width: 292px;
   max-width: 100%;
-  flex-shrink: 0;
-}
-
-.pref-control-auto {
   flex-shrink: 0;
 }
 

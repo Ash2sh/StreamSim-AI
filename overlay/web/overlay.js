@@ -216,12 +216,15 @@ window.OverlayWidgets = (() => {
     }
   });
 
+  let toastTimer = null;
+
   register("system_toast", (p) => {
     const slot = document.getElementById("toast-slot");
     if (!slot) return;
     slot.textContent = p.message || "";
     slot.classList.remove("hidden");
-    setTimeout(() => slot.classList.add("hidden"), 3500);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => slot.classList.add("hidden"), 3500);
   });
 
   let wsReconnectDelay = 1500;

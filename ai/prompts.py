@@ -1,18 +1,19 @@
 from __future__ import annotations
 
-import json
 import re
 import time
 from datetime import datetime
 from typing import Any, Optional
 
-from config import PromptOverrides, resource_path
+from config import PromptOverrides
 from core.cast import CastManager
 from core.emotes import get_emote_manager
 from core.features.registry import FeatureRegistry
 from core.memory import StreamMemory
 from core.state import StreamState
 from core.usernames import get_username_pool
+
+_MENTION_RE = re.compile(r"@([A-Za-z0-9_]{2,32})")
 
 FAMILY_FRIENDLY_HEADER = (
     "FAMILY-FRIENDLY MODE (STRICT TOP-PRIORITY OVERRIDE):\n"
@@ -245,7 +246,7 @@ def build_user_context(
     ]
 
     if mentioned_users is None:
-        mentioned_users = re.findall(r"@([A-Za-z0-9_]{2,32})", " ".join(messages[-6:] + [fresh_speech]))
+        mentioned_users = _MENTION_RE.findall(" ".join(messages[-6:] + [fresh_speech]))
     raw_known = cast.sample_known_viewers(mentioned_users=mentioned_users)
     known_names = {v["user"] for v in raw_known}
     suggested_newcomers = get_username_pool().sample_many(

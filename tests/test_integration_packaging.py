@@ -199,3 +199,10 @@ def test_wait_for_server_ready_detects_listening_socket() -> None:
         srv.listen(1)
         port = srv.getsockname()[1]
         assert wait_for_server_ready("127.0.0.1", port, timeout=1.0) is True
+
+
+def test_build_script_excludes_unused_stdlib_bloat() -> None:
+    root = Path(__file__).resolve().parent.parent
+    ps1 = (root / "scripts" / "build_exe.ps1").read_text(encoding="utf-8")
+    for mod in ("tkinter", "unittest", "pydoc", "doctest", "lib2to3"):
+        assert f"--exclude-module {mod}" in ps1

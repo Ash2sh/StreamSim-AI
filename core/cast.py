@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import random
@@ -12,7 +13,8 @@ from typing import Any, Iterable, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from ai.schemas import Archetype, ViewerTier
-from config import atomic_write_text, resource_path, user_data_path
+from config import atomic_write_text, user_data_path
+from core.emotes import get_emote_manager
 from core.event_bus import EventBus
 from core.usernames import get_username_pool
 
@@ -41,7 +43,8 @@ _SYSTEM_USER_BLACKLIST = frozenset({"chat bounty", "system", "moderator", "night
 _FALLBACK_EMOTE_NAMES = frozenset(
     {"kekw", "omegalul", "pogchamp", "poggers", "catjam", "pepejam", "monkas", "sadge", "lulw", "ez", "clap", "gigachad", "modcheck", "pepehands", "icant"}
 )
-_EMOTE_NAMES_CACHE: Optional[frozenset[str]] = None
+_LEET_TABLE = str.maketrans({"0": "o", "1": "i", "l": "i", "3": "e", "4": "a", "5": "s", "7": "t"})
+_TRAILING_DIGITS_RE = re.compile(r"\d+$")
 CHAT_PALETTE_COLORS = (
     "#9147FF",
     "#1E90FF",
@@ -69,19 +72,7 @@ def compute_bond_tier(messages_seen: int, tier: ViewerTier, badges: Optional[lis
 
 
 def _get_emote_names_lower() -> frozenset[str]:
-    global _EMOTE_NAMES_CACHE
-    if _EMOTE_NAMES_CACHE is None:
-        names = set(_FALLBACK_EMOTE_NAMES)
-        manifest = resource_path("overlay/web/assets/emotes/emotes_manifest.json")
-        if manifest.exists():
-            try:
-                data = json.loads(manifest.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    names.update(str(k).strip().casefold() for k in data.keys())
-            except Exception:
-                pass
-        _EMOTE_NAMES_CACHE = frozenset(names)
-    return _EMOTE_NAMES_CACHE
+    return get_emote_manager().get_emote_names_lower() | _FALLBACK_EMOTE_NAMES
 
 
 def sanitize_username(raw: str) -> Optional[str]:
@@ -121,11 +112,11 @@ def _edit_distance(a: str, b: str, max_dist: int = 2) -> int:
 
 
 def _fold_leetspeak(s: str) -> str:
-    return s.translate(str.maketrans({"0": "o", "1": "i", "l": "i", "3": "e", "4": "a", "5": "s", "7": "t"}))
+    return s.translate(_LEET_TABLE)
 
 
 def _strip_trailing_digits(s: str) -> str:
-    return re.sub(r"\d+$", "", s)
+    return _TRAILING_DIGITS_RE.sub("", s)
 
 
 def _pick_newcomer_color(username: str) -> str:
@@ -463,7 +454,7 @@ class CastManager:
         v.loyalty += 4
         v.last_seen = time.time()
         self._evaluate_promotion(v)
-        self.save()
+        await asyncio.to_thread(self.save)
 
     def reserve_speakers(self, users: Iterable[str]) -> None:
         for u in users:

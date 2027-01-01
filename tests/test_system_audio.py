@@ -79,3 +79,22 @@ async def test_engine_integrates_desktop_audio_cue_into_context_and_hype(tmp_dat
     sent_ctx = mock_client.analyze.call_args[0][1]
     assert sent_ctx["desktop_audio"] == "spike"
     assert state.hype > 20
+
+
+def test_win32_core_audio_meter_cleans_up_on_init_failure(monkeypatch) -> None:
+    import pytest
+    from capture.system_audio import _Win32CoreAudioMeter
+
+    closed = {"called": False}
+
+    def _boom(self) -> None:
+        raise OSError("COM init failure")
+
+    def _fake_close(self) -> None:
+        closed["called"] = True
+
+    monkeypatch.setattr(_Win32CoreAudioMeter, "_init_com", _boom)
+    monkeypatch.setattr(_Win32CoreAudioMeter, "close", _fake_close)
+    with pytest.raises(OSError, match="COM init failure"):
+        _Win32CoreAudioMeter()
+    assert closed["called"] is True

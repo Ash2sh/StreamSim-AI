@@ -389,6 +389,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             await server.serve()
 
             await engine.stop()
+            await engine.aclose()
             await pacer.stop()
             await media_queue.stop()
             screen.close()

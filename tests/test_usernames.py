@@ -40,3 +40,19 @@ def test_username_pool_handles_excel_quoted_csv(tmp_path: Path) -> None:
     assert "quoted_streamer" in pool.streamer_handles
     assert pool.is_streamer("quoted_streamer") is True
     assert pool.is_streamer("quoted_non_streamer") is False
+
+
+def test_usernames_csv_compacted_to_two_columns_without_losing_handles() -> None:
+    import csv
+
+    csv_path = Path(__file__).resolve().parent.parent / "data" / "usernames.csv"
+    with csv_path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.reader(fh)
+        header = next(reader)
+        rows = list(reader)
+
+    assert header == ["username", "is_streamer"]
+    assert len(rows) == 40213
+    pool = UsernamePool(csv_path=csv_path)
+    assert len(pool.streamer_handles) == 30229
+    assert len(pool.non_streamer_handles) == 9984

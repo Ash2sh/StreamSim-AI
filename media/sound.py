@@ -184,7 +184,7 @@ class MediaQueue:
             "amount": float(item.get("amount", 5.0)),
             "tier": tier,
             "text": item.get("text", ""),
-            "gif_url": item.get("gif_url", "/assets/gifs/tier1_clap.webp"),
+            "gif_url": item.get("gif_url", "/assets/emotes/Clap.webp"),
         }
         await self.bus.publish("ws.broadcast", {"type": "donation_show", "payload": show_payload})
 

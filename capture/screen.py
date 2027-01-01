@@ -234,7 +234,7 @@ class ScreenCapturer:
         zone_threshold_multiplier: float = 2.0,
         overlay_mask_provider: Optional[Callable[[int, int], list[tuple[int, int, int, int]]]] = None,
     ) -> None:
-        self._mss_factory = mss_factory or mss.mss
+        self._mss_factory = mss_factory or mss.MSS
         self._sct: Any = None
         self._prev_thumb: Optional[np.ndarray] = None
         self._prev_mon: Optional[int] = None
@@ -265,7 +265,7 @@ class ScreenCapturer:
     def _ensure_fast_diff(self, sct: Any) -> Optional[Any]:
         if self._fast_diff is not None:
             return self._fast_diff
-        if self._fast_diff_disabled or sys.platform != "win32" or self._mss_factory is not mss.mss:
+        if self._fast_diff_disabled or sys.platform != "win32" or self._mss_factory is not mss.MSS:
             self._fast_diff_disabled = True
             return None
         impl = getattr(sct, "_impl", None)

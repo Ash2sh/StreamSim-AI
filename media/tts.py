@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import tempfile
@@ -12,7 +11,7 @@ from typing import Awaitable, Callable, Optional
 
 import edge_tts
 
-from config import resource_path
+from core.emotes import get_emote_manager
 
 logger = logging.getLogger(__name__)
 
@@ -20,24 +19,12 @@ _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _MD_STYLE_RE = re.compile(r"(\*\*|\*|__|_|~~|`+)")
 _SPAM_REPEAT_RE = re.compile(r"(.)\1{3,}", re.UNICODE)
+_MULTI_SPACE_RE = re.compile(r"\s{2,}")
 _FALLBACK_EMOTES = frozenset({"KEKW", "OMEGALUL", "PogChamp", "POGGERS", "catJAM", "pepeJAM", "monkaS", "Sadge", "LULW", "EZ", "Clap", "GIGACHAD"})
-_EMOTES_CACHE: Optional[frozenset[str]] = None
 
 
 def _get_emote_tokens() -> frozenset[str]:
-    global _EMOTES_CACHE
-    if _EMOTES_CACHE is None:
-        names = set(_FALLBACK_EMOTES)
-        manifest = resource_path("overlay/web/assets/emotes/emotes_manifest.json")
-        if manifest.exists():
-            try:
-                data = json.loads(manifest.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    names.update(str(k) for k in data.keys())
-            except Exception:
-                pass
-        _EMOTES_CACHE = frozenset(names)
-    return _EMOTES_CACHE
+    return get_emote_manager().get_emote_name_set() | _FALLBACK_EMOTES
 
 
 def _strip_nested_brackets(text: str) -> str:
@@ -79,7 +66,7 @@ def sanitize_tts_text(text: str) -> str:
     tokens = [tok for tok in raw.split() if tok not in emotes]
     cleaned = " ".join(tokens)
     cleaned = _SPAM_REPEAT_RE.sub(r"\1\1\1", cleaned)
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
+    return _MULTI_SPACE_RE.sub(" ", cleaned).strip()
 
 VOICE_POOL: dict[str, str] = {
     "male_energetic": "en-US-GuyNeural",
@@ -162,6 +149,11 @@ class TTSGenerator:
             )
             if out_path.exists() and out_path.stat().st_size > 0:
                 return out_path
+            if out_path.exists():
+                try:
+                    out_path.unlink()
+                except OSError:
+                    pass
             return None
         except Exception as exc:
             logger.warning("edge-tts synthesis failed/timed out (%s); skipping TTS.", exc)

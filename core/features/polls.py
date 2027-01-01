@@ -19,6 +19,10 @@ _ORDINAL_MAP: dict[int, tuple[str, ...]] = {
     2: ("3", "#3", "third", "option 3", "третий", "третье", "третью", "вариант 3", "за 3"),
     3: ("4", "#4", "fourth", "option 4", "четвертый", "четвертое", "четвертую", "вариант 4", "за 4"),
 }
+_ORDINAL_PATTERNS: dict[int, tuple[re.Pattern[str], ...]] = {
+    idx: tuple(re.compile(rf"(?<!\w){re.escape(cue)}(?!\w)") for cue in cues)
+    for idx, cues in _ORDINAL_MAP.items()
+}
 
 
 def match_poll_option(text: str, options: list[str]) -> Optional[int]:
@@ -41,8 +45,8 @@ def match_poll_option(text: str, options: list[str]) -> Optional[int]:
             if overlap > 0:
                 scores[idx] += 1.5 * overlap
 
-        for cue in _ORDINAL_MAP.get(idx, ()):
-            if re.search(rf"(?<!\w){re.escape(cue)}(?!\w)", clean):
+        for pat in _ORDINAL_PATTERNS.get(idx, ()):
+            if pat.search(clean):
                 scores[idx] += 2.0
 
     best = max(scores)
@@ -128,6 +132,9 @@ class PollsFeature(BaseFeature):
             duration_sec=dur,
         )
         state.active_poll = poll
+        # Clear any stale weights from prior polls (e.g. after reset_context()) before storing new poll weights
+        self._bias_weights.clear()
+        self._signal_boosts.clear()
         # Subtle organic option weights so polls don't end in robotic exact ties
         self._bias_weights[poll_id] = [random.uniform(0.75, 1.35) for _ in deduped]
         self._signal_boosts[poll_id] = [0.0 for _ in deduped]

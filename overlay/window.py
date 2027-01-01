@@ -246,7 +246,7 @@ def _get_monitor_rect(monitor_index: int) -> tuple[int, int, int, int]:
     try:
         import mss
 
-        with mss.mss() as sct:
+        with mss.MSS() as sct:
             mons = sct.monitors
             idx = monitor_index if 0 < monitor_index < len(mons) else (1 if len(mons) > 1 else 0)
             m = mons[idx]

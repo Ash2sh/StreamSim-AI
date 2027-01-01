@@ -20,11 +20,12 @@ _PRIVATE_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_SEP_RE = re.compile(r"[\s\-–—|:]+$")
+_MULTI_SPACE_RE = re.compile(r"\s{2,}")
 
 
 def sanitize_window_title(title: str, max_len: int = MAX_WINDOW_TITLE_LEN) -> str:
     clean = _PRIVATE_TAG_RE.sub(" ", (title or "").strip())
-    clean = re.sub(r"\s{2,}", " ", clean).strip()
+    clean = _MULTI_SPACE_RE.sub(" ", clean).strip()
     clean = _TRAILING_SEP_RE.sub("", clean).strip()
     if len(clean) > max_len:
         return clean[: max_len - 3].rstrip() + "..."

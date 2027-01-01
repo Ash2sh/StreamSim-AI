@@ -8,6 +8,21 @@
   const LEADING_MENTION_RE = /^@([A-Za-z0-9_]{2,32})\b/;
   const userColors = new Map();
   const recentMessages = new Map();
+  let cachedEmotesRef = null;
+  let cachedLowerEmotes = new Map();
+
+  function getLowerEmotesMap(emotes) {
+    if (emotes === cachedEmotesRef) return cachedLowerEmotes;
+    const nextMap = new Map();
+    for (const key of Object.keys(emotes)) {
+      if (key.length >= 4) {
+        nextMap.set(key.toLowerCase(), key);
+      }
+    }
+    cachedEmotesRef = emotes;
+    cachedLowerEmotes = nextMap;
+    return nextMap;
+  }
 
   function sanitizeColor(color) {
     const raw = String(color || "").trim();
@@ -36,12 +51,7 @@
 
   function renderTextWithEmotes(text) {
     const emotes = window.OverlayWidgets.getEmotes();
-    const lowerEmotes = new Map();
-    for (const key of Object.keys(emotes)) {
-      if (key.length >= 4) {
-        lowerEmotes.set(key.toLowerCase(), key);
-      }
-    }
+    const lowerEmotes = getLowerEmotesMap(emotes);
     function resolveEmoteKey(tok) {
       if (Object.prototype.hasOwnProperty.call(emotes, tok)) return tok;
       if (tok.length >= 4 && tok !== tok.toLowerCase()) {

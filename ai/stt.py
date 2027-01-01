@@ -160,6 +160,7 @@ class SpeechToText:
 
         effective_url = self.stt_base_url or base_url
         effective_key = self.stt_api_key or api_key or "local-api"
+        self._owns_client = sdk_client is None
         self._client = sdk_client or AsyncOpenAI(
             base_url=effective_url,
             api_key=effective_key,
@@ -378,6 +379,13 @@ class SpeechToText:
         err = self.last_status.get("last_error", "")
         self._record_log("auto:direct_llm", duration_sec, t0, "direct_llm WAV", error=err)
         return "", wav_bytes
+
+    async def aclose(self) -> None:
+        if self._owns_client and hasattr(self._client, "close"):
+            try:
+                await self._client.close()
+            except Exception:
+                pass
 
     async def transcribe(self, audio: np.ndarray, sample_rate: int = 16000, initial_prompt: str = "") -> str:
         text, _ = await self.transcribe_or_wav(audio, sample_rate=sample_rate, initial_prompt=initial_prompt)

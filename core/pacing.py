@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from core.cast import CHAT_PALETTE_COLORS
 from core.chat_effects import build_mood_echo_tokens, maybe_inject_typo, sample_organic_delay
+from core.emotes import get_emote_manager
 from core.event_bus import EventBus
 from core.state import StreamState
 from core.usernames import get_username_pool
@@ -212,10 +213,18 @@ class HypePacer:
             self._drained.clear()
             self._has_items.set()
 
+    def _on_bg_task_done(self, task: asyncio.Task[None]) -> None:
+        self._bg_tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("HypePacer background task failed: %s", exc, exc_info=exc)
+
     def _spawn_bg_task(self, coro: Any) -> None:
         task = asyncio.create_task(coro)
         self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+        task.add_done_callback(self._on_bg_task_done)
 
     async def _send_delayed_correction(self, msg: dict[str, Any], correction: str) -> None:
         await asyncio.sleep(max(0.01, random.uniform(1.0, 2.2) * self.delay_scale))
@@ -235,6 +244,7 @@ class HypePacer:
         await self.bus.publish("ws.broadcast", {"type": "chat_delete", "payload": {"msg_id": msg_id, "user": user}})
 
     async def _run(self) -> None:
+        hype_set = frozenset(_HYPE_TOKENS)
         while True:
             await self._has_items.wait()
             while self._buffer:
@@ -242,7 +252,8 @@ class HypePacer:
                 msg.setdefault("msg_id", uuid.uuid4().hex[:10])
                 correction: Optional[str] = None
                 if not msg.get("is_echo") and self.typo_prob > 0.0 and random.random() < self.typo_prob:
-                    typo_res = maybe_inject_typo(str(msg.get("text", "")), emotes=frozenset(_HYPE_TOKENS))
+                    emote_set = get_emote_manager().get_emote_name_set() | hype_set
+                    typo_res = maybe_inject_typo(str(msg.get("text", "")), emotes=emote_set)
                     if typo_res is not None:
                         msg["text"], correction = typo_res
                 await self.bus.publish("ws.broadcast", {"type": "chat_message", "payload": msg})

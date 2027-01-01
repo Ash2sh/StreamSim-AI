@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any, Optional
 
@@ -10,6 +11,8 @@ from ai.schemas import ChallengeAction
 from core.event_bus import EventBus
 from core.features.base import BaseFeature
 from core.state import ActiveChallenge, StreamState
+
+logger = logging.getLogger(__name__)
 
 
 class ChallengeEvent(BaseModel):
@@ -41,6 +44,18 @@ class ChallengesFeature(BaseFeature):
             self._clear_task.cancel()
         self._clear_task = None
 
+    def cancel_pending(self) -> None:
+        self._cancel_clear_task()
+
+    def _on_clear_done(self, task: asyncio.Task[None]) -> None:
+        if self._clear_task is task:
+            self._clear_task = None
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("Challenge clear task failed: %s", exc, exc_info=exc)
+
     def _schedule_clear(self, bus: EventBus) -> None:
         self._cancel_clear_task()
 
@@ -49,7 +64,9 @@ class ChallengesFeature(BaseFeature):
             await self._broadcast_challenge(bus, status="none")
 
         try:
-            self._clear_task = asyncio.create_task(_clear())
+            task = asyncio.create_task(_clear())
+            self._clear_task = task
+            task.add_done_callback(self._on_clear_done)
         except RuntimeError:
             pass
 
@@ -158,7 +175,7 @@ class ChallengesFeature(BaseFeature):
                 "tier": "tier2" if chal.reward_usd >= 15.0 else "tier1",
                 "voice_style": "female_hype",
                 "text": f"Challenge completed: {chal.title}! Enjoy the ${chal.reward_usd:.0f} bounty!",
-                "gif_url": "/assets/gifs/tier2_gigachad.webp",
+                "gif_url": "/assets/emotes/GIGACHAD.webp",
             },
         )
         await bus.publish("sfx.play", {"file": "challenge_win.wav"})

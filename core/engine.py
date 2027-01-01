@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import random
 import re
@@ -20,7 +21,7 @@ from capture.screen import ScreenCapturer, resolve_capture_size
 from capture.system_audio import SystemAudioMonitor
 from capture.window_info import get_active_window_info
 from config import AppConfig
-from core.cast import CHAT_PALETTE_COLORS, CastManager, sanitize_username
+from core.cast import CHAT_PALETTE_COLORS, CastManager
 from core.chat_effects import ChatpopGate, build_greeting_wave
 from core.content_filter import contains_unsafe_content
 from core.echo_guard import TTSEchoGuard
@@ -139,6 +140,7 @@ class StreamEngine:
         self._llm_semaphore: asyncio.Semaphore = asyncio.Semaphore(2)
         self._apply_lock: asyncio.Lock = asyncio.Lock()
         self._inflight_tasks: set[asyncio.Task[None]] = set()
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._inflight_count: int = 0
         self._last_voice_dispatch_at: float = 0.0
         self.min_voice_overlap_gap_sec: float = 1.0
@@ -199,6 +201,7 @@ class StreamEngine:
             family_friendly=cfg.family_friendly,
             has_camera=cfg.has_camera,
         )
+        old_client = self.client
         self.client = LLMClient(
             base_url=cfg.api_base_url,
             api_key=cfg.api_key,
@@ -212,6 +215,7 @@ class StreamEngine:
         )
         prev_local_model = self.stt._local_model if getattr(self.stt, "local_whisper_model", "") == cfg.local_whisper_model else None
         prev_log = list(getattr(self.stt, "activity_log", []))
+        old_stt = self.stt
         self.stt = SpeechToText(
             base_url=cfg.api_base_url,
             api_key=cfg.api_key,
@@ -225,6 +229,8 @@ class StreamEngine:
         )
         if hasattr(self.stt, "activity_log"):
             self.stt.activity_log.extend(prev_log)
+        self._schedule_client_close(old_client)
+        self._schedule_client_close(old_stt)
         self.reload_turn_detector()
 
     def reload_turn_detector(self, model_path: Optional[Any] = None) -> dict[str, Any]:
@@ -303,19 +309,24 @@ class StreamEngine:
         self.state.session_timeline.clear()
         self._pending_speech_frag = ""
         self._pending_speech_at = 0.0
+        self._primary_activity_process = ""
         self._last_llm_at = time.monotonic()
         if self.audio is not None and hasattr(self.audio, "reset_voice_baseline"):
             self.audio.reset_voice_baseline()
-        for task in (self._loop_task, self._tick_task, self._preload_task, *list(self._inflight_tasks)):
+        for task in (self._loop_task, self._tick_task, self._preload_task, *list(self._inflight_tasks), *list(self._bg_tasks)):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         self._inflight_tasks.clear()
+        self._bg_tasks.clear()
         self._inflight_count = 0
         self._loop_task = None
         self._tick_task = None
         self._preload_task = None
+        chal = self.registry.get("challenge")
+        if chal is not None and hasattr(chal, "cancel_pending"):
+            chal.cancel_pending()
         if self.audio is not None:
             self.audio.stop()
         if self.system_audio is not None:
@@ -323,8 +334,8 @@ class StreamEngine:
         while not self._speech_queue.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self._speech_queue.get_nowait()
-        self.cast.save()
-        self.memory.save()
+        await asyncio.to_thread(self.cast.save)
+        await asyncio.to_thread(self.memory.save)
         recap = None
         if self.progression is not None:
             recap = self.progression.on_stream_stop()
@@ -363,8 +374,43 @@ class StreamEngine:
             return
         with contextlib.suppress(RuntimeError):
             self._event_loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(self.bus.publish("pacer.cancel_pending", {}))
+                self._track_bg_coro,
+                self.bus.publish("pacer.cancel_pending", {}),
             )
+
+    def _on_task_done(self, bucket: set[asyncio.Task[Any]], task: asyncio.Task[Any]) -> None:
+        bucket.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("Background task failed: %s", exc, exc_info=exc)
+
+    def _track_bg_coro(self, coro: Any) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(lambda t: self._on_task_done(self._bg_tasks, t))
+        return task
+
+    def _schedule_client_close(self, target: Any) -> None:
+        if target is None or not hasattr(target, "aclose"):
+            return
+        try:
+            asyncio.get_running_loop()
+            coro = target.aclose()
+            if inspect.iscoroutine(coro):
+                self._track_bg_coro(coro)
+        except RuntimeError:
+            pass
+
+    async def aclose(self) -> None:
+        """Close owned async HTTP client pools on app shutdown."""
+        for target in (self.client, self.stt):
+            if target is not None and hasattr(target, "aclose"):
+                with contextlib.suppress(Exception):
+                    res = target.aclose()
+                    if inspect.isawaitable(res):
+                        await res
 
     async def _feature_tick_loop(self) -> None:
         while self.state.is_live:
@@ -380,7 +426,7 @@ class StreamEngine:
                     {"type": "state_update", "payload": self.state.to_ws_payload()},
                 )
             if self.progression is not None and self._tick_counter % 60 == 0:
-                self.progression.record_live_minute()
+                await asyncio.to_thread(self.progression.record_live_minute)
                 await self.bus.publish("ws.broadcast", {"type": "progression_update", "payload": self.progression.to_payload()})
 
     async def _run_live_tick(self, bypass_cooldown_for_voice: bool = False) -> float:
@@ -653,10 +699,11 @@ class StreamEngine:
             return False
         return not is_local_api_url(self.config.api_base_url)
 
-    def _spawn_live_tick_task(self, bypass_cooldown_for_voice: bool) -> None:
+    def _spawn_live_tick_task(self, bypass_cooldown_for_voice: bool) -> asyncio.Task[Any]:
         task = asyncio.create_task(self._run_live_tick(bypass_cooldown_for_voice=bypass_cooldown_for_voice))
         self._inflight_tasks.add(task)
-        task.add_done_callback(self._inflight_tasks.discard)
+        task.add_done_callback(lambda t: self._on_task_done(self._inflight_tasks, t))
+        return task
 
     async def _main_loop(self) -> None:
         while self.state.is_live:
@@ -684,9 +731,7 @@ class StreamEngine:
 
                 if not self._inflight_tasks:
                     # Run first/idle tick via tracked task so an overlapping voice request can fire while it runs
-                    first_task = asyncio.create_task(self._run_live_tick(bypass_cooldown_for_voice=False))
-                    self._inflight_tasks.add(first_task)
-                    first_task.add_done_callback(self._inflight_tasks.discard)
+                    first_task = self._spawn_live_tick_task(bypass_cooldown_for_voice=False)
                     while not first_task.done() and self.state.is_live:
                         if (
                             not self._speech_queue.empty()

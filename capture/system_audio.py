@@ -40,7 +40,11 @@ class _Win32CoreAudioMeter:
         self._meter_ptr = ctypes.c_void_p()
         self._get_peak_fn: Any = None
         self._com_inited = False
-        self._init_com()
+        try:
+            self._init_com()
+        except Exception:
+            self.close()
+            raise
 
     def _init_com(self) -> None:
         if sys.platform != "win32":

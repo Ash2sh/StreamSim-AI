@@ -13,9 +13,8 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
   - Built-in **Privacy Guard** (`capture/privacy_guard.py`) with a configurable denylist (password managers, banking sites, incognito/private windows, DRM apps) that pauses screen capture while sensitive windows are focused (voice-only continues safely), plus a **Windows Startup Port/Orphan Guard** (`core/port_guard.py`) that recovers stale StreamSim-AI processes cleanly.
   - Listens continuously via `sounddevice` using a pure-NumPy 70 Hz high-pass adaptive RMS Voice Activity Detector (VAD)—with **zero microphone auto-muting** during TTS playback.
   - Includes an offline **Demo Mode** (`--demo`) for testing chat pacing, donations, challenges, and progression without an API key.
-- **Self-Guided Dynamic Visual Focus (`next_focus`):**
-  - The AI model can emit `next_focus` to steer what UI element, dialog, HUD counter, or character action to inspect on the next tick.
-  - Triggers at most **one forced frame refresh** (`force=True`) per unchanged static-screen streak when a new `next_focus` appears, while `VISUAL REACTION PRIORITY` keeps chat messages grounded in concrete visible details rather than generic filler.
+- **Context-Aware Visual Focus:**
+  - Guides the AI to react to concrete on-screen details (HUD counters, errors, dialog, gameplay moments) via `scene_summary` and `active_window` tracking without inventing changes when `screen_unchanged` is true.
 - **Living Viewer Cast, Relationship Depth, Memory & Channel Progression:**
   - Procedurally generates a fresh cast of regulars and a moderator from `data/usernames.csv` on new installs or resets, with persistent community tiers (`newcomer` → `familiar` → `regular` / `mod`), **relationship bond depth** (`stranger` → `acquaintance` → `regular` → `companion`) with a **Sincerity Gate** (`core/sincerity.py`) for serious/personal topics, balanced `Natural + Pooled` turn rotation, and per-viewer `personal_notes`.
   - Cooldown-aware, keyword-triggered, sticky long-term memory (`stream_memory.json`) with quote-stripping, spaced-back archive summarization (`core/memory_summarizer.py`), and a Dashboard **Saved Memories** manager (`/api/memories`).
@@ -24,11 +23,10 @@ An ultra-lightweight Windows 10/11 desktop livestream simulator that reacts in r
   - Full-monitor frameless Edge WebView2 overlay using Win32 `LWA_COLORKEY` + `WS_EX_NOACTIVATE` in live click-through mode, `LWA_ALPHA` in interactive Edit Mode, `WDA_EXCLUDEFROMCAPTURE` (with capture-mask fallback) to prevent LLM self-feedback, and a periodic Z-order/transparency watchdog for fullscreen apps.
   - Draggable and resizable widgets (**Chat**, **Stats/Hype Bar**, **Donations**, **Challenges**, and standalone **AI-Driven Twitch Polls**) with **60+ animated 7TV `.webp` emotes** (mood-based rotation + **7TV zero-width emote stacking**), **automatic Twitch-style `@user` reply headers**, subtle **7TV-style name paints**, `/me` action styling, SVG badges (`mod`, `vip`, `sub`, `prime`, `founder`), 3-tier donation alerts, and a strict 40-node DOM cap (`overlay/web/widgets/chat.js`).
   - Works directly as an **OBS Browser Source** at `http://127.0.0.1:8765/overlay`.
-- **4-Tab Consumer Dashboard (`/dashboard`):**
-  - **Live:** Stream start/stop, mic mute, Demo Mode toggle, overlay edit/reset controls, active challenge controls, session goals, live activity feed, and end-of-stream recap.
-  - **Progression & Achievements:** Rank perks, level XP progress bar, lifetime stats, and achievement grid.
-  - **Settings:** Streamer persona & safe resets, **Family-Friendly Mode** (top-priority prompt override + built-in RU/EN profanity/NSFW filter), **Webcam Toggle** (`has_camera`), **Manual STT Model Management** (installed status, explicit Download/Install progress bar, pre-stream live mic test, and in-memory loading banner), **System Audio Awareness** (`system_audio_enabled`), AI provider presets (with `/no_think` & `<think>` handling for local reasoning models and 429 retry backoff) & connection tester, STT/VAD tuning & live mic meter, TTS/SFX controls (with bracket/URL/markdown/Zalgo TTS sanitization), capture/language/context settings, and editable global hotkeys.
-  - **Advanced:** Editable system prompt sections (with one-click defaults while protecting the JSON output contract) and a gated Developer Debug Mode toggle.
+- **3-Tab Studio Dashboard (`/dashboard`, v1.5.0):**
+  - **Live:** Broadcast stage with readiness indicator, inline stream topic quick-editor, Go Live / End Stream, mic mute & live meter, Demo Mode popover, overlay edit/reset controls, active challenge controls, session goals, live activity feed, and end-of-stream recap.
+  - **Progression:** Rank perks, level XP progress bar, lifetime stats, and achievement grid.
+  - **Settings:** Categorized sub-navigation (**Channel & Persona**, **Voice & AI**, **Audio & Alerts**, **Screen & Privacy**, **Shortcuts**, and **Advanced** with system prompt editor, Saved Stream Memories manager, and gated Developer Debug Mode) plus a floating unsaved-changes bar.
 - **Local & Cloud OpenAI-Compatible AI Support:**
   - Built-in presets for **OpenAI**, **OpenRouter**, **Google Gemini (OpenAI API)**, **Groq**, **Ollama (Local)**, **LM Studio (Local)**, and any custom OpenAI-compatible endpoint (including **Gemma 4** and empty-key `localhost` / `127.0.0.1` servers).
 
@@ -142,7 +140,7 @@ Writable runtime files (`config.json`, `viewers.json`, `stream_memory.json`, `pr
 - `ai/` — OpenAI-compatible `LLMClient` with `is_local_api_url` (`client.py`), static/cache-friendly prompt assembly & token-optimized user snapshots (`prompts.py`), Pydantic response schemas (`schemas.py`), `TurnDetector` (`turn_detector.py`), and multi-mode `SpeechToText` (`stt.py`).
 - `capture/` — Single-context `mss` `ScreenCapturer` with 64×36 zonal color-aware diffing (`screen.py`), `PrivacyGuard` (`privacy_guard.py`), `window_info.py`, `system_audio.py`, and ring-buffered NumPy high-pass `AudioCapturer` (`audio.py`).
 - `media/` — Sequential `MediaQueue` (`sound.py`) using `pygame.mixer.init()` and async `edge-tts` synthesis (`tts.py`).
-- `overlay/` — Win32 `OverlayController` (`window.py`) and web UI assets in `overlay/web/` (`overlay.html`, `overlay.css`, `overlay.js`, `dashboard.html`, `widgets/chat.js`, `widgets/donations.js`, `widgets/challenges.js`).
+- `overlay/` — Win32 `OverlayController` (`window.py`) and web UI assets in `overlay/web/` (`overlay.html`, `overlay.css`, `overlay.js`, `dashboard.html`, `dashboard.css`, `dashboard.js`, `widgets/chat.js`, `widgets/donations.js`, `widgets/challenges.js`, `widgets/polls.js`).
 - `scripts/` — Asset downloader (`fetch_assets.py`), performance/compliance benchmark (`bench_perf.py`), and PyInstaller release builder (`build_exe.ps1`).
 
 ### Tech Stack

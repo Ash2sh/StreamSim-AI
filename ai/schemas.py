@@ -94,6 +94,7 @@ _LEAKED_OPENS_THREAD_RE = re.compile(
     r'[\s,;(\["\']*["\']?opens_thread["\']?\s*[:=]\s*(true|false)[\s,;\])"\']*',
     re.IGNORECASE,
 )
+_PUNCT_SPACE_RE = re.compile(r"\s+([?!.,])")
 
 
 class ChatMessageOut(BaseModel):
@@ -121,7 +122,7 @@ class ChatMessageOut(BaseModel):
         matches = _LEAKED_OPENS_THREAD_RE.findall(text)
         if matches:
             text = _LEAKED_OPENS_THREAD_RE.sub(" ", text).strip()
-            text = re.sub(r"\s+([?!.,])", r"\1", text).rstrip(",; ").strip()
+            text = _PUNCT_SPACE_RE.sub(r"\1", text).rstrip(",; ").strip()
             cleaned["text"] = text
             if any(m.lower() == "true" for m in matches) and not cleaned.get("opens_thread"):
                 cleaned["opens_thread"] = True

@@ -864,3 +864,46 @@ def test_emotes_meta_endpoint(tmp_data_dir: Path) -> None:
     assert "cvHazmat" in data["zero_width"]
 
 
+def test_v150_version_and_dashboard_hygiene() -> None:
+    import config
+
+    assert config.APP_VERSION == "1.5.0"
+    web_dir = Path(__file__).resolve().parent.parent / "overlay" / "web"
+    dash_css = (web_dir / "dashboard.css").read_text(encoding="utf-8")
+    dash_html = (web_dir / "dashboard.html").read_text(encoding="utf-8")
+    for dead_sel in (".page-intro", ".pref-control-auto", ".status-dot.muted"):
+        assert dead_sel not in dash_css
+    assert "data-dirty-track" not in dash_html
+
+
+def test_websocket_disconnect_cleans_up_active_clients(tmp_data_dir: Path, monkeypatch) -> None:
+    from fastapi import WebSocketDisconnect
+    from core.ws_server import ConnectionManager
+
+    app = _make_test_app(tmp_data_dir, debug_mode=False)
+
+    async def _boom_send(self, ws, data=None):
+        raise WebSocketDisconnect(code=1006)
+
+    # Simulate disconnect during initial burst by failing send_json on WebSocket
+    from starlette.websockets import WebSocket
+
+    orig_send_json = WebSocket.send_json
+
+    async def _fail_second(self, data, mode="text"):
+        if data.get("type") == "layout_update":
+            raise WebSocketDisconnect(code=1006)
+        return await orig_send_json(self, data, mode=mode)
+
+    monkeypatch.setattr(WebSocket, "send_json", _fail_second)
+    client = TestClient(app)
+    with client.websocket_connect("/ws"):
+        pass
+
+    # Subsequent connection succeeds without stale dead sockets in ConnectionManager
+    monkeypatch.setattr(WebSocket, "send_json", orig_send_json)
+    with client.websocket_connect("/ws") as ws2:
+        msg = ws2.receive_json()
+        assert msg["type"] == "state_update"
+
+

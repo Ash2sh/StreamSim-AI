@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import inspect
 import logging
 from typing import Any, Optional
 
@@ -83,6 +84,10 @@ def create_app(
     async def lifespan(_app: FastAPI):
         yield
         await ws_mgr.close_all()
+        if hasattr(engine, "aclose"):
+            res = engine.aclose()
+            if inspect.isawaitable(res):
+                await res
 
     app = FastAPI(title="StreamSim-AI", version=APP_VERSION, lifespan=lifespan)
 
@@ -102,43 +107,35 @@ def create_app(
     if widgets_dir.exists():
         app.mount("/widgets", StaticFiles(directory=str(widgets_dir)), name="widgets")
 
+    async def _read_web_file(filename: str, fallback: str = "") -> str:
+        p = web_dir / filename
+        if not p.exists():
+            return fallback
+        return await asyncio.to_thread(p.read_text, encoding="utf-8")
+
     @app.get("/overlay", response_class=HTMLResponse)
     async def get_overlay() -> HTMLResponse:
-        p = web_dir / "overlay.html"
-        if not p.exists():
-            return HTMLResponse("<html><body>Overlay not built yet.</body></html>")
-        return HTMLResponse(p.read_text(encoding="utf-8"))
+        return HTMLResponse(await _read_web_file("overlay.html", "<html><body>Overlay not built yet.</body></html>"))
 
     @app.get("/dashboard", response_class=HTMLResponse)
     async def get_dashboard() -> HTMLResponse:
-        p = web_dir / "dashboard.html"
-        if not p.exists():
-            return HTMLResponse("<html><body>Dashboard not built yet.</body></html>")
-        return HTMLResponse(p.read_text(encoding="utf-8"))
+        return HTMLResponse(await _read_web_file("dashboard.html", "<html><body>Dashboard not built yet.</body></html>"))
 
     @app.get("/overlay.css")
     async def get_overlay_css() -> HTMLResponse:
-        p = web_dir / "overlay.css"
-        content = p.read_text(encoding="utf-8") if p.exists() else ""
-        return HTMLResponse(content, media_type="text/css")
+        return HTMLResponse(await _read_web_file("overlay.css"), media_type="text/css")
 
     @app.get("/overlay.js")
     async def get_overlay_js() -> HTMLResponse:
-        p = web_dir / "overlay.js"
-        content = p.read_text(encoding="utf-8") if p.exists() else ""
-        return HTMLResponse(content, media_type="application/javascript")
+        return HTMLResponse(await _read_web_file("overlay.js"), media_type="application/javascript")
 
     @app.get("/dashboard.css")
     async def get_dashboard_css() -> HTMLResponse:
-        p = web_dir / "dashboard.css"
-        content = p.read_text(encoding="utf-8") if p.exists() else ""
-        return HTMLResponse(content, media_type="text/css")
+        return HTMLResponse(await _read_web_file("dashboard.css"), media_type="text/css")
 
     @app.get("/dashboard.js")
     async def get_dashboard_js() -> HTMLResponse:
-        p = web_dir / "dashboard.js"
-        content = p.read_text(encoding="utf-8") if p.exists() else ""
-        return HTMLResponse(content, media_type="application/javascript")
+        return HTMLResponse(await _read_web_file("dashboard.js"), media_type="application/javascript")
 
     @app.get("/api/emotes")
     async def get_emotes() -> dict[str, str]:
@@ -151,7 +148,7 @@ def create_app(
     @app.post("/api/emotes/refresh")
     async def refresh_emotes() -> dict[str, Any]:
         mgr = get_emote_manager()
-        mgr.reload()
+        await asyncio.to_thread(mgr.reload)
         return {"count": len(mgr.get_all_emotes())}
 
     @app.get("/api/config")
@@ -170,7 +167,7 @@ def create_app(
         updated = AppConfig.model_validate(merged)
         for field_name in AppConfig.model_fields:
             setattr(config, field_name, getattr(updated, field_name))
-        save_config(config)
+        await asyncio.to_thread(save_config, config)
 
         # Hot-reload live subsystems
         engine.apply_config(config)
@@ -222,7 +219,7 @@ def create_app(
             if key in merged and isinstance(rect, dict):
                 merged[key].update(rect)
         config.widget_layout = WidgetLayout.model_validate(merged)
-        save_config(config)
+        await asyncio.to_thread(save_config, config)
         payload = config.widget_layout.model_dump()
         await bus.publish("ws.broadcast", {"type": "layout_update", "payload": payload})
         return payload
@@ -230,7 +227,7 @@ def create_app(
     @app.post("/api/overlay/layout/reset")
     async def reset_overlay_layout() -> dict[str, Any]:
         config.widget_layout = WidgetLayout()
-        save_config(config)
+        await asyncio.to_thread(save_config, config)
         payload = config.widget_layout.model_dump()
         await bus.publish("ws.broadcast", {"type": "layout_update", "payload": payload})
         return payload
@@ -282,8 +279,9 @@ def create_app(
 
     @app.get("/api/stt/models")
     async def get_stt_models() -> dict[str, Any]:
+        models = await asyncio.to_thread(model_mgr.list_models)
         return {
-            "models": model_mgr.list_models(),
+            "models": models,
             "download": model_mgr.status(),
             "load_state": getattr(engine.stt, "load_state", "unloaded"),
         }
@@ -307,9 +305,10 @@ def create_app(
     @app.get("/api/turn/status")
     async def get_turn_status() -> dict[str, Any]:
         det_status = engine.turn_detector.status_dict()
+        installed = await asyncio.to_thread(turn_mgr.is_installed)
         return {
             "enabled": bool(config.smart_turn_enabled),
-            "installed": turn_mgr.is_installed() or bool(det_status.get("installed")),
+            "installed": installed or bool(det_status.get("installed")),
             "detector": det_status,
             "download": turn_mgr.status(),
         }
@@ -364,8 +363,13 @@ def create_app(
 
     @app.get("/api/devices")
     async def get_devices() -> dict[str, Any]:
-        monitors = engine.screen.list_monitors() if engine.screen else [{"index": 1, "name": "Primary Monitor"}]
-        return {"microphones": list_microphones(), "monitors": monitors}
+        monitors = (
+            await asyncio.to_thread(engine.screen.list_monitors)
+            if engine.screen
+            else [{"index": 1, "name": "Primary Monitor"}]
+        )
+        mics = await asyncio.to_thread(list_microphones)
+        return {"microphones": mics, "monitors": monitors}
 
     @app.get("/api/progression")
     async def get_progression() -> dict[str, Any]:
@@ -382,7 +386,7 @@ def create_app(
     @app.post("/api/prompts/reset")
     async def api_prompts_reset() -> dict[str, Any]:
         config.prompt_overrides = PromptOverrides()
-        save_config(config)
+        await asyncio.to_thread(save_config, config)
         engine.apply_config(config)
         return {"reset": True, "prompt_overrides": config.prompt_overrides.model_dump()}
 
@@ -394,16 +398,16 @@ def create_app(
         if body.get("reset_memory"):
             memory.entries.clear()
             memory._rebuild_index()
-            memory.save()
+            await asyncio.to_thread(memory.save)
             wiped.append("memory")
         if body.get("reset_viewers"):
             cast.viewers = _seed_regulars()
             cast.promoted_recent.clear()
             cast.drain_promotions()
-            cast.save()
+            await asyncio.to_thread(cast.save)
             wiped.append("viewers")
         if body.get("reset_progression") and progression is not None:
-            progression.reset()
+            await asyncio.to_thread(progression.reset)
             await bus.publish("ws.broadcast", {"type": "progression_update", "payload": progression.to_payload()})
             wiped.append("progression")
         state.reset_context()
@@ -445,7 +449,7 @@ def create_app(
             )
         )
         if needs_local_stt and getattr(engine.stt, "_local_model", None) is None:
-            if not model_mgr.is_installed(config.local_whisper_model):
+            if not await asyncio.to_thread(model_mgr.is_installed, config.local_whisper_model):
                 return JSONResponse(
                     status_code=409,
                     content={
@@ -615,14 +619,14 @@ def create_app(
         )
         if not ok:
             raise HTTPException(status_code=404, detail="Memory index out of range")
-        memory.save()
+        await asyncio.to_thread(memory.save)
         return {"updated": index, "entries": memory.list_entries()}
 
     @app.delete("/api/memories/{index}")
     async def delete_memory_entry(index: int) -> dict[str, Any]:
         if not memory.delete_entry(index):
             raise HTTPException(status_code=404, detail="Memory index out of range")
-        memory.save()
+        await asyncio.to_thread(memory.save)
         return {"deleted": index, "count": len(memory.entries)}
 
     @app.get("/api/debug/memory")
@@ -651,7 +655,7 @@ def create_app(
         tags = body.get("tags") or []
         importance = int(body.get("importance", 3))
         entry = memory.add_memory(summary=summary, tags=tags, importance=importance)
-        memory.save()
+        await asyncio.to_thread(memory.save)
         return {"added": entry.summary, "count": len(memory.entries)}
 
     @app.delete("/api/debug/memory/{index}")
@@ -659,10 +663,10 @@ def create_app(
         _require_debug()
         if index < 0 or index >= len(memory.entries):
             raise HTTPException(status_code=404, detail="Memory index out of range")
-        removed = memory.entries.pop(index)
-        memory._rebuild_index()
-        memory.save()
-        return {"deleted": removed.summary, "count": len(memory.entries)}
+        removed_summary = memory.entries[index].summary
+        memory.delete_entry(index)
+        await asyncio.to_thread(memory.save)
+        return {"deleted": removed_summary, "count": len(memory.entries)}
 
     @app.get("/api/debug/viewers")
     async def get_debug_viewers() -> dict[str, Any]:
@@ -694,43 +698,46 @@ def create_app(
         if username not in cast.viewers:
             raise HTTPException(status_code=404, detail="Viewer not found")
         cast.viewers.pop(username)
-        cast.save()
+        await asyncio.to_thread(cast.save)
         return {"deleted": username}
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
         await ws_mgr.connect(ws)
-        await ws.send_json({"type": "state_update", "payload": state.to_ws_payload()})
-        await ws.send_json({"type": "layout_update", "payload": config.widget_layout.model_dump()})
-        if progression is not None:
-            await ws.send_json({"type": "progression_update", "payload": progression.to_payload()})
-        if overlay_ctrl is not None:
-            await ws.send_json({"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
-        if state.active_poll is not None:
-            await ws.send_json({"type": "poll_update", "payload": state.active_poll.to_dict()})
-        await ws.send_json(
-            {
-                "type": "stt_status",
-                "payload": {
-                    "state": getattr(engine.stt, "load_state", "unloaded"),
-                    "model": getattr(engine.stt, "local_whisper_model", config.local_whisper_model),
-                },
-            }
-        )
-        await ws.send_json(
-            {
-                "type": "turn_status",
-                "payload": {
-                    "enabled": bool(config.smart_turn_enabled),
-                    "installed": turn_mgr.is_installed() or bool(engine.turn_detector.status_dict().get("installed")),
-                    "detector": engine.turn_detector.status_dict(),
-                },
-            }
-        )
         try:
+            await ws.send_json({"type": "state_update", "payload": state.to_ws_payload()})
+            await ws.send_json({"type": "layout_update", "payload": config.widget_layout.model_dump()})
+            if progression is not None:
+                await ws.send_json({"type": "progression_update", "payload": progression.to_payload()})
+            if overlay_ctrl is not None:
+                await ws.send_json({"type": "overlay_mode", "payload": overlay_ctrl.mode_payload()})
+            if state.active_poll is not None:
+                await ws.send_json({"type": "poll_update", "payload": state.active_poll.to_dict()})
+            await ws.send_json(
+                {
+                    "type": "stt_status",
+                    "payload": {
+                        "state": getattr(engine.stt, "load_state", "unloaded"),
+                        "model": getattr(engine.stt, "local_whisper_model", config.local_whisper_model),
+                    },
+                }
+            )
+            turn_installed = await asyncio.to_thread(turn_mgr.is_installed)
+            await ws.send_json(
+                {
+                    "type": "turn_status",
+                    "payload": {
+                        "enabled": bool(config.smart_turn_enabled),
+                        "installed": turn_installed or bool(engine.turn_detector.status_dict().get("installed")),
+                        "detector": engine.turn_detector.status_dict(),
+                    },
+                }
+            )
             while True:
                 await ws.receive_text()
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
             ws_mgr.disconnect(ws)
 
     return app

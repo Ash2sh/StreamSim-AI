@@ -56,6 +56,23 @@ try {
         --exclude-module transformers `
         --exclude-module scipy `
         --exclude-module matplotlib `
+        --exclude-module tkinter `
+        --exclude-module _tkinter `
+        --exclude-module unittest `
+        --exclude-module pydoc `
+        --exclude-module doctest `
+        --exclude-module lib2to3 `
+        --exclude-module pdb `
+        --exclude-module bdb `
+        --exclude-module xmlrpc `
+        --exclude-module turtle `
+        --exclude-module idlelib `
+        --exclude-module turtledemo `
+        --exclude-module setuptools `
+        --exclude-module pkg_resources `
+        --exclude-module sqlite3 `
+        --exclude-module numpy.f2py `
+        --exclude-module numpy.testing `
         main.py
 
     if ($LASTEXITCODE -ne 0) {

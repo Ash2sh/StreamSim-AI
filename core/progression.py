@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -254,7 +255,7 @@ class ProgressionManager:
             self.unlock_achievement("mega_whale")
         self._update_goal("goal_dono", int(round(amount)), additive=True)
         self.add_xp(max(15, int(amount * 2)), reason=f"${amount:.0f} from {user}")
-        self.save()
+        await asyncio.to_thread(self.save)
 
     async def _on_challenge(self, payload: dict[str, Any]) -> None:
         status = str(payload.get("status", ""))
@@ -272,13 +273,13 @@ class ProgressionManager:
             self._update_goal("goal_chal", 1, additive=True)
             streak_bonus = (self.store.challenge_streak - 1) * 15
             self.add_xp(50 + streak_bonus, reason=f"Challenge Won: {title}")
-            self.save()
+            await asyncio.to_thread(self.save)
         elif status == "failed":
             self.store.total_challenges_failed += 1
             self.store.challenge_streak = 0
             self._session_fails += 1
             self._push_activity("challenge", f"Challenge Failed: {title}")
-            self.save()
+            await asyncio.to_thread(self.save)
 
     def to_payload(self) -> dict[str, Any]:
         xp_cur, xp_next = self._level_progress()

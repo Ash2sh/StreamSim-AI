@@ -24,25 +24,42 @@ Core internal events:
 - `challenge.updated` -> `{"status": str, "title": str, "description": str, "remaining_sec": int, "reward_usd": float}`
 - `chat.queued` -> `{"messages": list[dict], "hype": int}`
 - `echo.burst` -> `{"tokens": list[str], "count": int}`
+- `sfx.play` -> `{"file": str}`
+- `tts.spoken` -> `{"text": str, "ts": float}`
+- `llm.inflight` -> `{"active": bool}`
+- `pacer.cancel_pending` -> `{}`
 
 ## 4. WebSocket Protocol (`ws://127.0.0.1:8765/ws`)
 Envelope: `{"type": "<event_type>", "payload": {...}}`
-- `chat_message`: `{user, tier, badges, color, text, is_echo}`
-- `state_update`: `{viewers, hype, donations_total, is_live, mic_muted, demo_mode, stream_context}`
+- `chat_message`: `{msg_id, user, tier, badges, color, text, is_echo, name_paint?}`
+- `chat_delete`: `{msg_id, user}`
+- `state_update`: `{viewers, peak_viewers, session_elapsed_sec, hype, donations_total, is_live, mic_muted, demo_mode, chat_paused, mood, stream_context, active_challenge}`
 - `donation_show`: `{id, user, amount, tier, text, gif_url}`
 - `donation_hide`: `{id}`
 - `challenge_update`: `{status, title, description, remaining_sec, reward_usd}`
-- `overlay_mode`: `{edit_mode, visible, scale, opacity}`
-- `system_toast`: `{level, message}`
-- `debug_event` *(ONLY emitted when `debug_mode == true`)*: `{scene_summary, dispatched_events, retrieved_memories, promoted_viewers, raw_json, frame_diff_skipped}`
+- `poll_update` / `poll_clear`: `{poll_id, question, options, votes, percentages, total_votes, remaining_sec, ended, winner_index}`
+- `layout_update`: `{chat, donation, challenge, stats, poll}`
+- `overlay_mode`: `{edit_mode, visible, scale, opacity, exclude_from_capture, hotkeys}`
+- `progression_update`: `{xp, level, level_xp, level_xp_next, rank, ...}`
+- `stt_status` / `stt_download_progress` / `turn_status` / `turn_download_progress`
+- `system_toast`: `{message}`
+- `debug_event` *(ONLY emitted when `debug_mode == true`)*: `{scene_summary, dispatched_events, retrieved_memories, promoted_viewers, raw_json, frame_diff_skipped, llm_error, llm_timed_out}`
 
 ## 5. HTTP Endpoints
-- `GET /overlay`, `GET /dashboard`
+- `GET /overlay`, `GET /dashboard`, `GET /overlay.{css,js}`, `GET /dashboard.{css,js}`
 - `GET /api/config`, `POST /api/config`
-- `GET /api/devices`
-- `POST /api/stream/start`, `POST /api/stream/stop`, `POST /api/stream/reset-context`
+- `GET /api/overlay/layout`, `POST /api/overlay/layout`, `POST /api/overlay/layout/reset`, `POST /api/overlay/edit-mode`
+- `GET /api/emotes`, `GET /api/emotes/meta`, `POST /api/emotes/refresh`
+- `GET /api/devices`, `GET /api/audio/level`, `POST /api/audio/test-tts`, `POST /api/test-connection`
+- `GET /api/stt/models`, `POST /api/stt/models/install`, `GET /api/stt/status`
+- `GET /api/turn/status`, `POST /api/turn/install`
+- `GET /api/progression`, `GET /api/memories`, `PUT /api/memories/{index}`, `DELETE /api/memories/{index}`
+- `GET /api/prompts/defaults`, `POST /api/prompts/reset`, `POST /api/data/reset`
+- `POST /api/stream/start`, `POST /api/stream/stop`, `POST /api/stream/mic-mute`, `POST /api/stream/context`, `POST /api/stream/reset-context`
+- `POST /api/challenge/complete`, `POST /api/challenge/fail`
 - **Debug-only (`403` when `debug_mode == false`):**
-  - `GET /api/metrics`
+  - `GET /api/metrics`, `GET /api/debug/state`, `GET /api/debug/viewers`, `DELETE /api/debug/viewers/{username}`
+  - `GET /api/debug/memory`, `POST /api/debug/memory`, `DELETE /api/debug/memory/{index}`
   - `POST /api/test/{event}` (`donation`, `mega_donation`, `hype_spike`, `challenge`, `chat_burst`)
 
 ## 6. Global Hotkeys (Configurable via `config.json` / Dashboard, VK-code layout-independent)

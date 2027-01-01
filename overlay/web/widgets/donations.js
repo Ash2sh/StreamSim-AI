@@ -5,7 +5,7 @@
     const esc = window.OverlayWidgets.escapeHtml;
     const tier = esc(p.tier || "tier1");
     const amount = Number(p.amount || 0).toFixed(0);
-    const gifUrl = esc(p.gif_url || "/assets/gifs/tier1_clap.webp");
+    const gifUrl = esc(p.gif_url || "/assets/emotes/Clap.webp");
     const user = esc(p.user || "Anonymous").toUpperCase();
 
     slot.className = `donation-slot ${tier}`;

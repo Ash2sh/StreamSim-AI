@@ -125,3 +125,26 @@ async def test_challenges_context_encourages_proposal_on_high_hype_and_tracks_co
     ctx_ready = feat.get_context_state(state)
     assert ctx_ready["cooldown_ready"] is True
     assert ctx_ready["proposal_encouraged"] is True
+
+
+def test_donation_gifs_deduplicated_and_point_to_existing_emotes() -> None:
+    import json
+    from pathlib import Path
+    from core.features.donations import _pick_gif_for_tier
+
+    root = Path(__file__).resolve().parent.parent
+    gifs_dir = root / "overlay" / "web" / "assets" / "gifs"
+    assert list(gifs_dir.glob("*.webp")) == []
+
+    manifest = json.loads((gifs_dir / "gifs_manifest.json").read_text(encoding="utf-8"))
+    for tier in ("tier1", "tier2", "tier3"):
+        urls = manifest.get(tier, [])
+        assert len(urls) >= 2
+        for url in urls:
+            assert url.startswith("/assets/emotes/")
+            assert (root / "overlay" / "web" / url.lstrip("/")).exists()
+
+    for tier in ("tier1", "tier2", "tier3"):
+        picked = _pick_gif_for_tier(tier)
+        assert picked.startswith("/assets/emotes/")
+        assert (root / "overlay" / "web" / picked.lstrip("/")).exists()

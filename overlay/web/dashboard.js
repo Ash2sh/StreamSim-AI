@@ -7,6 +7,9 @@ let configSnapshot = {};
 let sttModelsCache = [];
 let wsReconnectDelay = 2000;
 let activeHotkeyRecorder = null;
+let micPollInFlight = false;
+let sttHideTimer = null;
+let turnHideTimer = null;
 
 const TRACKED_INPUT_IDS = [
   "streamer_name",
@@ -326,7 +329,7 @@ async function loadAll() {
   byId("local_whisper_model").value = cfg.local_whisper_model || "tiny.en";
   const sttLangEl = byId("stt_language");
   const sttLangVal = cfg.stt_language || "en";
-  if (sttLangEl && Array.isArray(sttLangEl.options) && !Array.from(sttLangEl.options).some((o) => o.value === sttLangVal)) {
+  if (sttLangEl && sttLangEl.options && !Array.from(sttLangEl.options).some((o) => o.value === sttLangVal)) {
     const opt = document.createElement("option");
     opt.value = sttLangVal;
     opt.textContent = sttLangVal;
@@ -439,6 +442,10 @@ function updateSttDownloadUI(dl) {
   const bar = byId("stt-dl-bar");
   const msg = byId("stt-dl-msg");
   if (!wrap || !bar || !msg) return;
+  if (sttHideTimer) {
+    clearTimeout(sttHideTimer);
+    sttHideTimer = null;
+  }
   if (dl.state === "downloading" || dl.state === "error") {
     wrap.classList.remove("hidden");
     bar.style.width = `${dl.progress || 0}%`;
@@ -447,7 +454,7 @@ function updateSttDownloadUI(dl) {
     wrap.classList.remove("hidden");
     bar.style.width = "100%";
     msg.textContent = dl.message || "Ready!";
-    setTimeout(() => wrap.classList.add("hidden"), 2500);
+    sttHideTimer = setTimeout(() => wrap.classList.add("hidden"), 2500);
   } else {
     wrap.classList.add("hidden");
   }
@@ -485,6 +492,10 @@ function updateTurnDownloadUI(dl) {
   const bar = byId("turn-dl-bar");
   const msg = byId("turn-dl-msg");
   if (!wrap || !bar || !msg) return;
+  if (turnHideTimer) {
+    clearTimeout(turnHideTimer);
+    turnHideTimer = null;
+  }
   if (dl.state === "downloading" || dl.state === "error") {
     wrap.classList.remove("hidden");
     bar.style.width = `${dl.progress || 0}%`;
@@ -493,7 +504,7 @@ function updateTurnDownloadUI(dl) {
     wrap.classList.remove("hidden");
     bar.style.width = "100%";
     msg.textContent = dl.message || "Natural pause detection ready!";
-    setTimeout(() => wrap.classList.add("hidden"), 2500);
+    turnHideTimer = setTimeout(() => wrap.classList.add("hidden"), 2500);
   } else {
     wrap.classList.add("hidden");
   }
@@ -604,6 +615,8 @@ async function safeReset(resetMemory, resetViewers, resetProgression) {
 }
 
 async function pollMicLevel() {
+  if (micPollInFlight || document.hidden) return;
+  micPollInFlight = true;
   try {
     const preview =
       !isStreamLive && (activeTabName === "live" || (activeTabName === "settings" && activeSettingsSubtab === "ai-voice"))
@@ -621,7 +634,10 @@ async function pollMicLevel() {
     if (byId("mic-rms")) byId("mic-rms").textContent = `RMS ${rms.toFixed(4)} / Thr ${thr.toFixed(4)}`;
     if (byId("mic-status")) byId("mic-status").textContent = statusLabel;
     if (byId("live-mic-fill")) byId("live-mic-fill").style.width = pct;
-  } catch (_e) {}
+  } catch (_e) {
+  } finally {
+    micPollInFlight = false;
+  }
 }
 
 function showDebugTab(tab, btn) {
@@ -975,7 +991,12 @@ function connectWS() {
   };
 
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try {
+      msg = JSON.parse(e.data);
+    } catch (_err) {
+      return;
+    }
     if (msg.type === "state_update") {
       const p = msg.payload || {};
       updateStreamControlsUI(p.is_live, p.demo_mode);

@@ -230,24 +230,22 @@ def fetch_emotes(client: httpx.Client) -> dict[str, str]:
 
 def fetch_donation_gifs() -> dict[str, list[str]]:
     GIFS_DIR.mkdir(parents=True, exist_ok=True)
-    # Map tiers to real animated 7TV WebPs downloaded locally + copy into gifs/ so each tier has dedicated clips
+    # Reference bundled animated 7TV WebPs directly in emotes/ (no duplicate copies)
     tier_sources = {
-        "tier1": [("tier1_clap.webp", "Clap"), ("tier1_jam.webp", "catJAM")],
-        "tier2": [("tier2_hype.webp", "POGGERS"), ("tier2_gigachad.webp", "GIGACHAD")],
-        "tier3": [("tier3_mega.webp", "pepeJAM"), ("tier3_omega.webp", "OMEGALUL")],
+        "tier1": ["Clap", "catJAM"],
+        "tier2": ["POGGERS", "GIGACHAD"],
+        "tier3": ["pepeJAM", "OMEGALUL"],
     }
     gifs_manifest: dict[str, list[str]] = {"tier1": [], "tier2": [], "tier3": []}
     available_emotes = [p for p in EMOTES_DIR.glob("*.webp") if _is_valid_webp(p.read_bytes())]
 
-    for tier, items in tier_sources.items():
-        for filename, preferred_emote in items:
-            dest = GIFS_DIR / filename
+    for tier, names in tier_sources.items():
+        for preferred_emote in names:
             src = EMOTES_DIR / f"{preferred_emote}.webp"
             if not src.exists() and available_emotes:
                 src = available_emotes[0]
             if src.exists():
-                dest.write_bytes(src.read_bytes())
-                gifs_manifest[tier].append(f"/assets/gifs/{filename}")
+                gifs_manifest[tier].append(f"/assets/emotes/{src.name}")
 
     (GIFS_DIR / "gifs_manifest.json").write_text(json.dumps(gifs_manifest, indent=2), encoding="utf-8")
     return gifs_manifest
@@ -302,12 +300,19 @@ def validate_all_assets() -> bool:
             logger.error("Invalid WebP emote: %s", p)
             ok = False
 
-    for p in GIFS_DIR.glob("*"):
-        if p.suffix in (".webp", ".gif"):
-            data = p.read_bytes()
-            if not (_is_valid_webp(data) or _is_valid_gif(data)):
-                logger.error("Invalid donation clip: %s", p)
-                ok = False
+    gifs_manifest_path = GIFS_DIR / "gifs_manifest.json"
+    if not gifs_manifest_path.exists():
+        logger.error("Missing gifs_manifest.json")
+        ok = False
+    else:
+        gifs_data = json.loads(gifs_manifest_path.read_text(encoding="utf-8"))
+        for tier, urls in gifs_data.items():
+            for url in urls:
+                rel = str(url).lstrip("/")
+                target = ROOT / "overlay" / "web" / rel
+                if not target.exists() or not _is_valid_webp(target.read_bytes()):
+                    logger.error("Invalid donation clip for %s: %s", tier, target)
+                    ok = False
 
     for p in SFX_DIR.glob("*.wav"):
         if not _is_valid_audio(p.read_bytes()):

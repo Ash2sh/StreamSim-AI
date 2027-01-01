@@ -110,7 +110,8 @@ html, body {
 }
 
 .overlay-root.edit-mode .donation-slot:not(.hidden) ~ .edit-placeholder,
-.overlay-root.edit-mode .challenge-slot:not(.hidden) ~ .edit-placeholder {
+.overlay-root.edit-mode .challenge-slot:not(.hidden) ~ .edit-placeholder,
+.overlay-root.edit-mode .poll-slot:not(.hidden) ~ .edit-placeholder {
   display: none;
 }
 

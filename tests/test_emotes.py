@@ -101,3 +101,31 @@ def test_emote_manager_normalize_emote_casing_dynamic_and_safe(tmp_path: Path) -
     assert mgr.normalize_emote_casing("holy cow that was clueless, ez vs kekw") == "holy cow that was clueless, ez vs kekw"
     # Exact canonical casing stays untouched
     assert mgr.normalize_emote_casing("HOLY EZ Clueless") == "HOLY EZ Clueless"
+
+
+def test_emote_manager_single_source_of_truth_sets_and_reload(tmp_path: Path, monkeypatch) -> None:
+    import core.cast as cast_mod
+    import media.tts as tts_mod
+    from core.emotes import get_emote_manager
+
+    assert not hasattr(cast_mod, "_EMOTE_NAMES_CACHE")
+    assert not hasattr(tts_mod, "_EMOTES_CACHE")
+
+    bundled = tmp_path / "bundled.json"
+    bundled.write_text(json.dumps({"KEKW": "/assets/emotes/KEKW.webp"}), encoding="utf-8")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    mgr = EmoteManager(manifest_path=bundled, cache_dir=cache_dir)
+
+    assert "KEKW" in mgr.get_emote_name_set()
+    assert "kekw" in mgr.get_emote_names_lower()
+
+    bundled.write_text(json.dumps({"KEKW": "/assets/emotes/KEKW.webp", "CustomBanger": "/assets/emotes/CustomBanger.webp"}), encoding="utf-8")
+    mgr.reload()
+    assert "CustomBanger" in mgr.get_emote_name_set()
+    assert "custombanger" in mgr.get_emote_names_lower()
+
+    monkeypatch.setattr(cast_mod, "get_emote_manager", lambda: mgr)
+    monkeypatch.setattr(tts_mod, "get_emote_manager", lambda: mgr)
+    assert cast_mod.sanitize_username("CustomBanger") is None
+    assert tts_mod.sanitize_tts_text("Nice CustomBanger play") == "Nice play"

@@ -82,6 +82,8 @@ CURATED_7TV_PACK: dict[str, tuple[str, str]] = {
 }
 
 _FALLBACK_EMOTES = ["KEKW", "OMEGALUL", "PogChamp", "catJAM", "monkaS", "Sadge", "LULW", "EZ", "Clap"]
+_WHITESPACE_SPLIT_RE = re.compile(r"(\s+)")
+_EDGE_PUNCT_RE = re.compile(r"^([^\w]*)(.+?)([^\w]*)$")
 ZERO_WIDTH_EMOTES: frozenset[str] = frozenset(
     {"cvHazmat", "SoSnowy", "IceCold", "SantaHat", "RainTime", "CandyCane", "Mask"}
 )
@@ -148,6 +150,11 @@ class EmoteManager:
         self.cache_dir = cache_dir or user_data_path("emotes_cache")
         self._bundled: dict[str, str] = {}
         self._cached: dict[str, str] = {}
+        self._merged: dict[str, str] = {}
+        self._names_sorted: list[str] = []
+        self._names_set: frozenset[str] = frozenset()
+        self._names_lower: frozenset[str] = frozenset()
+        self._lower_map: dict[str, str] = {}
         self.reload()
 
     def reload(self) -> None:
@@ -170,15 +177,27 @@ class EmoteManager:
             except Exception as exc:
                 logger.debug("Failed loading emotes cache_manifest.json: %s", exc)
 
-    def get_all_emotes(self) -> dict[str, str]:
         merged = dict(self._bundled)
         merged.update(self._cached)
         if not merged:
-            return {k: f"/assets/emotes/{k}.webp" for k in _FALLBACK_EMOTES}
-        return merged
+            merged = {k: f"/assets/emotes/{k}.webp" for k in _FALLBACK_EMOTES}
+        self._merged = merged
+        self._names_sorted = sorted(merged.keys())
+        self._names_set = frozenset(self._names_sorted)
+        self._names_lower = frozenset(k.casefold() for k in self._names_sorted)
+        self._lower_map = {k.casefold(): k for k in self._names_sorted if len(k) >= 4}
+
+    def get_all_emotes(self) -> dict[str, str]:
+        return dict(self._merged)
 
     def get_emote_names(self) -> list[str]:
-        return sorted(self.get_all_emotes().keys())
+        return list(self._names_sorted)
+
+    def get_emote_name_set(self) -> frozenset[str]:
+        return self._names_set
+
+    def get_emote_names_lower(self) -> frozenset[str]:
+        return self._names_lower
 
     def get_zero_width_emotes(self) -> list[str]:
         return sorted(ZERO_WIDTH_EMOTES)
@@ -186,18 +205,16 @@ class EmoteManager:
     def normalize_emote_casing(self, text: str) -> str:
         """Normalize mixed-case emote typos (len >= 4, >= 1 uppercase) to canonical manifest casing."""
         raw = str(text or "")
-        if not raw:
-            return raw
-        all_emotes = self.get_all_emotes()
-        lower_map = {k.casefold(): k for k in all_emotes if len(k) >= 4}
-        if not lower_map:
+        if not raw or not self._lower_map:
             return raw
 
-        parts = re.split(r"(\s+)", raw)
+        all_emotes = self._merged
+        lower_map = self._lower_map
+        parts = _WHITESPACE_SPLIT_RE.split(raw)
         for i, part in enumerate(parts):
             if not part or part.isspace() or part in all_emotes:
                 continue
-            m = re.match(r"^([^\w]*)(.+?)([^\w]*)$", part)
+            m = _EDGE_PUNCT_RE.match(part)
             if not m:
                 continue
             prefix, core, suffix = m.groups()

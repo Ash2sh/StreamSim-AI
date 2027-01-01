@@ -13,7 +13,7 @@ from capture.privacy_guard import DEFAULT_PRIVACY_DENYLIST
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 DEFAULT_API_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 DEFAULT_SERVER_HOST = "127.0.0.1"
