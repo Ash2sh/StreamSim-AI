@@ -5,7 +5,6 @@ let activeSettingsSubtab = "channel";
 let isStreamLive = false;
 let configSnapshot = {};
 let sttModelsCache = [];
-let turnStatusCache = null;
 let wsReconnectDelay = 2000;
 let activeHotkeyRecorder = null;
 
@@ -119,7 +118,14 @@ function jumpToSettings(subtab, focusId) {
   if (subtab) switchSettingsSubtab(subtab);
   if (focusId) {
     const el = byId(focusId);
-    if (el && typeof el.focus === "function") el.focus();
+    if (el) {
+      let parent = el.parentElement;
+      while (parent) {
+        if (parent.tagName === "DETAILS") parent.open = true;
+        parent = parent.parentElement;
+      }
+      if (typeof el.focus === "function") el.focus();
+    }
   }
 }
 
@@ -185,7 +191,7 @@ function updatePromptOverrideBadges() {
     if (!input || !badge) continue;
     const isModified = input.value.trim() !== (promptDefaults[key] || "").trim() && input.value.trim() !== "";
     badge.textContent = isModified ? "Modified" : "Default";
-    badge.style.color = isModified ? "#f59e0b" : "";
+    badge.style.color = isModified ? "#fbbf24" : "";
   }
 }
 
@@ -232,64 +238,48 @@ function updateStreamControlsUI(live, demoMode) {
   const txt = byId("status-text");
   const btnStart = byId("btn-start");
   const btnStop = byId("btn-stop");
+  const stage = byId("hero-stage");
   if (dot) dot.classList.toggle("live", isStreamLive);
   if (txt) txt.textContent = isStreamLive ? (demoMode ? "DEMO LIVE" : "LIVE") : "OFFLINE";
   if (btnStart) btnStart.classList.toggle("hidden", isStreamLive);
   if (btnStop) btnStop.classList.toggle("hidden", !isStreamLive);
+  if (stage) stage.classList.toggle("is-live", isStreamLive);
   updateReadinessUI();
 }
 
 function updateReadinessUI() {
-  const apiPill = byId("live-api-pill");
-  if (apiPill) {
-    const isDemo = Boolean(byId("demo_mode")?.checked);
-    const baseUrl = (byId("api_base_url")?.value || "").trim();
-    const apiKey = (byId("api_key")?.value || "").trim();
-    const modelName = (byId("model")?.value || "").trim() || "Default Model";
-    const isLocalUrl = /127\.0\.0\.1|localhost/i.test(baseUrl);
-    if (isDemo) {
-      apiPill.innerHTML = `<span class="status-dot ok"></span><span>Demo (Offline)</span>`;
-    } else if (apiKey || isLocalUrl) {
-      apiPill.innerHTML = `<span class="status-dot ok"></span><span>${escapeHtml(modelName)}</span>`;
-    } else {
-      apiPill.innerHTML = `<span class="status-dot warn"></span><span>API Key Needed</span>`;
-    }
+  const pill = byId("live-readiness-pill");
+  if (!pill) return;
+
+  const isDemo = Boolean(byId("demo_mode")?.checked);
+  const baseUrl = (byId("api_base_url")?.value || "").trim();
+  const apiKey = (byId("api_key")?.value || "").trim();
+  const isLocalUrl = /127\.0\.0\.1|localhost/i.test(baseUrl);
+  const sttMode = byId("stt_mode")?.value || "auto";
+  const modelId = byId("local_whisper_model")?.value || "tiny.en";
+  const sttItem = sttModelsCache.find((m) => m.id === modelId);
+  const needsLocalStt = !isDemo && (sttMode === "local" || (sttMode === "auto" && !(byId("stt_base_url")?.value || "").trim()));
+
+  if (!isDemo && !apiKey && !isLocalUrl) {
+    pill.className = "pill pill-interactive pill-ready-warn";
+    pill.setAttribute("data-action-subtab", "ai-voice");
+    pill.setAttribute("data-action-focus", "api_key");
+    pill.innerHTML = `<span class="status-dot warn"></span><span>Add API key to go live →</span>`;
+    return;
   }
 
-  const sttPill = byId("live-stt-pill");
-  if (sttPill) {
-    const mode = byId("stt_mode")?.value || "auto";
-    const modelId = byId("local_whisper_model")?.value || "tiny.en";
-    if (mode === "disabled") {
-      sttPill.innerHTML = `<span class="status-dot muted"></span><span>Disabled</span>`;
-    } else if (mode === "api" || mode === "direct_llm") {
-      sttPill.innerHTML = `<span class="status-dot ok"></span><span>${escapeHtml(mode)}</span>`;
-    } else {
-      const item = sttModelsCache.find((m) => m.id === modelId);
-      if (item && item.installed) {
-        sttPill.innerHTML = `<span class="status-dot ok"></span><span>${escapeHtml(modelId)} Ready</span>`;
-      } else if (item && !item.installed) {
-        sttPill.innerHTML = `<span class="status-dot warn"></span><span>${escapeHtml(modelId)} Missing</span>`;
-      } else {
-        sttPill.innerHTML = `<span class="status-dot muted"></span><span>${escapeHtml(modelId)}</span>`;
-      }
-    }
+  if (needsLocalStt && sttItem && !sttItem.installed) {
+    pill.className = "pill pill-interactive pill-ready-warn";
+    pill.setAttribute("data-action-subtab", "ai-voice");
+    pill.setAttribute("data-action-focus", "local_whisper_model");
+    pill.innerHTML = `<span class="status-dot warn"></span><span>Download voice model (${escapeHtml(modelId)}) →</span>`;
+    return;
   }
 
-  const turnPill = byId("live-turn-pill");
-  if (turnPill && turnStatusCache) {
-    const det = turnStatusCache.detector || {};
-    const isOnnx = det.mode === "onnx";
-    if (!byId("smart_turn_enabled")?.checked) {
-      turnPill.innerHTML = `<span class="status-dot muted"></span><span>Disabled</span>`;
-    } else if (isOnnx) {
-      turnPill.innerHTML = `<span class="status-dot ok"></span><span>ONNX Active</span>`;
-    } else if (turnStatusCache.installed) {
-      turnPill.innerHTML = `<span class="status-dot warn"></span><span>Heuristic</span>`;
-    } else {
-      turnPill.innerHTML = `<span class="status-dot muted"></span><span>Heuristic</span>`;
-    }
-  }
+  pill.className = "pill pill-ready-ok";
+  pill.removeAttribute("data-action-subtab");
+  pill.removeAttribute("data-action-focus");
+  pill.innerHTML = `<span class="status-dot ok"></span><span>${isDemo ? "Demo mode ready" : "Ready to go live"}</span>`;
 }
 
 async function loadAll() {
@@ -417,7 +407,7 @@ async function refreshSttModels() {
     sel.innerHTML = sttModelsCache
       .map(
         (m) =>
-          `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)} — ${m.installed ? "✓ Installed" : "Not installed"}</option>`
+          `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)} — ${m.installed ? "✓ Ready" : "Not downloaded"}</option>`
       )
       .join("");
     if (cur) sel.value = cur;
@@ -432,7 +422,7 @@ function updateSttInstallButtonState(models) {
   const item = models.find((m) => m.id === selVal);
   const btn = byId("stt-install-btn");
   if (btn && item) {
-    btn.textContent = item.installed ? "Re-verify" : "Install Model";
+    btn.textContent = item.installed ? "Re-verify" : "Download Model";
   }
 }
 
@@ -449,7 +439,7 @@ function updateSttDownloadUI(dl) {
   } else if (dl.state === "installed") {
     wrap.classList.remove("hidden");
     bar.style.width = "100%";
-    msg.textContent = dl.message || "Installed!";
+    msg.textContent = dl.message || "Ready!";
     setTimeout(() => wrap.classList.add("hidden"), 2500);
   } else {
     wrap.classList.add("hidden");
@@ -467,21 +457,19 @@ async function installSelectedSttModel() {
 
 function applyTurnStatusUI(data) {
   if (!data) return;
-  turnStatusCache = data;
   const badge = byId("turn-status-badge");
   const btn = byId("turn-install-btn");
   const det = data.detector || {};
   if (badge) {
     const isOnnx = det.mode === "onnx";
-    badge.textContent = isOnnx ? "ONNX Active" : data.enabled ? "Heuristic Fallback" : "Heuristic (Disabled)";
-    badge.style.background = isOnnx ? "rgba(16, 185, 129, 0.2)" : "rgba(255, 255, 255, 0.08)";
-    badge.style.color = isOnnx ? "#00f593" : "var(--text-secondary)";
+    badge.textContent = isOnnx ? "Enhanced Active" : data.enabled ? "Standard" : "Off";
+    badge.style.background = isOnnx ? "var(--green-soft)" : "rgba(255, 255, 255, 0.08)";
+    badge.style.color = isOnnx ? "var(--green)" : "var(--text-secondary)";
   }
   if (btn) {
-    btn.textContent = data.installed ? "Re-verify" : "Install Smart Turn v3 (~8 MB)";
+    btn.textContent = data.installed ? "Re-verify" : "Download (~8 MB)";
   }
   if (data.download) updateTurnDownloadUI(data.download);
-  updateReadinessUI();
 }
 
 function updateTurnDownloadUI(dl) {
@@ -497,7 +485,7 @@ function updateTurnDownloadUI(dl) {
   } else if (dl.state === "installed") {
     wrap.classList.remove("hidden");
     bar.style.width = "100%";
-    msg.textContent = dl.message || "Smart Turn v3 ready!";
+    msg.textContent = dl.message || "Natural pause detection ready!";
     setTimeout(() => wrap.classList.add("hidden"), 2500);
   } else {
     wrap.classList.add("hidden");
@@ -569,7 +557,7 @@ function renderProgression(p) {
           <small class="feed-kind">${escapeHtml(it.kind)}</small>
         </div>`
       )
-      .join("") || `<div class="empty-state">Go live to start earning XP and see stream activity here.</div>`;
+      .join("") || `<div class="empty-state">Go live to start earning XP and see stream moments here.</div>`;
 }
 
 function renderRecap(r) {
@@ -577,12 +565,12 @@ function renderRecap(r) {
   const card = byId("recap-card");
   card.classList.remove("hidden");
   byId("recap-grid").innerHTML = `
-    <div class="kpi"><div class="k-lbl">XP Gained</div><div class="k-val">+${escapeHtml(r.xp_gained)}</div></div>
-    <div class="kpi"><div class="k-lbl">Peak Viewers</div><div class="k-val">${escapeHtml(r.peak_viewers)}</div></div>
-    <div class="kpi"><div class="k-lbl">Donations</div><div class="k-val">$${Number(r.donations_total || 0).toFixed(2)}</div></div>
-    <div class="kpi"><div class="k-lbl">Top Donor</div><div class="k-val" style="font-size:14px;">${r.top_donor ? escapeHtml(r.top_donor) : "—"}</div></div>
-    <div class="kpi"><div class="k-lbl">Challenges</div><div class="k-val">${escapeHtml(r.challenges_won)}W / ${escapeHtml(r.challenges_failed)}L</div></div>
-    <div class="kpi"><div class="k-lbl">New Regulars</div><div class="k-val">${escapeHtml(r.new_regulars)}</div></div>
+    <div class="bento-tile"><div class="bento-label">XP Gained</div><div class="bento-value bento-value-accent">+${escapeHtml(r.xp_gained)}</div></div>
+    <div class="bento-tile"><div class="bento-label">Peak Viewers</div><div class="bento-value">${escapeHtml(r.peak_viewers)}</div></div>
+    <div class="bento-tile"><div class="bento-label">Donations</div><div class="bento-value bento-value-accent">$${Number(r.donations_total || 0).toFixed(2)}</div></div>
+    <div class="bento-tile"><div class="bento-label">Top Supporter</div><div class="bento-value" style="font-size:20px;">${r.top_donor ? escapeHtml(r.top_donor) : "—"}</div></div>
+    <div class="bento-tile"><div class="bento-label">Challenges</div><div class="bento-value" style="font-size:22px;">${escapeHtml(r.challenges_won)}W / ${escapeHtml(r.challenges_failed)}L</div></div>
+    <div class="bento-tile"><div class="bento-label">New Regulars</div><div class="bento-value">${escapeHtml(r.new_regulars)}</div></div>
   `;
 }
 
@@ -594,7 +582,7 @@ async function safeReset(resetMemory, resetViewers, resetProgression) {
   ]
     .filter(Boolean)
     .join(", ");
-  if (!confirm(`Reset ${what}? Your API settings and hotkeys will be preserved.`)) return;
+  if (!confirm(`Reset ${what}? Your API settings and shortcuts will be preserved.`)) return;
   const res = await fetch("/api/data/reset", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -625,10 +613,7 @@ async function pollMicLevel() {
     if (byId("mic-fill")) byId("mic-fill").style.width = pct;
     if (byId("mic-rms")) byId("mic-rms").textContent = `RMS ${rms.toFixed(4)} / Thr ${thr.toFixed(4)}`;
     if (byId("mic-status")) byId("mic-status").textContent = statusLabel;
-
     if (byId("live-mic-fill")) byId("live-mic-fill").style.width = pct;
-    if (byId("live-mic-rms")) byId("live-mic-rms").textContent = rms.toFixed(4);
-    if (byId("live-mic-status")) byId("live-mic-status").textContent = statusLabel;
   } catch (_e) {}
 }
 
@@ -833,17 +818,16 @@ async function testTTS() {
   });
 }
 
-async function applyStreamContext() {
+async function applyStreamContext(category, topic, vibe) {
+  const cat = category !== undefined ? category : byId("ctx-category").value.trim();
+  const top = topic !== undefined ? topic : byId("ctx-topic").value.trim();
+  const vb = vibe !== undefined ? vibe : byId("ctx-vibe").value;
   await fetch("/api/stream/context", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      category: byId("ctx-category").value.trim(),
-      topic: byId("ctx-topic").value.trim(),
-      vibe: byId("ctx-vibe").value,
-    }),
+    body: JSON.stringify({ category: cat, topic: top, vibe: vb }),
   });
-  showSavedToast("Context updated");
+  showSavedToast("Topic updated");
 }
 
 async function dismissTip() {
@@ -868,7 +852,7 @@ async function startStream() {
   if (res.status === 409) {
     const err = await res.json().catch(() => ({}));
     if (err.code === "stt_model_not_installed") {
-      alert(err.detail || `Local Whisper model '${err.model}' is not installed. Please install it in Settings.`);
+      alert(err.detail || `Offline voice model '${err.model}' is not downloaded yet. Download it in Settings first.`);
       jumpToSettings("ai-voice", "local_whisper_model");
       return;
     }
@@ -894,7 +878,7 @@ async function failChallenge() {
 }
 async function resetContext() {
   await fetch("/api/stream/reset-context", { method: "POST" });
-  showSavedToast("Context reset");
+  showSavedToast("Topic reset");
 }
 async function toggleOverlayEdit() {
   await fetch("/api/overlay/edit-mode", { method: "POST" });
@@ -931,8 +915,7 @@ function startHotkeyCapture(inputId, btn) {
     if (e.shiftKey) mods.push("shift");
     let keyName = e.key.toLowerCase();
     if (keyName === " ") keyName = "space";
-    const combo = [...mods, keyName].join("+");
-    input.value = combo;
+    input.value = [...mods, keyName].join("+");
     checkDirty();
     cleanup();
   };
@@ -965,19 +948,23 @@ function toggleSecretVisibility(inputId, btn) {
   btn.textContent = isPass ? "Hide" : "Show";
 }
 
+function closePopoverSafe(id) {
+  const pop = byId(id);
+  if (pop && typeof pop.hidePopover === "function") {
+    try {
+      pop.hidePopover();
+    } catch (_e) {}
+  }
+}
+
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
-  const wsDot = byId("ws-status-dot");
-  const wsTxt = byId("ws-status-text");
+  const discBanner = byId("ws-disconnect-banner");
 
   ws.onopen = () => {
     wsReconnectDelay = 2000;
-    if (wsDot) {
-      wsDot.classList.remove("muted", "warn");
-      wsDot.classList.add("ok");
-    }
-    if (wsTxt) wsTxt.textContent = "Connected";
+    if (discBanner) discBanner.classList.add("hidden");
   };
 
   ws.onmessage = (e) => {
@@ -999,10 +986,13 @@ function connectWS() {
       byId("btn-mute").classList.toggle("is-active", Boolean(p.mic_muted));
 
       if (p.stream_context) {
-        byId("context-pill").textContent = `Context: ${p.stream_context.category} — ${p.stream_context.topic}`;
+        byId("context-pill").textContent = `${p.stream_context.category} — ${p.stream_context.topic}`;
         byId("ctx-category").value = p.stream_context.category || "";
         byId("ctx-topic").value = p.stream_context.topic || "";
         byId("ctx-vibe").value = p.stream_context.vibe || "chill";
+        if (byId("live-ctx-category")) byId("live-ctx-category").value = p.stream_context.category || "";
+        if (byId("live-ctx-topic")) byId("live-ctx-topic").value = p.stream_context.topic || "";
+        if (byId("live-ctx-vibe")) byId("live-ctx-vibe").value = p.stream_context.vibe || "chill";
       }
       const chalCard = byId("live-challenge-card");
       if (p.active_challenge) {
@@ -1037,7 +1027,7 @@ function connectWS() {
       const txt = byId("stt-loading-text");
       if (banner) {
         banner.classList.toggle("hidden", st.state !== "loading");
-        if (txt && st.model) txt.textContent = `Loading local Whisper model (${st.model}) into memory...`;
+        if (txt && st.model) txt.textContent = `Preparing voice recognition (${st.model})…`;
       }
     }
     if (msg.type === "debug_event") {
@@ -1046,11 +1036,7 @@ function connectWS() {
   };
 
   ws.onclose = () => {
-    if (wsDot) {
-      wsDot.classList.remove("ok");
-      wsDot.classList.add("warn");
-    }
-    if (wsTxt) wsTxt.textContent = "Reconnecting...";
+    if (discBanner) discBanner.classList.remove("hidden");
     const wait = wsReconnectDelay;
     wsReconnectDelay = Math.min(30000, Math.round(wsReconnectDelay * 1.8));
     setTimeout(connectWS, wait);
@@ -1068,7 +1054,7 @@ async function refreshMemories() {
     const countEl = byId("memories-count");
     if (countEl) countEl.textContent = `${entries.length} saved`;
     if (!entries.length) {
-      box.innerHTML = `<div class="empty-state">No saved stream memories yet.</div>`;
+      box.innerHTML = `<div class="empty-state">No saved stream memories yet. Moments from your streams will appear here.</div>`;
       return;
     }
     box.innerHTML = entries
@@ -1118,11 +1104,15 @@ function wireEventListeners() {
   document.querySelectorAll(".subnav-btn[data-subtab]").forEach((btn) => {
     btn.addEventListener("click", () => switchSettingsSubtab(btn.dataset.subtab, btn));
   });
-  document.querySelectorAll("[data-jump-settings]").forEach((btn) => {
-    btn.addEventListener("click", () => jumpToSettings(btn.dataset.jumpSettings, btn.dataset.focusId));
-  });
   document.querySelectorAll("[data-jump-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.jumpTab));
+  });
+  byId("live-readiness-pill")?.addEventListener("click", () => {
+    const pill = byId("live-readiness-pill");
+    const subtab = pill?.getAttribute("data-action-subtab");
+    if (subtab) {
+      jumpToSettings(subtab, pill.getAttribute("data-action-focus"));
+    }
   });
   document.querySelectorAll("[data-dbg-tab]").forEach((btn) => {
     btn.addEventListener("click", () => showDebugTab(btn.dataset.dbgTab, btn));
@@ -1133,12 +1123,27 @@ function wireEventListeners() {
   document.querySelectorAll("[data-default-prompt]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.preventDefault();
+      e.stopPropagation();
       setDefaultPrompt(btn.dataset.defaultPrompt);
     });
   });
   document.querySelectorAll("[data-record-hk]").forEach((btn) => {
     btn.addEventListener("click", () => startHotkeyCapture(btn.dataset.recordHk, btn));
   });
+
+  // Native Popover anchor positioning fallback for browsers without CSS position-area
+  const moreMenu = byId("studio-more-menu");
+  const moreBtn = byId("btn-studio-more");
+  if (moreMenu && moreBtn && typeof CSS !== "undefined" && !CSS.supports("position-area", "bottom")) {
+    moreMenu.addEventListener("beforetoggle", (e) => {
+      if (e.newState === "open") {
+        const rect = moreBtn.getBoundingClientRect();
+        moreMenu.style.position = "fixed";
+        moreMenu.style.top = `${Math.round(rect.bottom + 8)}px`;
+        moreMenu.style.left = `${Math.max(12, Math.round(rect.right - 252))}px`;
+      }
+    });
+  }
 
   for (const id of TRACKED_INPUT_IDS) {
     const el = byId(id);
@@ -1167,12 +1172,39 @@ function wireEventListeners() {
   });
   byId("debug_mode")?.addEventListener("change", toggleDebugMode);
 
+  // Inline Stream Topic Quick-Editor on Live Stage
+  byId("btn-edit-topic")?.addEventListener("click", () => {
+    byId("live-topic-editor")?.classList.toggle("hidden");
+    byId("live-ctx-category")?.focus();
+  });
+  byId("btn-cancel-live-topic")?.addEventListener("click", () => {
+    byId("live-topic-editor")?.classList.add("hidden");
+  });
+  byId("btn-save-live-topic")?.addEventListener("click", async () => {
+    await applyStreamContext(
+      byId("live-ctx-category").value.trim(),
+      byId("live-ctx-topic").value.trim(),
+      byId("live-ctx-vibe").value
+    );
+    byId("live-topic-editor")?.classList.add("hidden");
+  });
+
   byId("btn-start")?.addEventListener("click", startStream);
   byId("btn-stop")?.addEventListener("click", stopStream);
   byId("btn-mute")?.addEventListener("click", toggleMicMute);
   byId("btn-overlay-edit")?.addEventListener("click", toggleOverlayEdit);
-  byId("btn-reset-layout")?.addEventListener("click", resetOverlayLayout);
-  byId("btn-reset-context")?.addEventListener("click", resetContext);
+  byId("btn-reset-layout")?.addEventListener("click", () => {
+    closePopoverSafe("studio-more-menu");
+    resetOverlayLayout();
+  });
+  byId("btn-reset-context")?.addEventListener("click", () => {
+    closePopoverSafe("studio-more-menu");
+    resetContext();
+  });
+  byId("btn-sidebar-obs")?.addEventListener("click", () => {
+    closePopoverSafe("studio-more-menu");
+    copyObsUrl();
+  });
   byId("btn-chal-win")?.addEventListener("click", completeChallenge);
   byId("btn-chal-fail")?.addEventListener("click", failChallenge);
   byId("btn-dismiss-recap")?.addEventListener("click", () => byId("recap-card")?.classList.add("hidden"));
@@ -1185,10 +1217,9 @@ function wireEventListeners() {
   byId("turn-install-btn")?.addEventListener("click", installTurnModel);
   byId("btn-test-tts")?.addEventListener("click", testTTS);
   byId("btn-dismiss-tip")?.addEventListener("click", dismissTip);
-  byId("btn-apply-context")?.addEventListener("click", applyStreamContext);
+  byId("btn-apply-context")?.addEventListener("click", () => applyStreamContext());
   byId("btn-reset-hotkeys")?.addEventListener("click", resetDefaultHotkeys);
   byId("btn-copy-obs")?.addEventListener("click", copyObsUrl);
-  byId("btn-sidebar-obs")?.addEventListener("click", copyObsUrl);
 
   byId("btn-reset-mem")?.addEventListener("click", () => safeReset(true, false, false));
   byId("btn-reset-persona")?.addEventListener("click", () => safeReset(true, true, false));

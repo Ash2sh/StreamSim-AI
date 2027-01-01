@@ -634,11 +634,15 @@ def test_dashboard_modular_structure_and_settings_subcategories(tmp_data_dir: Pa
 
     for pane_id in ("settings-channel", "settings-ai-voice", "settings-audio", "settings-capture", "settings-hotkeys"):
         assert pane_id in html
-    for ready_id in ("live-api-pill", "live-stt-pill", "live-turn-pill", "live-mic-fill"):
-        assert ready_id in html
+    assert "live-readiness-pill" in html
+    assert "live-mic-fill" in html
+    assert "live-mic-rms" not in html
+    assert 'id="studio-more-menu" popover' in html
+    assert "ws-disconnect-banner" in html
+    assert "disclosure-drawer" in html
     assert "dirty-bar" in html
 
-    # Node behavioral check: live/offline button visibility + dirty bar & discardSettings()
+    # Node behavioral check: live/offline button visibility, readiness pill, dirty bar & discardSettings()
     dash_js = r_js.text
     node_script = f"""
 const elements = new Map();
@@ -704,6 +708,21 @@ eval({json.dumps(dash_js)});
   const offlineStartHidden = elements.get("btn-start").classList.contains("hidden");
   const offlineStopHidden = elements.get("btn-stop").classList.contains("hidden");
 
+  elements.get("demo_mode").checked = false;
+  elements.get("api_key").value = "";
+  elements.get("api_base_url").value = "https://api.openai.com/v1";
+  updateReadinessUI();
+  const missingKeyHtml = elements.get("live-readiness-pill").innerHTML;
+
+  elements.get("demo_mode").checked = true;
+  updateReadinessUI();
+  const demoReadyHtml = elements.get("live-readiness-pill").innerHTML;
+
+  elements.get("demo_mode").checked = false;
+  elements.get("api_key").value = "sk-test";
+  updateReadinessUI();
+  const liveReadyHtml = elements.get("live-readiness-pill").innerHTML;
+
   updateStreamControlsUI(true, false);
   const liveStartHidden = elements.get("btn-start").classList.contains("hidden");
   const liveStopHidden = elements.get("btn-stop").classList.contains("hidden");
@@ -724,20 +743,24 @@ eval({json.dumps(dash_js)});
     dirtyVisible,
     restoredVal,
     dirtyHiddenAfterDiscard,
+    missingKeyHtml,
+    demoReadyHtml,
+    liveReadyHtml,
   }}));
 }})();
 """
     proc = subprocess.run(["node", "-"], input=node_script, capture_output=True, text=True, check=True)
     out = json.loads(proc.stdout)
-    assert out == {
-        "offlineStartHidden": False,
-        "offlineStopHidden": True,
-        "liveStartHidden": True,
-        "liveStopHidden": False,
-        "dirtyVisible": True,
-        "restoredVal": "InitName",
-        "dirtyHiddenAfterDiscard": True,
-    }
+    assert "Add API key" in out["missingKeyHtml"]
+    assert "Demo mode ready" in out["demoReadyHtml"]
+    assert "Ready to go live" in out["liveReadyHtml"]
+    assert out["offlineStartHidden"] is False
+    assert out["offlineStopHidden"] is True
+    assert out["liveStartHidden"] is True
+    assert out["liveStopHidden"] is False
+    assert out["dirtyVisible"] is True
+    assert out["restoredVal"] == "InitName"
+    assert out["dirtyHiddenAfterDiscard"] is True
 
 
 def test_chat_visuals_reply_header_zerowidth_paint_action_and_40_node_cap(tmp_data_dir: Path) -> None:

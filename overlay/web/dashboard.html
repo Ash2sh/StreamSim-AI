@@ -14,7 +14,7 @@
       <div class="topbar-left">
         <div class="brand-lockup">
           <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M4 5h16v11H9l-5 4V5z" />
               <circle cx="9.5" cy="10.5" r="1" fill="currentColor" />
               <circle cx="14.5" cy="10.5" r="1" fill="currentColor" />
@@ -22,7 +22,7 @@
           </div>
           <h1 class="brand-title">StreamSim-AI</h1>
         </div>
-        <span class="pill pill-live-badge">
+        <span class="pill">
           <span id="status-dot" class="status-dot"></span>
           <span id="status-text">OFFLINE</span>
         </span>
@@ -30,10 +30,7 @@
 
       <div class="topbar-right">
         <span id="save-toast" class="save-toast" role="status" aria-live="polite">Saved!</span>
-        <button type="button" id="context-pill" class="pill pill-interactive pill-context" data-jump-settings="capture" data-focus-id="ctx-category" title="Click to edit Stream Context">
-          Context: Just Chatting
-        </button>
-        <button type="button" id="rank-pill" class="pill pill-interactive" data-jump-tab="progression" title="View Progression &amp; Achievements">
+        <button type="button" id="rank-pill" class="pill pill-interactive" data-jump-tab="progression" title="View your Creator Rank &amp; Achievements">
           Lv.1 · New Streamer
         </button>
       </div>
@@ -75,125 +72,92 @@
           <span>Advanced</span>
         </button>
       </nav>
-
-      <div class="sidebar-footer">
-        <div class="ws-pill" id="ws-status-pill">
-          <span id="ws-status-dot" class="status-dot muted"></span>
-          <span class="ws-label" id="ws-status-text">Connecting...</span>
-        </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-sidebar-obs" title="Copy OBS Browser Source URL">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <rect x="9" y="9" width="13" height="13" rx="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-          </svg>
-          <span class="obs-copy-label">Copy OBS URL</span>
-        </button>
-      </div>
     </aside>
 
     <!-- ==================== MAIN WORKSPACE ==================== -->
     <main class="main-workspace">
       <div class="workspace-inner">
 
-        <!-- ==================== TAB 1: LIVE STUDIO DECK ==================== -->
+        <!-- Disconnect Warning (Shown ONLY when disconnected) -->
+        <div id="ws-disconnect-banner" class="card card-warning hidden" role="status" style="margin-bottom:18px;">
+          <strong>Reconnecting to StreamSim studio…</strong> Your live controls will resume automatically.
+        </div>
+
+        <!-- ==================== TAB 1: LIVE STUDIO ==================== -->
         <section id="tab-live" class="tab-pane">
-          <!-- Primary Studio Control Deck -->
-          <div class="card card-elevated hero-deck">
-            <div class="hero-primary-group">
-              <button type="button" id="btn-start" class="btn btn-live-start">Go Live</button>
-              <button type="button" id="btn-stop" class="btn btn-live-stop hidden">End Stream</button>
-              <label class="toggle-row-compact" title="Simulate chat &amp; events offline without an API key">
-                <span class="toggle-switch">
-                  <input type="checkbox" id="demo_mode" />
-                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </span>
-                <span>Demo Mode</span>
-              </label>
+          <!-- Hero Broadcast Stage -->
+          <div id="hero-stage" class="hero-stage">
+            <div class="hero-top-row">
+              <button type="button" id="live-readiness-pill" class="pill pill-ready-ok">
+                <span class="status-dot ok"></span>
+                <span>Ready to go live</span>
+              </button>
+
+              <button type="button" id="btn-studio-more" class="btn btn-ghost btn-sm btn-pill" popovertarget="studio-more-menu" aria-label="More studio actions">
+                More ▾
+              </button>
+
+              <div id="studio-more-menu" popover class="studio-popover">
+                <label class="popover-item">
+                  <span>Offline Demo Mode</span>
+                  <span class="toggle-switch">
+                    <input type="checkbox" id="demo_mode" />
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </span>
+                </label>
+                <div class="popover-divider"></div>
+                <button type="button" id="btn-reset-layout" class="popover-item">Reset Overlay Layout</button>
+                <button type="button" id="btn-reset-context" class="popover-item">Reset Stream Topic</button>
+                <button type="button" id="btn-sidebar-obs" class="popover-item">Copy OBS Browser URL</button>
+              </div>
             </div>
 
-            <div class="studio-toolbar">
-              <button type="button" id="btn-mute" class="btn btn-secondary">Mute Mic</button>
-              <button type="button" id="btn-overlay-edit" class="btn btn-secondary">Edit Overlay</button>
-              <button type="button" id="btn-reset-layout" class="btn btn-ghost">Reset Layout</button>
-              <button type="button" id="btn-reset-context" class="btn btn-ghost">Reset Context</button>
-            </div>
-          </div>
-
-          <!-- Pre-Stream / Live Readiness Strip -->
-          <div class="readiness-strip" aria-label="Broadcast Readiness">
-            <button type="button" class="readiness-item" data-jump-settings="ai-voice" data-focus-id="api_key">
-              <div class="readiness-meta">
-                <span class="readiness-label">AI Provider</span>
-                <span class="readiness-value" id="live-api-pill">
-                  <span class="status-dot muted"></span>
-                  <span>Checking...</span>
-                </span>
+            <div class="hero-topic-block">
+              <span class="hero-eyebrow">What you're streaming</span>
+              <div class="hero-topic-display">
+                <span id="context-pill" class="hero-topic-text">Just Chatting — Hanging out with chat</span>
+                <button type="button" id="btn-edit-topic" class="btn btn-ghost btn-sm btn-pill">Edit</button>
               </div>
-            </button>
-
-            <button type="button" class="readiness-item" data-jump-settings="ai-voice" data-focus-id="local_whisper_model">
-              <div class="readiness-meta">
-                <span class="readiness-label">Whisper STT</span>
-                <span class="readiness-value" id="live-stt-pill">
-                  <span class="status-dot muted"></span>
-                  <span>Checking...</span>
-                </span>
-              </div>
-            </button>
-
-            <button type="button" class="readiness-item" data-jump-settings="ai-voice" data-focus-id="smart_turn_enabled">
-              <div class="readiness-meta">
-                <span class="readiness-label">Smart Turn v3</span>
-                <span class="readiness-value" id="live-turn-pill">
-                  <span class="status-dot muted"></span>
-                  <span>Checking...</span>
-                </span>
-              </div>
-            </button>
-
-            <div class="readiness-item readiness-item-static">
-              <div class="readiness-meta" style="width:100%;">
-                <div class="row-between">
-                  <span class="readiness-label">Mic Input</span>
-                  <span class="mic-rms" id="live-mic-status">Idle</span>
+              <div id="live-topic-editor" class="hero-topic-editor hidden">
+                <div class="grid-3">
+                  <input id="live-ctx-category" placeholder="Game or Category (e.g. Just Chatting)" />
+                  <input id="live-ctx-topic" placeholder="What are you up to?" />
+                  <select id="live-ctx-vibe">
+                    <option value="chill">Chill</option>
+                    <option value="funny">Funny</option>
+                    <option value="tryhard">Tryhard</option>
+                    <option value="chaotic">Chaotic</option>
+                  </select>
                 </div>
-                <div class="mic-meter-wrap">
-                  <div class="mic-meter" style="flex:1;"><div id="live-mic-fill" class="mic-fill"></div></div>
-                  <span class="mic-rms" id="live-mic-rms">0.0000</span>
+                <div class="row">
+                  <button type="button" id="btn-save-live-topic" class="btn btn-sm">Update Topic</button>
+                  <button type="button" id="btn-cancel-live-topic" class="btn btn-ghost btn-sm">Cancel</button>
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- Live KPI Strip -->
-          <div class="kpi-strip">
-            <div class="kpi">
-              <div class="k-lbl">Viewers (Peak)</div>
-              <div class="k-val"><span id="kpi-viewers">0</span> <span class="k-sub">(<span id="kpi-peak">0</span>)</span></div>
-            </div>
-            <div class="kpi">
-              <div class="k-lbl">Donations</div>
-              <div class="k-val" id="kpi-donos">$0.00</div>
-            </div>
-            <div class="kpi">
-              <div class="k-lbl">Session Time</div>
-              <div class="k-val" id="kpi-timer">00:00</div>
-            </div>
-            <div class="kpi">
-              <div class="k-lbl"><span>Hype</span><span id="kpi-hype-tag">20%</span></div>
-              <div class="bar-track bar-track-mt"><div id="kpi-hype-bar" class="bar-fill"></div></div>
-            </div>
-            <div class="kpi">
-              <div class="k-lbl"><span>XP</span><span id="kpi-xp-lbl">0 / 100</span></div>
-              <div class="bar-track bar-track-mt"><div id="kpi-xp-bar" class="bar-fill"></div></div>
+            <div class="hero-actions-row">
+              <div class="hero-primary-controls">
+                <button type="button" id="btn-start" class="btn btn-live-start">Go Live</button>
+                <button type="button" id="btn-stop" class="btn btn-live-stop hidden">End Stream</button>
+
+                <div class="mic-pill">
+                  <button type="button" id="btn-mute" class="btn btn-secondary">Mute Mic</button>
+                  <div class="mic-visualizer" aria-label="Voice activity level">
+                    <div id="live-mic-fill" class="mic-fill"></div>
+                  </div>
+                </div>
+              </div>
+
+              <button type="button" id="btn-overlay-edit" class="btn btn-secondary btn-pill">Edit Overlay</button>
             </div>
           </div>
 
-          <!-- Conditional: STT Loading Banner -->
+          <!-- Conditional: Voice Model Loading -->
           <div id="stt-loading-banner" class="card card-banner hidden">
             <div class="row-between" style="margin-bottom:8px;">
-              <span id="stt-loading-text" style="font-weight:600;">Loading local Whisper STT model...</span>
-              <span class="card-subtitle" style="margin:0;">Voice recognition initializing</span>
+              <span id="stt-loading-text" style="font-weight:600;">Preparing voice recognition…</span>
+              <span class="card-subtitle" style="margin:0;">Warming up</span>
             </div>
             <div class="bar-track"><div class="bar-fill" style="width:100%;"></div></div>
           </div>
@@ -207,8 +171,8 @@
               </div>
               <div class="row">
                 <span class="pill tabular" id="chal-timer">60s</span>
-                <button type="button" id="btn-chal-win" class="btn btn-success">Complete</button>
-                <button type="button" id="btn-chal-fail" class="btn btn-danger">Fail</button>
+                <button type="button" id="btn-chal-win" class="btn btn-success btn-pill">Complete</button>
+                <button type="button" id="btn-chal-fail" class="btn btn-danger btn-pill">Fail</button>
               </div>
             </div>
           </div>
@@ -217,15 +181,53 @@
           <div id="recap-card" class="card card-recap hidden">
             <div class="section-header">
               <div>
-                <h3>End-of-Stream Session Recap</h3>
-                <p class="card-subtitle">Summary from your latest broadcast</p>
+                <h3>Stream Recap</h3>
+                <p class="card-subtitle">Highlights from your latest broadcast</p>
               </div>
               <button type="button" id="btn-dismiss-recap" class="btn btn-ghost btn-sm">Dismiss</button>
             </div>
-            <div class="kpi-strip" id="recap-grid"></div>
+            <div class="bento-grid" id="recap-grid"></div>
           </div>
 
-          <!-- Goals & Live Activity Feed -->
+          <!-- Bento Metrics Overview -->
+          <div class="bento-grid">
+            <div class="bento-tile">
+              <div class="bento-label">
+                <span>Viewers</span>
+                <span class="bento-sub">Peak <span id="kpi-peak">0</span></span>
+              </div>
+              <div class="bento-value" id="kpi-viewers">0</div>
+              <div class="bento-hype-row">
+                <div class="bento-label">
+                  <span>Chat Hype</span>
+                  <span id="kpi-hype-tag">20%</span>
+                </div>
+                <div class="bar-track"><div id="kpi-hype-bar" class="bar-fill"></div></div>
+              </div>
+            </div>
+
+            <div class="bento-tile">
+              <div class="bento-label"><span>Donations</span></div>
+              <div class="bento-value bento-value-accent" id="kpi-donos">$0.00</div>
+              <span class="card-subtitle">This broadcast</span>
+            </div>
+
+            <div class="bento-tile">
+              <div class="bento-label"><span>Uptime</span></div>
+              <div class="bento-value" id="kpi-timer">00:00</div>
+              <span class="card-subtitle">Live duration</span>
+            </div>
+
+            <div class="bento-tile bento-tile-wide">
+              <div class="bento-label" style="min-width:140px;">
+                <span>Creator XP</span>
+                <span class="bento-sub" id="kpi-xp-lbl">0 / 100</span>
+              </div>
+              <div class="bar-track xp-bento-bar"><div id="kpi-xp-bar" class="bar-fill"></div></div>
+            </div>
+          </div>
+
+          <!-- Goals & Activity Feed -->
           <div class="grid-2">
             <div class="card">
               <div class="section-header">
@@ -235,7 +237,7 @@
             </div>
             <div class="card">
               <div class="section-header">
-                <h3>Live Activity Feed</h3>
+                <h3>Activity Feed</h3>
               </div>
               <div id="activity-feed" class="scroll-list"></div>
             </div>
@@ -244,27 +246,27 @@
 
         <!-- ==================== TAB 2: PROGRESSION & ACHIEVEMENTS ==================== -->
         <section id="tab-progression" class="tab-pane hidden">
-          <div class="card card-elevated stack-md">
+          <div class="card stack-lg">
             <div class="prog-hero">
               <div>
-                <h3 id="prog-rank-title">New Streamer — Level 1</h3>
+                <h2 class="page-title" id="prog-rank-title">New Streamer — Level 1</h2>
                 <p class="card-subtitle" id="prog-perk">Perk: Starter Channel</p>
               </div>
               <div class="prog-xp-box">
-                <div class="row-between" style="margin-bottom:6px;">
-                  <span class="field-label">Level Progress</span>
+                <div class="row-between" style="margin-bottom:8px;">
+                  <span class="pref-title" style="font-size:13px;">Level Progress</span>
                   <span class="range-value" id="prog-xp-text">0 / 100 XP</span>
                 </div>
                 <div class="bar-track"><div id="prog-xp-bar" class="bar-fill"></div></div>
               </div>
             </div>
 
-            <div class="kpi-strip">
-              <div class="kpi"><div class="k-lbl">Total XP</div><div class="k-val" id="prog-total-xp">0</div></div>
-              <div class="kpi"><div class="k-lbl">Streams</div><div class="k-val" id="prog-streams">0</div></div>
-              <div class="kpi"><div class="k-lbl">All-Time Peak</div><div class="k-val" id="prog-peak">0</div></div>
-              <div class="kpi"><div class="k-lbl">Lifetime Donos</div><div class="k-val" id="prog-donos">$0.00</div></div>
-              <div class="kpi"><div class="k-lbl">Challenge Streak</div><div class="k-val" id="prog-streak">0</div></div>
+            <div class="bento-grid">
+              <div class="bento-tile"><div class="bento-label">Total XP</div><div class="bento-value" id="prog-total-xp">0</div></div>
+              <div class="bento-tile"><div class="bento-label">Streams</div><div class="bento-value" id="prog-streams">0</div></div>
+              <div class="bento-tile"><div class="bento-label">All-Time Peak</div><div class="bento-value" id="prog-peak">0</div></div>
+              <div class="bento-tile"><div class="bento-label">Lifetime Donos</div><div class="bento-value bento-value-accent" id="prog-donos">$0.00</div></div>
+              <div class="bento-tile"><div class="bento-label">Challenge Streak</div><div class="bento-value" id="prog-streak">0</div></div>
             </div>
           </div>
 
@@ -277,38 +279,47 @@
           </div>
         </section>
 
-        <!-- ==================== TAB 3: SETTINGS (SUB-CATEGORIZED) ==================== -->
+        <!-- ==================== TAB 3: SETTINGS ==================== -->
         <section id="tab-settings" class="tab-pane hidden">
           <div class="settings-layout">
             <nav class="settings-subnav" aria-label="Settings Categories">
               <button type="button" class="subnav-btn active" data-subtab="channel">Channel &amp; Persona</button>
-              <button type="button" class="subnav-btn" data-subtab="ai-voice">AI &amp; Voice</button>
+              <button type="button" class="subnav-btn" data-subtab="ai-voice">Voice &amp; AI</button>
               <button type="button" class="subnav-btn" data-subtab="audio">Audio &amp; Alerts</button>
-              <button type="button" class="subnav-btn" data-subtab="capture">Capture &amp; Privacy</button>
-              <button type="button" class="subnav-btn" data-subtab="hotkeys">Hotkeys</button>
+              <button type="button" class="subnav-btn" data-subtab="capture">Screen &amp; Privacy</button>
+              <button type="button" class="subnav-btn" data-subtab="hotkeys">Shortcuts</button>
             </nav>
 
             <div class="settings-content">
               <!-- 1. Channel & Persona -->
               <div id="settings-channel" class="settings-pane">
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Streamer Identity &amp; Chat Culture</h3>
-                      <p class="card-subtitle">Defines how your AI viewers address you and behave in chat</p>
+                      <h3>Your Channel</h3>
+                      <p class="card-subtitle">How your AI viewers know you and talk in chat</p>
                     </div>
                   </div>
-                  <div class="grid-2">
-                    <div class="field">
-                      <label for="streamer_name">Channel / Streamer Name</label>
-                      <input id="streamer_name" data-dirty-track="1" placeholder="e.g. NovaLive" />
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="streamer_name">Channel Name</label>
+                      <span class="pref-desc">Your streamer name shown to viewers</span>
                     </div>
-                    <div class="field">
-                      <label for="streamer_bio">Channel Bio (Baseline Identity)</label>
-                      <input id="streamer_bio" data-dirty-track="1" placeholder="e.g. Cozy indie speedrunner &amp; chat banter" />
+                    <div class="pref-control"><input id="streamer_name" data-dirty-track="1" placeholder="e.g. NovaLive" /></div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="streamer_bio">About Your Channel</label>
+                      <span class="pref-desc">Short tagline describing your usual content</span>
                     </div>
-                    <div class="field">
-                      <label for="chat_language">Chat Language</label>
+                    <div class="pref-control"><input id="streamer_bio" data-dirty-track="1" placeholder="e.g. Cozy indie speedrunner &amp; chat banter" /></div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="chat_language">Chat Language</label>
+                      <span class="pref-desc">Primary language your viewers speak</span>
+                    </div>
+                    <div class="pref-control">
                       <select id="chat_language" data-dirty-track="1">
                         <option value="en">English (en)</option>
                         <option value="ru">Russian (ru)</option>
@@ -321,196 +332,210 @@
                       </select>
                     </div>
                   </div>
-
-                  <div class="stack-sm">
-                    <label class="toggle-row">
-                      <div class="toggle-copy">
-                        <span class="toggle-title">Include Real Twitch Streamer Handles</span>
-                        <span class="toggle-desc">Mixes authentic-sounding community handles alongside generated regulars</span>
-                      </div>
-                      <span class="toggle-switch">
-                        <input type="checkbox" id="include_streamers" data-dirty-track="1" />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                      </span>
-                    </label>
-                    <label class="toggle-row">
-                      <div class="toggle-copy">
-                        <span class="toggle-title">Family-Friendly Mode</span>
-                        <span class="toggle-desc">Enforces kid-safe chat with profanity and NSFW filtering</span>
-                      </div>
-                      <span class="toggle-switch">
-                        <input type="checkbox" id="family_friendly" data-dirty-track="1" />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                      </span>
-                    </label>
-                    <label class="toggle-row">
-                      <div class="toggle-copy">
-                        <span class="toggle-title">Streamer Has Webcam</span>
-                        <span class="toggle-desc">Allows chat to react to facial expressions or camera moments</span>
-                      </div>
-                      <span class="toggle-switch">
-                        <input type="checkbox" id="has_camera" data-dirty-track="1" />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                      </span>
-                    </label>
-                  </div>
-
-                  <div class="field">
-                    <label for="custom_instructions">Custom Streamer / Chat Vibe Instructions (Optional)</label>
+                  <div class="pref-row-stack">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="custom_instructions">Chat Vibe Instructions (Optional)</label>
+                      <span class="pref-desc">Extra personality notes or inside jokes for your chat</span>
+                    </div>
                     <textarea id="custom_instructions" data-dirty-track="1" placeholder="e.g., Keep jokes friendly and hype up boss attempts..."></textarea>
                   </div>
                 </div>
 
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Persona &amp; Channel Reset</h3>
-                      <p class="card-subtitle">Safely wipe lore or viewer history while preserving your API key and hotkeys</p>
+                      <h3>Chat Personality</h3>
+                      <p class="card-subtitle">Control viewer style and safety preferences</p>
                     </div>
                   </div>
-                  <div class="row">
-                    <button type="button" class="btn btn-danger" id="btn-reset-mem">Clear Stream Memory</button>
-                    <button type="button" class="btn btn-danger" id="btn-reset-persona">New Streamer Reset (Memory + Viewers)</button>
-                    <button type="button" class="btn btn-danger" id="btn-reset-full">Full Reset (+ Progression)</button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 2. AI & Voice -->
-              <div id="settings-ai-voice" class="settings-pane hidden">
-                <div class="card stack-md">
-                  <div class="section-header">
-                    <div>
-                      <h3>AI Provider (OpenAI-Compatible)</h3>
-                      <p class="card-subtitle">Vision &amp; chat completion endpoint used to generate live reactions</p>
-                    </div>
-                    <div class="row">
-                      <span id="conn-result" class="card-subtitle"></span>
-                      <button type="button" id="btn-test-conn" class="btn btn-secondary">Test Connection</button>
-                    </div>
-                  </div>
-                  <div class="grid-2">
-                    <div class="field">
-                      <label for="provider_preset">Provider Preset</label>
-                      <select id="provider_preset">
-                        <option value="">Custom / Keep Current</option>
-                        <option value="https://api.openai.com/v1|gpt-4o-mini">OpenAI</option>
-                        <option value="https://openrouter.ai/api/v1|google/gemini-2.0-flash-001">OpenRouter</option>
-                        <option value="https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.0-flash">Google Gemini (OpenAI API)</option>
-                        <option value="https://api.groq.com/openai/v1|llama-3.2-11b-vision-preview">Groq</option>
-                        <option value="http://127.0.0.1:11434/v1|llava">Ollama (Local)</option>
-                        <option value="http://127.0.0.1:1234/v1|local-model">LM Studio (Local)</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="api_base_url">API Base URL</label>
-                      <input id="api_base_url" data-dirty-track="1" placeholder="https://api.openai.com/v1" />
-                    </div>
-                    <div class="field">
-                      <label for="api_key">API Key</label>
-                      <div class="input-group">
-                        <input id="api_key" type="password" data-dirty-track="1" placeholder="sk-... (optional for local Ollama / LM Studio)" />
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-apikey">Show</button>
-                      </div>
-                    </div>
-                    <div class="field">
-                      <label for="model">Vision / Chat Model</label>
-                      <input id="model" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="embedding_model">Embedding Model (Optional)</label>
-                      <input id="embedding_model" data-dirty-track="1" placeholder="blank = zero-cost BM25" />
-                    </div>
-                    <div class="field">
-                      <label for="api_cooldown_sec">Cooldown (sec, min 4s)</label>
-                      <input id="api_cooldown_sec" type="number" min="4" max="30" step="0.5" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="llm_timeout_sec">Request Timeout (sec, 5–120s)</label>
-                      <input id="llm_timeout_sec" type="number" min="5" max="120" step="1" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="llm_max_tokens">Max Tokens</label>
-                      <input id="llm_max_tokens" type="number" min="200" max="4096" step="50" data-dirty-track="1" />
-                    </div>
-                    <div class="field field-full">
-                      <label for="llm_temperature">
-                        <span>Temperature</span>
-                        <span class="range-value" id="lbl-temp">0.85</span>
-                      </label>
-                      <input id="llm_temperature" type="range" min="0" max="1.5" step="0.05" data-dirty-track="1" />
-                    </div>
-                  </div>
-                </div>
-
-                <div class="card stack-md">
-                  <div class="section-header">
-                    <div>
-                      <h3>Microphone &amp; Voice Activity Detection (VAD)</h3>
-                      <p class="card-subtitle">Live input level and speech segmentation sensitivity</p>
-                    </div>
-                    <div class="mic-meter-wrap">
-                      <div class="mic-meter"><div id="mic-fill" class="mic-fill"></div></div>
-                      <span id="mic-rms" class="mic-rms">RMS 0.0000 / Thr 0.0050</span>
-                      <span id="mic-status" class="pill">Idle</span>
-                    </div>
-                  </div>
-
-                  <div class="grid-2">
-                    <div class="field field-full">
-                      <label for="mic_device">Microphone</label>
-                      <select id="mic_device" data-dirty-track="1"></select>
-                    </div>
-                    <div class="field">
-                      <label for="vad_threshold">
-                        <span>VAD Sensitivity</span>
-                        <span class="range-value" id="lbl-vad">0.0050</span>
-                      </label>
-                      <input id="vad_threshold" type="range" min="0.0005" max="0.08" step="0.0005" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="vad_silence_sec">
-                        <span>VAD Silence Hangover</span>
-                        <span class="range-value" id="lbl-vad-sil">0.8s</span>
-                      </label>
-                      <input id="vad_silence_sec" type="range" min="0.2" max="3.0" step="0.1" data-dirty-track="1" />
-                    </div>
-                  </div>
-
-                  <label class="toggle-row">
-                    <div class="toggle-copy">
-                      <span class="toggle-title">Adaptive Noise-Floor VAD</span>
-                      <span class="toggle-desc">Automatically calibrates threshold above room or fan noise</span>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Familiar Streamer Handles</span>
+                      <span class="pref-desc">Mixes authentic-feeling community names into chat</span>
                     </div>
                     <span class="toggle-switch">
-                      <input type="checkbox" id="vad_adaptive" data-dirty-track="1" />
+                      <input type="checkbox" id="include_streamers" data-dirty-track="1" />
+                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Family-Friendly Chat</span>
+                      <span class="pref-desc">Keeps messages kid-safe with profanity filtering</span>
+                    </div>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="family_friendly" data-dirty-track="1" />
+                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">I Use a Webcam</span>
+                      <span class="pref-desc">Lets chat react to your camera and expressions</span>
+                    </div>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="has_camera" data-dirty-track="1" />
                       <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                   </label>
                 </div>
 
-                <div class="card stack-md">
-                  <div class="section-header">
-                    <div>
-                      <h3>Speech-to-Text (Whisper STT) &amp; Smart Turn v3</h3>
-                      <p class="card-subtitle">Manage local Whisper weights, external STT API, and ONNX turn detection</p>
+                <details class="disclosure-drawer">
+                  <summary>Reset Channel Data</summary>
+                  <div class="disclosure-body">
+                    <div class="pref-row-stack">
+                      <span class="pref-desc">Clear saved memories or viewer history without touching your API key or shortcuts.</span>
+                      <div class="row">
+                        <button type="button" class="btn btn-danger btn-sm" id="btn-reset-mem">Clear Stream Memory</button>
+                        <button type="button" class="btn btn-danger btn-sm" id="btn-reset-persona">New Streamer Reset (Memory + Viewers)</button>
+                        <button type="button" class="btn btn-danger btn-sm" id="btn-reset-full">Full Reset (+ Progression)</button>
+                      </div>
                     </div>
                   </div>
-                  <div class="grid-2">
-                    <div class="field">
-                      <label for="stt_mode">STT Mode</label>
+                </details>
+              </div>
+
+              <!-- 2. Voice & AI -->
+              <div id="settings-ai-voice" class="settings-pane hidden">
+                <div class="pref-group">
+                  <div class="pref-group-header">
+                    <div>
+                      <h3>AI Connection</h3>
+                      <p class="card-subtitle">Powers live chat reactions to your screen and voice</p>
+                    </div>
+                    <div class="row">
+                      <span id="conn-result" class="card-subtitle"></span>
+                      <button type="button" id="btn-test-conn" class="btn btn-secondary btn-sm btn-pill">Test Connection</button>
+                    </div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="provider_preset">AI Service</label>
+                      <span class="pref-desc">Choose a preset or keep your custom provider</span>
+                    </div>
+                    <div class="pref-control">
+                      <select id="provider_preset">
+                        <option value="">Custom / Keep Current</option>
+                        <option value="https://api.openai.com/v1|gpt-4o-mini">OpenAI</option>
+                        <option value="https://openrouter.ai/api/v1|google/gemini-2.0-flash-001">OpenRouter</option>
+                        <option value="https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.0-flash">Google Gemini</option>
+                        <option value="https://api.groq.com/openai/v1|llama-3.2-11b-vision-preview">Groq</option>
+                        <option value="http://127.0.0.1:11434/v1|llava">Ollama (Local)</option>
+                        <option value="http://127.0.0.1:1234/v1|local-model">LM Studio (Local)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="api_key">API Key</label>
+                      <span class="pref-desc">Not needed for local Ollama or LM Studio</span>
+                    </div>
+                    <div class="pref-control input-group">
+                      <input id="api_key" type="password" data-dirty-track="1" placeholder="sk-..." />
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-apikey">Show</button>
+                    </div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="model">AI Model</label>
+                      <span class="pref-desc">Vision-capable model recommended</span>
+                    </div>
+                    <div class="pref-control"><input id="model" data-dirty-track="1" /></div>
+                  </div>
+                </div>
+
+                <details class="disclosure-drawer">
+                  <summary>Connection &amp; Model Tuning (Advanced)</summary>
+                  <div class="disclosure-body">
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="api_base_url">API Base URL</label>
+                        <span class="pref-desc">Custom OpenAI-compatible endpoint URL</span>
+                      </div>
+                      <div class="pref-control"><input id="api_base_url" data-dirty-track="1" placeholder="https://api.openai.com/v1" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="embedding_model">Embedding Model</label>
+                        <span class="pref-desc">Leave blank for fast built-in memory matching</span>
+                      </div>
+                      <div class="pref-control"><input id="embedding_model" data-dirty-track="1" placeholder="blank = built-in BM25" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="api_cooldown_sec">Reply Cooldown (sec)</label>
+                        <span class="pref-desc">Minimum pause between AI responses (min 4s)</span>
+                      </div>
+                      <div class="pref-control"><input id="api_cooldown_sec" type="number" min="4" max="30" step="0.5" data-dirty-track="1" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="llm_timeout_sec">Request Timeout (sec)</label>
+                        <span class="pref-desc">How long to wait for a response (5–120s)</span>
+                      </div>
+                      <div class="pref-control"><input id="llm_timeout_sec" type="number" min="5" max="120" step="1" data-dirty-track="1" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="llm_max_tokens">Max Response Tokens</label>
+                        <span class="pref-desc">Upper limit per chat batch</span>
+                      </div>
+                      <div class="pref-control"><input id="llm_max_tokens" type="number" min="200" max="4096" step="50" data-dirty-track="1" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="llm_temperature">Creativity (Temperature)</label>
+                        <span class="pref-desc">Higher values make chat more spontaneous</span>
+                      </div>
+                      <div class="pref-control range-wrap">
+                        <input id="llm_temperature" type="range" min="0" max="1.5" step="0.05" data-dirty-track="1" />
+                        <span class="range-value" id="lbl-temp">0.85</span>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+
+                <div class="pref-group">
+                  <div class="pref-group-header">
+                    <div>
+                      <h3>Microphone &amp; Voice Recognition</h3>
+                      <p class="card-subtitle">So chat can hear and respond to what you say</p>
+                    </div>
+                    <div class="mic-meter-wrap">
+                      <div class="mic-meter"><div id="mic-fill" class="mic-fill"></div></div>
+                      <span id="mic-status" class="pill">Idle</span>
+                    </div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="mic_device">Microphone</label>
+                      <span class="pref-desc">Input device used for speech recognition</span>
+                    </div>
+                    <div class="pref-control"><select id="mic_device" data-dirty-track="1"></select></div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="stt_mode">Voice Recognition Mode</label>
+                      <span class="pref-desc">Run locally on your PC or via cloud audio</span>
+                    </div>
+                    <div class="pref-control">
                       <select id="stt_mode" data-dirty-track="1">
-                        <option value="auto">Auto (Local Whisper → Direct LLM Audio)</option>
-                        <option value="local">Local Whisper Only (Offline CPU)</option>
-                        <option value="direct_llm">Direct Audio to LLM (Gemini / Multimodal)</option>
-                        <option value="api">External STT API (/audio/transcriptions)</option>
+                        <option value="auto">Automatic (Local → Cloud)</option>
+                        <option value="local">Offline on PC (Whisper)</option>
+                        <option value="direct_llm">Direct Audio to AI</option>
+                        <option value="api">External Speech API</option>
                         <option value="disabled">Disabled (Screen Only)</option>
                       </select>
                     </div>
-                    <div class="field">
-                      <label for="stt_language">STT Language</label>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="stt_language">Spoken Language</label>
+                      <span class="pref-desc">Language you speak on stream</span>
+                    </div>
+                    <div class="pref-control">
                       <select id="stt_language" data-dirty-track="1">
-                        <option value="auto">Auto-Detect (EN / RU / Multilingual)</option>
+                        <option value="auto">Auto-Detect (Multilingual)</option>
                         <option value="en">English (en)</option>
                         <option value="ru">Russian (ru)</option>
                         <option value="es">Spanish (es)</option>
@@ -521,107 +546,170 @@
                         <option value="ko">Korean (ko)</option>
                       </select>
                     </div>
-                    <div class="field field-full">
-                      <label for="local_whisper_model">Local Whisper Model</label>
-                      <div class="input-group">
-                        <select id="local_whisper_model" data-dirty-track="1">
-                          <option value="tiny.en">tiny.en (English · Fastest)</option>
-                          <option value="base.en">base.en (English · Balanced)</option>
-                          <option value="small.en">small.en (English · Accurate)</option>
-                          <option value="tiny">tiny (Multilingual · Fastest)</option>
-                          <option value="base">base (Multilingual · Fast)</option>
-                          <option value="small">small (Multilingual · Balanced)</option>
-                          <option value="medium">medium (Multilingual · High Accuracy)</option>
-                          <option value="large-v3-turbo">large-v3-turbo (Multilingual · Best)</option>
-                        </select>
-                        <button type="button" id="stt-install-btn" class="btn btn-secondary">Install Model</button>
-                      </div>
-                      <div id="stt-dl-wrap" class="dl-progress hidden">
-                        <div class="bar-track"><div id="stt-dl-bar" class="bar-fill"></div></div>
-                        <div id="stt-dl-msg" class="dl-msg"></div>
-                      </div>
-                    </div>
-                    <div class="field">
-                      <label for="stt_base_url">External STT Base URL</label>
-                      <input id="stt_base_url" data-dirty-track="1" placeholder="blank = AI Base URL" />
-                    </div>
-                    <div class="field">
-                      <label for="stt_api_key">External STT API Key</label>
-                      <input id="stt_api_key" type="password" data-dirty-track="1" placeholder="blank = AI Key" />
-                    </div>
-                    <div class="field">
-                      <label for="stt_model">External STT Model</label>
-                      <input id="stt_model" data-dirty-track="1" placeholder="whisper-1" />
-                    </div>
                   </div>
-
-                  <div class="divider stack-sm">
-                    <div class="row-between">
-                      <label class="toggle-row" style="flex:1;margin:0;">
-                        <div class="toggle-copy">
-                          <span class="toggle-title">
-                            Smart Turn v3 ONNX Audio Turn-Detection
-                            <span id="turn-status-badge" class="pill" style="margin-left:8px;padding:2px 8px;font-size:11px;">Heuristic Fallback</span>
-                          </span>
-                          <span class="toggle-desc">Prevents cutting you off mid-sentence during natural pauses</span>
-                        </div>
-                        <span class="toggle-switch">
-                          <input type="checkbox" id="smart_turn_enabled" data-dirty-track="1" />
-                          <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                        </span>
-                      </label>
-                      <button type="button" id="turn-install-btn" class="btn btn-secondary">Install Smart Turn v3 (~8 MB)</button>
+                  <div class="pref-row-stack">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="local_whisper_model">Offline Voice Model</label>
+                      <span class="pref-desc">Smaller models are faster; larger models are more accurate</span>
                     </div>
-                    <div id="turn-dl-wrap" class="dl-progress hidden">
-                      <div class="bar-track"><div id="turn-dl-bar" class="bar-fill"></div></div>
-                      <div id="turn-dl-msg" class="dl-msg"></div>
+                    <div class="input-group">
+                      <select id="local_whisper_model" data-dirty-track="1">
+                        <option value="tiny.en">tiny.en (English · Fastest)</option>
+                        <option value="base.en">base.en (English · Balanced)</option>
+                        <option value="small.en">small.en (English · Accurate)</option>
+                        <option value="tiny">tiny (Multilingual · Fastest)</option>
+                        <option value="base">base (Multilingual · Fast)</option>
+                        <option value="small">small (Multilingual · Balanced)</option>
+                        <option value="medium">medium (Multilingual · High Accuracy)</option>
+                        <option value="large-v3-turbo">large-v3-turbo (Multilingual · Best)</option>
+                      </select>
+                      <button type="button" id="stt-install-btn" class="btn btn-secondary">Download Model</button>
+                    </div>
+                    <div id="stt-dl-wrap" class="dl-progress hidden">
+                      <div class="bar-track"><div id="stt-dl-bar" class="bar-fill"></div></div>
+                      <div id="stt-dl-msg" class="dl-msg"></div>
                     </div>
                   </div>
                 </div>
+
+                <details class="disclosure-drawer">
+                  <summary>Voice Detection &amp; Technical Diagnostics</summary>
+                  <div class="disclosure-body">
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <span class="pref-title">Live Mic Signal</span>
+                        <span class="pref-desc">Raw RMS energy vs. current trigger threshold</span>
+                      </div>
+                      <span id="mic-rms" class="mic-rms">RMS 0.0000 / Thr 0.0050</span>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="vad_threshold">Voice Sensitivity</label>
+                        <span class="pref-desc">Lower picks up softer speech; higher ignores background noise</span>
+                      </div>
+                      <div class="pref-control range-wrap">
+                        <input id="vad_threshold" type="range" min="0.0005" max="0.08" step="0.0005" data-dirty-track="1" />
+                        <span class="range-value" id="lbl-vad">0.0050</span>
+                      </div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="vad_silence_sec">Pause Hangover</label>
+                        <span class="pref-desc">Seconds of silence before ending an utterance</span>
+                      </div>
+                      <div class="pref-control range-wrap">
+                        <input id="vad_silence_sec" type="range" min="0.2" max="3.0" step="0.1" data-dirty-track="1" />
+                        <span class="range-value" id="lbl-vad-sil">0.8s</span>
+                      </div>
+                    </div>
+                    <label class="pref-row" style="cursor:pointer;">
+                      <div class="pref-copy">
+                        <span class="pref-title">Adaptive Room Noise Filter</span>
+                        <span class="pref-desc">Automatically adjusts above fan or room noise</span>
+                      </div>
+                      <span class="toggle-switch">
+                        <input type="checkbox" id="vad_adaptive" data-dirty-track="1" />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                      </span>
+                    </label>
+                    <div class="pref-row-stack">
+                      <div class="row-between">
+                        <div class="pref-copy">
+                          <span class="pref-title">
+                            Natural Pause Detection
+                            <span id="turn-status-badge" class="pill" style="margin-left:8px;padding:2px 9px;font-size:11.5px;">Standard</span>
+                          </span>
+                          <span class="pref-desc">Smart Turn v3 ONNX prevents cutting you off mid-thought (~8 MB)</span>
+                        </div>
+                        <div class="row">
+                          <button type="button" id="turn-install-btn" class="btn btn-secondary btn-sm">Download (~8 MB)</button>
+                          <label class="toggle-switch">
+                            <input type="checkbox" id="smart_turn_enabled" data-dirty-track="1" />
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                          </label>
+                        </div>
+                      </div>
+                      <div id="turn-dl-wrap" class="dl-progress hidden">
+                        <div class="bar-track"><div id="turn-dl-bar" class="bar-fill"></div></div>
+                        <div id="turn-dl-msg" class="dl-msg"></div>
+                      </div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="stt_base_url">External Speech API URL</label>
+                        <span class="pref-desc">Optional custom /audio/transcriptions endpoint</span>
+                      </div>
+                      <div class="pref-control"><input id="stt_base_url" data-dirty-track="1" placeholder="blank = AI Base URL" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="stt_api_key">External Speech API Key</label>
+                        <span class="pref-desc">Optional separate key for transcription</span>
+                      </div>
+                      <div class="pref-control"><input id="stt_api_key" type="password" data-dirty-track="1" placeholder="blank = AI Key" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="stt_model">External Speech Model</label>
+                        <span class="pref-desc">Model ID for external transcription API</span>
+                      </div>
+                      <div class="pref-control"><input id="stt_model" data-dirty-track="1" placeholder="whisper-1" /></div>
+                    </div>
+                  </div>
+                </details>
               </div>
 
               <!-- 3. Audio & Alerts -->
               <div id="settings-audio" class="settings-pane hidden">
-                <div id="headphones-banner" class="card card-banner banner-dismiss">
-                  <span><strong>Headphones Tip:</strong> Use headphones or route alert audio separately so donation TTS does not loop into your microphone.</span>
-                  <button type="button" id="btn-dismiss-tip" class="btn btn-secondary btn-sm">Dismiss</button>
+                <div id="headphones-banner" class="card card-banner row-between">
+                  <span><strong>Headphones Tip:</strong> Use headphones or separate audio routing so donation voices don't echo into your mic.</span>
+                  <button type="button" id="btn-dismiss-tip" class="btn btn-secondary btn-sm btn-pill">Got it</button>
                 </div>
 
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Donation TTS &amp; Alert Audio</h3>
-                      <p class="card-subtitle">Voice synthesis, alert sound effects, and WASAPI system audio awareness</p>
+                      <h3>Audio &amp; Donation Alerts</h3>
+                      <p class="card-subtitle">Voice narration, alert chimes, and game audio awareness</p>
                     </div>
-                    <button type="button" id="btn-test-tts" class="btn btn-secondary">Test TTS</button>
+                    <button type="button" id="btn-test-tts" class="btn btn-secondary btn-sm btn-pill">Preview Voice</button>
                   </div>
-
-                  <div class="grid-2">
-                    <label class="toggle-row">
-                      <div class="toggle-copy">
-                        <span class="toggle-title">Enable Donation TTS</span>
-                        <span class="toggle-desc">Reads viewer donations aloud</span>
-                      </div>
-                      <span class="toggle-switch">
-                        <input type="checkbox" id="tts_enabled" data-dirty-track="1" />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                      </span>
-                    </label>
-                    <label class="toggle-row">
-                      <div class="toggle-copy">
-                        <span class="toggle-title">Enable Alert SFX</span>
-                        <span class="toggle-desc">Plays alert chimes on donations &amp; events</span>
-                      </div>
-                      <span class="toggle-switch">
-                        <input type="checkbox" id="sfx_enabled" data-dirty-track="1" />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                      </span>
-                    </label>
-                  </div>
-
-                  <div class="grid-2">
-                    <div class="field">
-                      <label for="tts_voice">TTS Voice</label>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Read Donations Aloud</span>
+                      <span class="pref-desc">Speaks viewer donation messages using AI voices</span>
+                    </div>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="tts_enabled" data-dirty-track="1" />
+                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Play Alert Sound Effects</span>
+                      <span class="pref-desc">Plays chimes for donations and stream milestones</span>
+                    </div>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="sfx_enabled" data-dirty-track="1" />
+                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">React to Game &amp; Music Audio</span>
+                      <span class="pref-desc">Lets chat notice loud explosions, music drops, or sound spikes</span>
+                    </div>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="system_audio_enabled" data-dirty-track="1" />
+                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                  </label>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="tts_voice">Narrator Voice</label>
+                      <span class="pref-desc">Choose a fixed voice or rotate automatically</span>
+                    </div>
+                    <div class="pref-control">
                       <select id="tts_voice" data-dirty-track="1">
                         <option value="auto">Auto (Random 6-Voice Pool)</option>
                         <option value="male_energetic">Guy (US Male Energetic)</option>
@@ -632,139 +720,133 @@
                         <option value="female_sassy">Sonia (UK Female Sassy)</option>
                       </select>
                     </div>
-                    <div class="field">
-                      <label for="donation_cooldown_sec">Donation Cooldown (sec)</label>
-                      <input id="donation_cooldown_sec" type="number" min="0" max="300" step="1" data-dirty-track="1" />
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="tts_volume">Voice Volume</label>
+                      <span class="pref-desc">Loudness of donation speech</span>
                     </div>
-                    <div class="field">
-                      <label for="tts_rate">TTS Speed</label>
-                      <input id="tts_rate" value="+0%" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="tts_pitch">TTS Pitch</label>
-                      <input id="tts_pitch" value="+0Hz" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="sfx_volume">
-                        <span>SFX Volume</span>
-                        <span class="range-value" id="lbl-sfx">75%</span>
-                      </label>
-                      <input id="sfx_volume" type="range" min="0" max="1" step="0.05" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="tts_volume">
-                        <span>TTS Volume</span>
-                        <span class="range-value" id="lbl-tts">85%</span>
-                      </label>
+                    <div class="pref-control range-wrap">
                       <input id="tts_volume" type="range" min="0" max="1" step="0.05" data-dirty-track="1" />
+                      <span class="range-value" id="lbl-tts">85%</span>
                     </div>
                   </div>
-
-                  <label class="toggle-row">
-                    <div class="toggle-copy">
-                      <span class="toggle-title">System Audio Awareness (WASAPI)</span>
-                      <span class="toggle-desc">Lets chat react to loud game/video spikes and music</span>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="sfx_volume">Sound Effects Volume</label>
+                      <span class="pref-desc">Loudness of alert chimes</span>
                     </div>
-                    <span class="toggle-switch">
-                      <input type="checkbox" id="system_audio_enabled" data-dirty-track="1" />
-                      <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    </span>
-                  </label>
+                    <div class="pref-control range-wrap">
+                      <input id="sfx_volume" type="range" min="0" max="1" step="0.05" data-dirty-track="1" />
+                      <span class="range-value" id="lbl-sfx">75%</span>
+                    </div>
+                  </div>
                 </div>
+
+                <details class="disclosure-drawer">
+                  <summary>Voice Speed, Pitch &amp; Cooldown</summary>
+                  <div class="disclosure-body">
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="tts_rate">Voice Speed</label>
+                        <span class="pref-desc">Playback speed offset (e.g. +0%, +15%)</span>
+                      </div>
+                      <div class="pref-control"><input id="tts_rate" value="+0%" data-dirty-track="1" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="tts_pitch">Voice Pitch</label>
+                        <span class="pref-desc">Pitch offset in Hz (e.g. +0Hz)</span>
+                      </div>
+                      <div class="pref-control"><input id="tts_pitch" value="+0Hz" data-dirty-track="1" /></div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="donation_cooldown_sec">Donation Cooldown (sec)</label>
+                        <span class="pref-desc">Minimum seconds between donation alerts</span>
+                      </div>
+                      <div class="pref-control"><input id="donation_cooldown_sec" type="number" min="0" max="300" step="1" data-dirty-track="1" /></div>
+                    </div>
+                  </div>
+                </details>
               </div>
 
-              <!-- 4. Capture & Privacy -->
+              <!-- 4. Screen & Privacy -->
               <div id="settings-capture" class="settings-pane hidden">
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Screen Capture &amp; Pacing</h3>
-                      <p class="card-subtitle">Monitor selection, frame-diff sensitivity, and chat energy tuning</p>
+                      <h3>Screen &amp; Chat Energy</h3>
+                      <p class="card-subtitle">Choose what chat watches and how lively they react</p>
                     </div>
                   </div>
-                  <div class="grid-2">
-                    <div class="field">
-                      <label for="monitor_index">Monitor</label>
-                      <select id="monitor_index" data-dirty-track="1"></select>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="monitor_index">Display to Watch</label>
+                      <span class="pref-desc">Monitor captured for live reactions</span>
                     </div>
-                    <div class="field">
-                      <label for="capture_resolution">Capture Resolution</label>
-                      <select id="capture_resolution" data-dirty-track="1">
-                        <option value="960x540">960×540 (Lowest Bandwidth)</option>
-                        <option value="1024x576">1024×576 (Compact)</option>
-                        <option value="1280x720">1280×720 (HD · Recommended)</option>
-                        <option value="1600x900">1600×900 (Ultra Sharp UI)</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="vision_detail">Vision Detail</label>
-                      <select id="vision_detail" data-dirty-track="1">
-                        <option value="high">high (Sharpest UI &amp; Text)</option>
-                        <option value="auto">auto (Provider Default)</option>
-                        <option value="low">low (Fastest / Minimal Vision Tokens)</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="capture_jpeg_quality">
-                        <span>JPEG Quality</span>
-                        <span class="range-value" id="lbl-jpeg-q">72</span>
-                      </label>
-                      <input id="capture_jpeg_quality" type="range" min="40" max="95" step="1" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="frame_diff_threshold">
-                        <span>Frame-Diff Threshold</span>
-                        <span class="range-value" id="lbl-diff">0.018</span>
-                      </label>
-                      <input id="frame_diff_threshold" type="range" min="0.005" max="0.1" step="0.002" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="chat_chaos">
-                        <span>Chat Chaos</span>
-                        <span class="range-value" id="lbl-chaos">60%</span>
-                      </label>
-                      <input id="chat_chaos" type="range" min="0.1" max="1" step="0.05" data-dirty-track="1" />
-                    </div>
-                    <div class="field">
-                      <label for="hype_sensitivity">
-                        <span>Hype Sensitivity</span>
-                        <span class="range-value" id="lbl-hype">1.0x</span>
-                      </label>
-                      <input id="hype_sensitivity" type="range" min="0.2" max="2.5" step="0.1" data-dirty-track="1" />
-                    </div>
+                    <div class="pref-control"><select id="monitor_index" data-dirty-track="1"></select></div>
                   </div>
-
-                  <label class="toggle-row">
-                    <div class="toggle-copy">
-                      <span class="toggle-title">Exclude Overlay Window from Screen Capture</span>
-                      <span class="toggle-desc">Prevents the AI from reading its own chat overlay (avoids feedback loops)</span>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Hide Overlay from AI</span>
+                      <span class="pref-desc">Prevents chat from reading its own overlay window</span>
                     </div>
                     <span class="toggle-switch">
                       <input type="checkbox" id="exclude_overlay_from_capture" data-dirty-track="1" />
                       <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                   </label>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="chat_chaos">Chat Energy</label>
+                      <span class="pref-desc">Controls message speed and emote bursts</span>
+                    </div>
+                    <div class="pref-control range-wrap">
+                      <input id="chat_chaos" type="range" min="0.1" max="1" step="0.05" data-dirty-track="1" />
+                      <span class="range-value" id="lbl-chaos">60%</span>
+                    </div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="hype_sensitivity">Hype Sensitivity</label>
+                      <span class="pref-desc">How easily exciting moments trigger Hype Trains</span>
+                    </div>
+                    <div class="pref-control range-wrap">
+                      <input id="hype_sensitivity" type="range" min="0.2" max="2.5" step="0.1" data-dirty-track="1" />
+                      <span class="range-value" id="lbl-hype">1.0x</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Stream Context</h3>
-                      <p class="card-subtitle">Override the current category, topic, and chat vibe</p>
+                      <h3>What You're Streaming</h3>
+                      <p class="card-subtitle">Set the current game, topic, and stream mood</p>
                     </div>
-                    <button type="button" id="btn-apply-context" class="btn btn-secondary">Update Stream Context</button>
+                    <button type="button" id="btn-apply-context" class="btn btn-secondary btn-sm btn-pill">Apply Topic</button>
                   </div>
-                  <div class="grid-3">
-                    <div class="field">
-                      <label for="ctx-category">Manual Category</label>
-                      <input id="ctx-category" placeholder="Just Chatting" />
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="ctx-category">Game or Category</label>
+                      <span class="pref-desc">Shown in the studio header and used by chat</span>
                     </div>
-                    <div class="field">
-                      <label for="ctx-topic">Manual Topic</label>
-                      <input id="ctx-topic" placeholder="Hanging out with chat" />
+                    <div class="pref-control"><input id="ctx-category" placeholder="Just Chatting" /></div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="ctx-topic">Current Topic</label>
+                      <span class="pref-desc">What you're working on or playing</span>
                     </div>
-                    <div class="field">
-                      <label for="ctx-vibe">Vibe</label>
+                    <div class="pref-control"><input id="ctx-topic" placeholder="Hanging out with chat" /></div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="ctx-vibe">Stream Mood</label>
+                      <span class="pref-desc">Shapes chat's overall tone</span>
+                    </div>
+                    <div class="pref-control">
                       <select id="ctx-vibe">
                         <option value="chill">chill</option>
                         <option value="funny">funny</option>
@@ -775,79 +857,142 @@
                   </div>
                 </div>
 
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Privacy Guard</h3>
-                      <p class="card-subtitle">Automatically pause screen capture when sensitive apps or tabs are focused</p>
+                      <h3>Privacy Protection</h3>
+                      <p class="card-subtitle">Automatically pauses screen capture when sensitive windows are open</p>
                     </div>
                   </div>
-                  <label class="toggle-row">
-                    <div class="toggle-copy">
-                      <span class="toggle-title">Enable Privacy Guard</span>
-                      <span class="toggle-desc">Blocks screenshots when foreground window matches the denylist</span>
+                  <label class="pref-row" style="cursor:pointer;">
+                    <div class="pref-copy">
+                      <span class="pref-title">Privacy Guard</span>
+                      <span class="pref-desc">Pauses screen capture on password managers, banking, or private tabs</span>
                     </div>
                     <span class="toggle-switch">
                       <input type="checkbox" id="privacy_guard_enabled" data-dirty-track="1" />
                       <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                   </label>
-                  <div class="field">
-                    <label for="privacy_denylist">Privacy Guard Denylist (comma-separated app/title keywords)</label>
+                  <div class="pref-row-stack">
+                    <div class="pref-copy">
+                      <label class="pref-title" for="privacy_denylist">Private Apps &amp; Keywords</label>
+                      <span class="pref-desc">Comma-separated window titles or app names to keep hidden</span>
+                    </div>
                     <input id="privacy_denylist" data-dirty-track="1" placeholder="1password, keepass, incognito, online banking, netflix" />
                   </div>
                 </div>
+
+                <details class="disclosure-drawer">
+                  <summary>Image Quality &amp; Capture Sensitivity</summary>
+                  <div class="disclosure-body">
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="capture_resolution">Capture Resolution</label>
+                        <span class="pref-desc">Higher resolution helps the AI read small in-game text</span>
+                      </div>
+                      <div class="pref-control">
+                        <select id="capture_resolution" data-dirty-track="1">
+                          <option value="960x540">960×540 (Lowest Bandwidth)</option>
+                          <option value="1024x576">1024×576 (Compact)</option>
+                          <option value="1280x720">1280×720 (HD · Recommended)</option>
+                          <option value="1600x900">1600×900 (Ultra Sharp UI)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="vision_detail">Vision Detail</label>
+                        <span class="pref-desc">Detail level sent to your AI provider</span>
+                      </div>
+                      <div class="pref-control">
+                        <select id="vision_detail" data-dirty-track="1">
+                          <option value="high">high (Sharpest UI &amp; Text)</option>
+                          <option value="auto">auto (Provider Default)</option>
+                          <option value="low">low (Fastest / Minimal Vision Tokens)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="capture_jpeg_quality">Image Compression Quality</label>
+                        <span class="pref-desc">Higher quality looks sharper; lower saves bandwidth</span>
+                      </div>
+                      <div class="pref-control range-wrap">
+                        <input id="capture_jpeg_quality" type="range" min="40" max="95" step="1" data-dirty-track="1" />
+                        <span class="range-value" id="lbl-jpeg-q">72</span>
+                      </div>
+                    </div>
+                    <div class="pref-row">
+                      <div class="pref-copy">
+                        <label class="pref-title" for="frame_diff_threshold">Screen Change Threshold</label>
+                        <span class="pref-desc">How much the screen must change before triggering a reaction</span>
+                      </div>
+                      <div class="pref-control range-wrap">
+                        <input id="frame_diff_threshold" type="range" min="0.005" max="0.1" step="0.002" data-dirty-track="1" />
+                        <span class="range-value" id="lbl-diff">0.018</span>
+                      </div>
+                    </div>
+                  </div>
+                </details>
               </div>
 
-              <!-- 5. Hotkeys -->
+              <!-- 5. Shortcuts -->
               <div id="settings-hotkeys" class="settings-pane hidden">
-                <div class="card stack-md">
-                  <div class="section-header">
+                <div class="pref-group">
+                  <div class="pref-group-header">
                     <div>
-                      <h3>Global Hotkeys</h3>
-                      <p class="card-subtitle">Conflict-free, layout-independent shortcuts active even while gaming</p>
+                      <h3>Keyboard Shortcuts</h3>
+                      <p class="card-subtitle">Global hotkeys that work even while you're in a full-screen game</p>
                     </div>
-                    <button type="button" id="btn-reset-hotkeys" class="btn btn-ghost btn-sm">Restore Defaults</button>
+                    <button type="button" id="btn-reset-hotkeys" class="btn btn-ghost btn-sm btn-pill">Restore Defaults</button>
                   </div>
-
-                  <div class="hotkey-table">
-                    <div class="hotkey-row">
-                      <div class="hotkey-info">
-                        <span class="hotkey-name">Mute / Unmute Mic</span>
-                        <span class="hotkey-desc">Toggle microphone speech capture</span>
-                      </div>
+                  <div class="hotkey-row">
+                    <div class="pref-copy">
+                      <span class="pref-title">Mute / Unmute Mic</span>
+                      <span class="pref-desc">Toggle microphone voice capture</span>
+                    </div>
+                    <div class="hotkey-input-group">
                       <input id="hk-mic" class="hotkey-input" value="ctrl+alt+m" data-dirty-track="1" />
                       <button type="button" class="btn btn-secondary btn-sm" data-record-hk="hk-mic">Record</button>
                     </div>
-                    <div class="hotkey-row">
-                      <div class="hotkey-info">
-                        <span class="hotkey-name">Edit / Click-Through Overlay</span>
-                        <span class="hotkey-desc">Drag &amp; resize overlay widgets on screen</span>
-                      </div>
+                  </div>
+                  <div class="hotkey-row">
+                    <div class="pref-copy">
+                      <span class="pref-title">Edit / Lock Overlay</span>
+                      <span class="pref-desc">Drag and resize overlay widgets on screen</span>
+                    </div>
+                    <div class="hotkey-input-group">
                       <input id="hk-edit" class="hotkey-input" value="ctrl+alt+e" data-dirty-track="1" />
                       <button type="button" class="btn btn-secondary btn-sm" data-record-hk="hk-edit">Record</button>
                     </div>
-                    <div class="hotkey-row">
-                      <div class="hotkey-info">
-                        <span class="hotkey-name">Win Active Challenge</span>
-                        <span class="hotkey-desc">Mark the active bounty challenge complete</span>
-                      </div>
+                  </div>
+                  <div class="hotkey-row">
+                    <div class="pref-copy">
+                      <span class="pref-title">Complete Challenge</span>
+                      <span class="pref-desc">Mark the active chat challenge as won</span>
+                    </div>
+                    <div class="hotkey-input-group">
                       <input id="hk-win" class="hotkey-input" value="ctrl+alt+9" data-dirty-track="1" />
                       <button type="button" class="btn btn-secondary btn-sm" data-record-hk="hk-win">Record</button>
                     </div>
-                    <div class="hotkey-row">
-                      <div class="hotkey-info">
-                        <span class="hotkey-name">Fail Active Challenge</span>
-                        <span class="hotkey-desc">Mark the active bounty challenge failed</span>
-                      </div>
+                  </div>
+                  <div class="hotkey-row">
+                    <div class="pref-copy">
+                      <span class="pref-title">Fail Challenge</span>
+                      <span class="pref-desc">Mark the active chat challenge as failed</span>
+                    </div>
+                    <div class="hotkey-input-group">
                       <input id="hk-fail" class="hotkey-input" value="ctrl+alt+0" data-dirty-track="1" />
                       <button type="button" class="btn btn-secondary btn-sm" data-record-hk="hk-fail">Record</button>
                     </div>
-                    <div class="hotkey-row">
-                      <div class="hotkey-info">
-                        <span class="hotkey-name">Hide / Show Overlay</span>
-                        <span class="hotkey-desc">Instant panic toggle for the transparent HUD</span>
-                      </div>
+                  </div>
+                  <div class="hotkey-row">
+                    <div class="pref-copy">
+                      <span class="pref-title">Hide / Show Overlay</span>
+                      <span class="pref-desc">Instant toggle to hide the overlay on screen</span>
+                    </div>
+                    <div class="hotkey-input-group">
                       <input id="hk-hide" class="hotkey-input" value="ctrl+alt+h" data-dirty-track="1" />
                       <button type="button" class="btn btn-secondary btn-sm" data-record-hk="hk-hide">Record</button>
                     </div>
@@ -856,115 +1001,115 @@
 
                 <div class="card row-between">
                   <div class="row">
-                    <span class="field-label">OBS Browser Source URL:</span>
+                    <span class="pref-title">OBS Browser Source URL:</span>
                     <code id="obs-url">http://127.0.0.1:8765/overlay</code>
                   </div>
-                  <button type="button" id="btn-copy-obs" class="btn btn-secondary btn-sm">Copy URL</button>
+                  <button type="button" id="btn-copy-obs" class="btn btn-secondary btn-sm btn-pill">Copy URL</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Sticky Contextual Unsaved Changes Bar -->
+          <!-- Floating Bottom Unsaved Changes Bar -->
           <div id="dirty-bar" class="dirty-bar hidden" role="region" aria-label="Unsaved settings">
             <span class="dirty-bar-text">
               <span class="status-dot warn"></span>
               <span>Unsaved changes</span>
             </span>
             <div class="row">
-              <button type="button" id="btn-discard-settings" class="btn btn-ghost btn-sm">Discard</button>
-              <button type="button" id="btn-save-settings" class="btn btn-sm">Save Changes</button>
+              <button type="button" id="btn-discard-settings" class="btn btn-ghost btn-sm btn-pill">Discard</button>
+              <button type="button" id="btn-save-settings" class="btn btn-sm btn-pill">Save Changes</button>
             </div>
           </div>
         </section>
 
         <!-- ==================== TAB 4: ADVANCED ==================== -->
         <section id="tab-advanced" class="tab-pane hidden">
-          <!-- System Prompt Editor -->
+          <!-- Custom AI Behavior (System Prompt Editor) -->
           <div class="card stack-md">
             <div class="section-header">
               <div>
                 <div class="row">
-                  <h3>System Prompt Editor</h3>
-                  <span class="pill" style="font-size:11px;padding:2px 8px;">Protected JSON Output Contract</span>
+                  <h3>Custom AI Behavior</h3>
+                  <span class="pill" style="font-size:11.5px;padding:3px 10px;">Protected JSON Output</span>
                 </div>
-                <p class="card-subtitle">Customize prompt sections. Leave blank or click "Set Default" to use the built-in section.</p>
+                <p class="card-subtitle">Fine-tune the underlying AI instructions. Leave blank or click "Set Default" to restore.</p>
               </div>
               <div class="row">
-                <button type="button" id="btn-reset-prompts" class="btn btn-ghost btn-sm">Reset All Defaults</button>
-                <button type="button" id="btn-save-prompts" class="btn btn-sm">Save Prompts</button>
+                <button type="button" id="btn-reset-prompts" class="btn btn-ghost btn-sm btn-pill">Reset All Defaults</button>
+                <button type="button" id="btn-save-prompts" class="btn btn-sm btn-pill">Save Prompts</button>
               </div>
             </div>
 
             <div class="stack-sm">
-              <details class="prompt-accordion" open>
+              <details class="disclosure-drawer" open>
                 <summary>
                   <span>Core Realism Rules</span>
-                  <span class="row">
-                    <span id="pr-badge-core_realism" class="pill" style="font-size:11px;padding:2px 8px;">Default</span>
+                  <span class="row" style="margin-left:auto;">
+                    <span id="pr-badge-core_realism" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
                     <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="core_realism">Set Default</button>
                   </span>
                 </summary>
-                <div class="prompt-accordion-body">
+                <div class="disclosure-body" style="padding:14px 20px;">
                   <textarea id="pr-core_realism" data-dirty-track="1"></textarea>
                 </div>
               </details>
 
-              <details class="prompt-accordion">
+              <details class="disclosure-drawer">
                 <summary>
                   <span>Username Rules</span>
-                  <span class="row">
-                    <span id="pr-badge-username_rules" class="pill" style="font-size:11px;padding:2px 8px;">Default</span>
+                  <span class="row" style="margin-left:auto;">
+                    <span id="pr-badge-username_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
                     <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="username_rules">Set Default</button>
                   </span>
                 </summary>
-                <div class="prompt-accordion-body">
+                <div class="disclosure-body" style="padding:14px 20px;">
                   <textarea id="pr-username_rules" data-dirty-track="1"></textarea>
                 </div>
               </details>
 
-              <details class="prompt-accordion">
+              <details class="disclosure-drawer">
                 <summary>
                   <span>Chatter-to-Chatter Conversation Rules</span>
-                  <span class="row">
-                    <span id="pr-badge-conversation_rules" class="pill" style="font-size:11px;padding:2px 8px;">Default</span>
+                  <span class="row" style="margin-left:auto;">
+                    <span id="pr-badge-conversation_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
                     <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="conversation_rules">Set Default</button>
                   </span>
                 </summary>
-                <div class="prompt-accordion-body">
+                <div class="disclosure-body" style="padding:14px 20px;">
                   <textarea id="pr-conversation_rules" data-dirty-track="1"></textarea>
                 </div>
               </details>
 
-              <details class="prompt-accordion">
+              <details class="disclosure-drawer">
                 <summary>
                   <span>Memory Scoping Rules</span>
-                  <span class="row">
-                    <span id="pr-badge-memory_rules" class="pill" style="font-size:11px;padding:2px 8px;">Default</span>
+                  <span class="row" style="margin-left:auto;">
+                    <span id="pr-badge-memory_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
                     <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="memory_rules">Set Default</button>
                   </span>
                 </summary>
-                <div class="prompt-accordion-body">
+                <div class="disclosure-body" style="padding:14px 20px;">
                   <textarea id="pr-memory_rules" data-dirty-track="1"></textarea>
                 </div>
               </details>
 
-              <details class="prompt-accordion">
+              <details class="disclosure-drawer">
                 <summary>
                   <span>Registered Feature Rules</span>
-                  <span class="row">
-                    <span id="pr-badge-feature_rules" class="pill" style="font-size:11px;padding:2px 8px;">Default</span>
+                  <span class="row" style="margin-left:auto;">
+                    <span id="pr-badge-feature_rules" class="pill" style="font-size:11.5px;padding:2px 9px;">Default</span>
                     <button type="button" class="btn btn-secondary btn-sm" data-default-prompt="feature_rules">Set Default</button>
                   </span>
                 </summary>
-                <div class="prompt-accordion-body">
+                <div class="disclosure-body" style="padding:14px 20px;">
                   <textarea id="pr-feature_rules" data-dirty-track="1"></textarea>
                 </div>
               </details>
             </div>
           </div>
 
-          <!-- Long-Term Channel Memories Viewer / Manager -->
+          <!-- Saved Channel Memories -->
           <div class="card stack-md">
             <div class="section-header">
               <div>
@@ -972,19 +1117,19 @@
                   <h3>Saved Stream Memories</h3>
                   <span class="pill tabular" id="memories-count">0 saved</span>
                 </div>
-                <p class="card-subtitle">Cooldown-aware channel memes, lore, and inside jokes referenced by chat</p>
+                <p class="card-subtitle">Channel lore, inside jokes, and moments your viewers remember</p>
               </div>
-              <button type="button" id="btn-refresh-memories" class="btn btn-secondary btn-sm">Refresh</button>
+              <button type="button" id="btn-refresh-memories" class="btn btn-secondary btn-sm btn-pill">Refresh</button>
             </div>
             <div id="memories-list" class="scroll-list"></div>
           </div>
 
-          <!-- Developer Debug Mode Toggle -->
-          <div class="card">
-            <label class="toggle-row" style="background:transparent;border:0;padding:0;">
-              <div class="toggle-copy">
-                <span class="toggle-title">Enable Developer Debug Mode</span>
-                <span class="toggle-desc">Unlocks telemetry, STT Activity Log, raw LLM output, and test event triggers</span>
+          <!-- Developer Tools Toggle -->
+          <div class="pref-group">
+            <label class="pref-row" style="border-top:0;cursor:pointer;">
+              <div class="pref-copy">
+                <span class="pref-title">Developer Debug Mode</span>
+                <span class="pref-desc">Shows live telemetry, speech logs, raw AI output, and test event triggers</span>
               </div>
               <span class="toggle-switch">
                 <input type="checkbox" id="debug_mode" />
@@ -1023,7 +1168,7 @@
 
             <div id="dbg-state" class="dbg-tab stack-sm hidden">
               <div class="row-between">
-                <span class="field-label">STT Activity Log (Last 25)</span>
+                <span class="pref-title" style="font-size:13px;">STT Activity Log (Last 25)</span>
                 <button type="button" id="btn-refresh-dbg-state" class="btn btn-secondary btn-sm">Refresh State</button>
               </div>
               <div id="stt-log-list" class="scroll-list"></div>
