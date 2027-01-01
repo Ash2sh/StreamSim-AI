@@ -1,12 +1,6 @@
-<!-- TODO: Replace with Hero Demo GIF/Video
-     Option A (GIF / WebP / PNG):
-     <p align="center">
-       <img src="docs/media/hero-demo.gif" alt="StreamSim-AI overlay reacting live to gameplay and voice" width="840" />
-     </p>
-     Option B (MP4 video):
-     Drag and drop your edited .mp4 clip directly into GitHub's web editor to auto-embed a native video player. -->
-
-> **Hero Demo Placeholder** — *Replace this block with your main hero GIF or short video showing StreamSim-AI reacting live over a game or desktop.*
+<p align="center">
+  <img src="docs/media/hero-demo.gif" alt="StreamSim-AI transparent overlay reacting live to Noita gameplay with chat, poll, challenge, and donation alert" width="840" />
+</p>
 
 # StreamSim-AI
 
@@ -26,13 +20,9 @@ Over time, your chat stops feeling like random strangers. Every new channel star
 
 When things heat up, chat keeps the energy moving on its own. Viewers spin up live Twitch-style polls, dare you with timed challenges you can mark won or failed on the fly, and send voiced donations — in English, Russian, and other languages — complete with alert chimes and over 60 animated 7TV emotes (including stacked emotes, badges, and name paints).
 
-<!-- TODO: Replace with Overlay Preview GIF/Screenshot
-     Example:
-     <p align="center">
-       <img src="docs/media/overlay-preview.gif" alt="StreamSim-AI transparent chat, polls, challenges, and donation alerts on screen" width="820" />
-     </p> -->
-
-> **Overlay Preview Placeholder** — *Replace this block with a screenshot or short GIF of the live chat feed, animated 7TV emotes, polls, challenges, and donation alert over your game.*
+<p align="center">
+  <img src="docs/media/chat-closeup.gif" alt="Full-size close-up of the StreamSim-AI live chat overlay actively reacting with banter, badges, and animated 7TV emotes" />
+</p>
 
 ---
 
@@ -48,13 +38,12 @@ Your overlay floats cleanly over your monitor and stays click-through while you 
 
 Streaming or recording with OBS? Add `http://127.0.0.1:8765/overlay` directly as an **OBS Browser Source** — no window capture needed. And if you just want to see how it feels before connecting an AI provider, flip on **Offline Demo Mode** right from the Live tab (or launch with `--demo`) to test chat pacing, donations, challenges, and progression in seconds with no API key.
 
-<!-- TODO: Replace with Studio Dashboard Screenshot/GIF
-     Example:
-     <p align="center">
-       <img src="docs/media/studio-dashboard.png" alt="StreamSim-AI 3-tab Studio Dashboard showing Live, Progression, and Settings" width="820" />
-     </p> -->
-
-> **Studio Dashboard Placeholder** — *Replace this block with a screenshot or short GIF of the Studio Dashboard (`Live`, `Progression`, and `Settings` tabs).*
+<p align="center">
+  <img src="docs/media/studio-dashboard.png" alt="StreamSim-AI Studio Dashboard — Live tab with active challenge, hype meter, donations, and session goals" width="840" />
+</p>
+<p align="center">
+  <img src="docs/media/studio-progression.png" alt="StreamSim-AI Studio Dashboard — Progression tab showing creator rank, lifetime stats, and achievements" width="760" />
+</p>
 
 ---
 

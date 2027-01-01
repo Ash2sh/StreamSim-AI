@@ -34,3 +34,8 @@ Thumbs.db
 *.bak
 
 MEMORY.md
+.agy_bridge/
+
+# Raw Media Captures
+docs/media/_raw/
+docs/media/_raw/
